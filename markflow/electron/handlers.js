@@ -10,6 +10,7 @@ const os = require('os');
 
 let onRecentChange = null;
 let trackRecent = true;
+let windowManager = null;
 let katexCssPromise = null;
 
 const MD_FILTERS = [
@@ -74,6 +75,10 @@ function addRecent(p) {
 }
 
 function win() { return BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null; }
+function senderWin(e) {
+  const w = e && e.sender ? BrowserWindow.fromWebContents(e.sender) : null;
+  return (w && !w.isDestroyed()) ? w : win();
+}
 
 async function prepareHtml(html) {
   if (!html || html.indexOf('<!-- MARKFLOW_KATEX -->') < 0) return html;
@@ -96,10 +101,10 @@ async function prepareHtml(html) {
   return html.replace('<!-- MARKFLOW_KATEX -->', '<style>' + await katexCssPromise + '</style>');
 }
 
-async function printHtml(html, title, toPdf, defaultName) {
+async function printHtml(html, title, toPdf, defaultName, parentWin) {
   let outputPath = null;
   if (toPdf) {
-    const res = await dialog.showSaveDialog(win(), {
+    const res = await dialog.showSaveDialog(parentWin || win(), {
       title: '导出 PDF', defaultPath: defaultName || (title || 'document') + '.pdf',
       filters: [{ name: 'PDF 文档', extensions: ['pdf'] }]
     });
@@ -134,16 +139,32 @@ async function printHtml(html, title, toPdf, defaultName) {
 function registerHandlers(options) {
   onRecentChange = options && options.onRecentChange;
   trackRecent = !options || options.trackRecent !== false;
+  windowManager = (options && options.windowManager) || null;
   const handle = (ch, fn) => ipcMain.handle(ch, async (e, arg) => {
     try { return await fn(arg, e); }
     catch (err) { return { error: String(err && err.message || err) }; }
   });
 
-  handle('doc:open', async (defaultPath) => {
-    const r = await dialog.showOpenDialog(win(), {
-      title: '打开 Markdown', defaultPath, filters: MD_FILTERS, properties: ['openFile']
+  handle('doc:open', async (arg, e) => {
+    const defaultPath = typeof arg === 'string' ? arg : (arg && arg.defaultPath);
+    const alwaysNewWindow = !!(arg && typeof arg === 'object' && arg.alwaysNewWindow);
+    const parent = senderWin(e);
+    const r = await dialog.showOpenDialog(parent, {
+      title: alwaysNewWindow ? '在新窗口中打开 Markdown' : '打开 Markdown',
+      defaultPath,
+      filters: MD_FILTERS,
+      properties: ['openFile', 'multiSelections']
     });
-    if (r.canceled || !r.filePaths[0]) return null;
+    if (r.canceled || !r.filePaths || !r.filePaths.length) return null;
+    if (windowManager) {
+      if (alwaysNewWindow || !windowManager.isWindowBlank(parent)) {
+        windowManager.openFilesInWindows(r.filePaths, { forceNewWindow: alwaysNewWindow, parentWindow: parent });
+        return { openedInWindows: r.filePaths.length, paths: r.filePaths };
+      }
+      if (r.filePaths.length > 1) {
+        windowManager.openFilesInWindows(r.filePaths.slice(1), { forceNewWindow: true, parentWindow: parent });
+      }
+    }
     const doc = await readDoc(r.filePaths[0]); addRecent(doc.path); return doc;
   });
   handle('doc:read', async (p) => { const d = await readDoc(p); addRecent(p); return d; });
@@ -159,21 +180,21 @@ function registerHandlers(options) {
     }
     const r = await atomicWrite(a.path, a.text); addRecent(a.path); return Object.assign({ ok: true, path: a.path }, r);
   });
-  handle('doc:saveAs', async (a) => {
-    const r = await dialog.showSaveDialog(win(), { title: '另存为', defaultPath: a.defaultPath || a.defaultName || 'Untitled.md', filters: MD_FILTERS });
+  handle('doc:saveAs', async (a, e) => {
+    const r = await dialog.showSaveDialog(senderWin(e), { title: '另存为', defaultPath: a.defaultPath || a.defaultName || 'Untitled.md', filters: MD_FILTERS });
     if (r.canceled || !r.filePath) return null;
     const w = await atomicWrite(r.filePath, a.text); addRecent(r.filePath);
     return Object.assign({ path: r.filePath, name: path.basename(r.filePath) }, w);
   });
-  handle('doc:export', async (a) => {
-    const r = await dialog.showSaveDialog(win(), { title: '导出', defaultPath: a.defaultName || 'document.html', filters: a.filters || [{ name: 'HTML 网页', extensions: ['html'] }] });
+  handle('doc:export', async (a, e) => {
+    const r = await dialog.showSaveDialog(senderWin(e), { title: '导出', defaultPath: a.defaultName || 'document.html', filters: a.filters || [{ name: 'HTML 网页', extensions: ['html'] }] });
     if (r.canceled || !r.filePath) return null;
     const html = await prepareHtml(a.text);
     await fsp.writeFile(r.filePath, html, 'utf8');
     return { path: r.filePath, name: path.basename(r.filePath), bytes: Buffer.byteLength(html, 'utf8') };
   });
-  handle('doc:print', async (a) => printHtml(a.html, a.title, false));
-  handle('doc:pdf', async (a) => printHtml(a.html, a.title, true, a.defaultName));
+  handle('doc:print', async (a, e) => printHtml(a.html, a.title, false, null, senderWin(e)));
+  handle('doc:pdf', async (a, e) => printHtml(a.html, a.title, true, a.defaultName, senderWin(e)));
   handle('doc:stat', async (p) => { try { const st = await fsp.stat(p); return { exists: true, size: st.size, mtime: st.mtimeMs }; } catch (_) { return { exists: false }; } });
   handle('recent:get', async () => {
     const list = getRecent();
@@ -185,9 +206,41 @@ function registerHandlers(options) {
     return existing;
   });
   handle('recent:clear', async () => { try { fs.unlinkSync(recentFile()); } catch (_) {} if (onRecentChange) onRecentChange(); return []; });
-  handle('win:title', async (t) => { const w = win(); if (w) w.setTitle(t); return true; });
+  handle('win:title', async (t, e) => { const w = senderWin(e); if (w) w.setTitle(t); return true; });
+  handle('win:setFile', async (info, e) => {
+    if (windowManager) return windowManager.setWindowFile(senderWin(e), info);
+    return false;
+  });
+  handle('win:new', async (opts, e) => {
+    if (!windowManager) return false;
+    const parent = senderWin(e);
+    if (opts && opts.path) {
+      windowManager.openFileInWindow(opts.path, { forceNewWindow: true, parentWindow: parent });
+      return true;
+    }
+    windowManager.createWindow({ parentWindow: parent });
+    return true;
+  });
+  handle('win:openPaths', async (arg, e) => {
+    if (!windowManager) return { opened: 0 };
+    const parent = senderWin(e);
+    const paths = Array.isArray(arg) ? arg : (arg && arg.paths) || [];
+    const forceNewWindow = !!(arg && !Array.isArray(arg) && arg.forceNewWindow);
+    const res = windowManager.openFilesInWindows(paths, {
+      forceNewWindow,
+      preferredWindow: forceNewWindow ? null : parent,
+      parentWindow: parent
+    });
+    return { opened: res.length };
+  });
+  handle('win:close', async (_arg, e) => {
+    const w = senderWin(e);
+    if (w && !w.isDestroyed()) w.close();
+    return true;
+  });
+  handle('win:count', async () => windowManager ? windowManager.getWindows().length : BrowserWindow.getAllWindows().length);
   handle('app:info', async () => ({ electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, platform: process.platform, version: app.getVersion() }));
-  handle('app:dirty', async () => { const w = win(); if (!w) return false; try { return await w.webContents.executeJavaScript('!!(window.__app && window.__app.dirty)'); } catch (_) { return false; } });
+  handle('app:dirty', async (_arg, e) => { const w = senderWin(e); if (!w) return false; try { return await w.webContents.executeJavaScript('!!(window.__app && window.__app.dirty)'); } catch (_) { return false; } });
   handle('typora:raw', async () => {
     const live = path.join(process.env.APPDATA || '', 'Typora', 'themes');
     const base = fs.existsSync(live) ? live : path.join(__dirname, '..', 'assets', 'typora-themes');
@@ -235,8 +288,8 @@ async function scanMarkdownDir(rootDir) {
   return { root: rootDir, name: path.basename(rootDir) || rootDir, files, truncated: files.length >= MAX_FILES };
 }
 
-  handle('folder:open', async (defaultPath) => {
-    const r = await dialog.showOpenDialog(win(), {
+  handle('folder:open', async (defaultPath, e) => {
+    const r = await dialog.showOpenDialog(senderWin(e), {
       title: '打开文件夹', defaultPath, properties: ['openDirectory']
     });
     if (r.canceled || !r.filePaths[0]) return null;
@@ -271,9 +324,9 @@ async function scanMarkdownDir(rootDir) {
     const fileUrl = 'file:///' + encodeURI(tmpPath.replace(/\\/g, '/').replace(/^\/+/, ''));
     return { src: fileUrl, path: tmpPath };
   });
-  handle('doc:pickImage', async (docPath) => {
+  handle('doc:pickImage', async (docPath, e) => {
     const defaultDir = docPath ? path.dirname(docPath) : undefined;
-    const r = await dialog.showOpenDialog(win(), {
+    const r = await dialog.showOpenDialog(senderWin(e), {
       title: '选择图片', defaultPath: defaultDir,
       filters: [{ name: '图片文件', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp'] }],
       properties: ['openFile']

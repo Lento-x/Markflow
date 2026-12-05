@@ -9,11 +9,11 @@
 - **纯本地、离线、无云端**：内置 Electron 运行时、KaTeX 数学引擎与 Mermaid 图表渲染器，开箱即用。
 - **没有文件大小上限**：区块级虚拟化渲染 + Fenwick 树增量高度索引，DOM 中始终只挂载可视区约 40 个区块节点；5MB、10MB、20MB 文档照常秒开、流畅滚动与实时编辑（Typora 则限制打开超过 2MB 的文件）。
 - **实时语法转换**：行首输入 `# `、`- [ ] `、`> ` 或闭合 `**粗体**`、`$公式$`、`| 表格 |` 等定界符的瞬间即原位渲染；代码块、公式、Mermaid 图表与表格均带专用交互式编辑组件。
-- **写作辅助**：大纲 / 文件树双标签侧边栏、专注模式、打字机模式、源码模式、查找替换、主题化 HTML/PDF 导出、截图粘贴自动落盘。
+- **写作辅助**：多窗口同时打开多个文档、大纲 / 文件树双标签侧边栏、专注模式、打字机模式、源码模式、查找替换、主题化 HTML/PDF 导出、截图粘贴自动落盘。
 
 ## 下载
 
-前往 [Releases](https://github.com/Lento-x/Markflow/releases) 下载 Windows x64 便携版压缩包（如 `MarkFlow-win32-x64-v2.1.0.zip`），解压后运行其中的 `MarkFlow.exe`，保留整个目录即可，免安装、无需 Node.js 环境。完整性可用同名 `.sha256` 文件校验。
+前往 [Releases](https://github.com/Lento-x/Markflow/releases) 下载 Windows x64 便携版压缩包（如 `MarkFlow-win32-x64-v2.1.1.zip`），解压后运行其中的 `MarkFlow.exe`，保留整个目录即可，免安装、无需 Node.js 环境。完整性可用同名 `.sha256` 文件校验。
 
 ## 从源码运行
 
@@ -21,7 +21,7 @@
 cd markflow
 npm install     # 安装依赖（Electron、KaTeX、Mermaid 等）
 npm start       # 启动桌面应用
-npm test        # 核心引擎测试（204 项断言，含大文件性能、往返无损一致性与查找替换引擎）
+npm test        # 核心引擎测试（212 项断言，含大文件性能、往返无损一致性、查找替换与智能粘贴引擎）
 npm run bench   # 生成 1/5/10/20MB 基准文档并测量性能
 npm run smoke   # 真实 Electron 窗口端到端验证 + 界面截图
 npm run pack    # 打包 Windows 便携版到 release/MarkFlow-win32-x64/

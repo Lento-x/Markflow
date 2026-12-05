@@ -33,7 +33,7 @@ async function runSmoke() {
   const diag = await run('({rs:document.readyState,mf:!!window.MF,pf:!!window.PF,katex:!!window.katex,app:!!window.__app})');
   console.log('  [diag] ' + JSON.stringify(diag));
   rec('app booted', await run('!!(window.__app && window.__app.virt)'));
-  await run('(function(){var a=window.__app,original=a.showDialog.bind(a);a.showDialog=function(opts){if(opts.title==="保存未保存的修改？")return Promise.resolve("discard");return original(opts);};})()');
+  await run('(function(){var a=window.__app,original=a.showDialog.bind(a);a.action("settingsReset");a.showDialog=function(opts){if(opts.title==="保存未保存的修改？")return Promise.resolve("discard");return original(opts);};})()');
   const am = Menu.getApplicationMenu();
   const fileItem = am && am.items.find(i => /文件/.test(i.label));
   rec('native menu localized with populated File', !!fileItem && !!fileItem.submenu && fileItem.submenu.items.length >= 5, { label: fileItem && fileItem.label, fileOptions: fileItem && fileItem.submenu && fileItem.submenu.items.length });
@@ -85,7 +85,7 @@ async function runSmoke() {
   rec('external modification is detected and cancel preserves the disk version', conflictCancel.cancelled && conflictCancel.dirty && fs.readFileSync(ioFile, 'utf8') === '外部版本\n', conflictCancel);
   const conflictOverwrite = await run('(async()=>{var a=window.__app,original=a.showDialog;a.showDialog=function(opts){if(opts.title==="文件已在其他程序中修改")return Promise.resolve("overwrite");return original(opts);};var result=await a.save();a.showDialog=original;return {saved:result===true,clean:!a.dirty};})()');
   rec('external version is overwritten only after explicit confirmation', conflictOverwrite.saved && conflictOverwrite.clean && fs.readFileSync(ioFile, 'utf8') === '本地新版本\n', conflictOverwrite);
-  fs.rmSync(ioDir, { recursive: true, force: true });
+  try { fs.rmSync(ioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (_) {}
   const guard = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),original=a.showDialog;await a.openText("保留原文"+nl,"guard.md",null);a.applyEdit(0,"未保存修改"+nl);a.showDialog=function(){return Promise.resolve("cancel");};await a.newFile();var cancelled=a.serialize()==="未保存修改"+nl&&a.dirty;a.showDialog=function(){return Promise.resolve("discard");};await a.newFile();var discarded=a.fileName==="未命名.md"&&!a.dirty&&a.editor.isEditing();a.showDialog=original;document.execCommand("insertText",false,"新文档内容");var typed=a.serialize()==="新文档内容";return {cancelled:cancelled,discarded:discarded,typed:typed,raw:a.serialize()};})()');
   rec('document guard cancels safely and discards only after confirmation', guard.cancelled && guard.discarded, guard);
   rec('a new empty document accepts typing immediately', guard.typed, guard);
@@ -146,7 +146,7 @@ async function runSmoke() {
   }
   const expectedTasks = '- [ ] 第一项\n  - 子项一\n  - 子项二\n- [x] 第二项\n- [x] 已完成\n';
   rec('real mouse click preserves every task and its rendered text', taskList.every(x => x.state.raw === expectedTasks && x.state.items === 5 && x.state.checked && ['第一项', '子项一', '子项二', '第二项', '已完成'].every(t => x.state.text.indexOf(t) >= 0)), taskList);
-  await run('window.__app.openDemo()');
+  await run('(async()=>{var a=window.__app;await a.openDemo();var li=a.blocks.findIndex(function(b){return b.type==="list";});if(li>=0)a.virt.scrollToIndex(li,"center");})()');
   const demoTaskPoint = await run('(function(){var r=window.__app.dom.content.querySelector(".mf-task").getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()');
   win.webContents.sendInputEvent({ type: 'mouseDown', x: demoTaskPoint.x, y: demoTaskPoint.y, button: 'left', clickCount: 1 });
   win.webContents.sendInputEvent({ type: 'mouseUp', x: demoTaskPoint.x, y: demoTaskPoint.y, button: 'left', clickCount: 1 });
@@ -200,7 +200,7 @@ async function runSmoke() {
   const exportedPdf = fs.existsSync(path.join(exportDir, 'export.pdf')) ? fs.readFileSync(path.join(exportDir, 'export.pdf')) : Buffer.alloc(0);
   rec('HTML export preserves the active theme and embeds KaTeX offline', exports.html && exportedHtml.indexOf('data:font/woff2;base64,') >= 0 && exportedHtml.indexOf('cdn.jsdelivr.net') < 0 && exportedHtml.indexOf('--bg:#ffffff') >= 0, { result: exports, toast: exportToast, bytes: exportedHtml.length });
   rec('PDF export renders a real document through the print pipeline', exports.pdf && exportedPdf.length > 1000 && exportedPdf.subarray(0, 4).toString() === '%PDF', { result: exports, bytes: exportedPdf.length });
-  fs.rmSync(exportDir, { recursive: true, force: true });
+  try { fs.rmSync(exportDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (_) {}
 
   await run('window.__app.openDemo()'); await wait(200);
   await run('(function(){var a=window.__app;var idx=a.blocks.findIndex(b=>b.type==="paragraph");a.virt.scrollToIndex(idx,"center");a.editor.enter(idx);return idx;})()');
@@ -310,15 +310,86 @@ async function runSmoke() {
   const cjkUxCheck = await run('(async()=>{var a=window.__app;await a.newFile();a.editor.enter(0,{atStart:true});document.execCommand("insertText",false,"重点词汇");var view=a.dom.content.querySelector(".mf-view");a.editor.selectText(view,"重点词汇");view.dispatchEvent(new KeyboardEvent("keydown",{key:"【",bubbles:true,cancelable:true}));var wrapped=a.serialize().trim()==="【重点词汇】";await a.newFile();a.editor.enter(0,{atStart:true});document.execCommand("insertText",false,"——");a.editor.activeView().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));var hasHr=a.blocks.some(b=>b.type==="hr");return {wrapped,hasHr};})()');
   rec('CJK bracket selection wrap and Chinese dash horizontal rule trigger', cjkUxCheck.wrapped && cjkUxCheck.hasHr, cjkUxCheck);
 
+  const pasteSpacing = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);function firePaste(view,plain,html){var dt=new DataTransfer();if(plain!=null)dt.setData("text/plain",plain);if(html!=null)dt.setData("text/html",html);view.dispatchEvent(new ClipboardEvent("paste",{clipboardData:dt,bubbles:true,cancelable:true}));}async function runCase(init,offset,plain,html){await a.openText(init+nl,"paste.md",null);a.editor.enter(0,{caretOffset:offset});var view=a.editor.activeView();firePaste(view,plain,html);return a.serialize().trim();}var zhHtml=await runCase("这是测试",2,"汉语表达","<html>"+nl+"<body>"+nl+"<!--StartFragment--><span>汉语表达</span><!--EndFragment-->"+nl+"</body>"+nl+"</html>");var zhBold=await runCase("这是测试",2,"汉语","<html>"+nl+"<body>"+nl+"<!--StartFragment--><strong>汉语</strong><!--EndFragment-->"+nl+"</body>"+nl+"</html>");var zhPlain=await runCase("这是测试",2,"纯文本",null);var zhInEn=await runCase("helloworld",5,"中文",null);var enInEn=await runCase("hellotest",5,"world","<html>"+nl+"<body>"+nl+"<!--StartFragment--><span>world</span><!--EndFragment-->"+nl+"</body>"+nl+"</html>");var enBold=await runCase("hellotest",5,"world","<html>"+nl+"<body>"+nl+"<!--StartFragment--><strong>world</strong><!--EndFragment-->"+nl+"</body>"+nl+"</html>");return {zhHtml,zhBold,zhPlain,zhInEn,enInEn,enBold};})()');
+  rec('paste adds no stray spaces for Chinese while preserving Western word spacing',
+    pasteSpacing.zhHtml === '这是汉语表达测试' &&
+    pasteSpacing.zhBold === '这是**汉语**测试' &&
+    pasteSpacing.zhPlain === '这是纯文本测试' &&
+    pasteSpacing.zhInEn === 'hello中文world' &&
+    pasteSpacing.enInEn === 'hello world test' &&
+    pasteSpacing.enBold === 'hello **world** test',
+    pasteSpacing);
+
   const helpModalCheck = await run('(async()=>{var a=window.__app;document.dispatchEvent(new KeyboardEvent("keydown",{key:"F1",bubbles:true,cancelable:true}));var opened=!document.getElementById("help-modal").classList.contains("hidden");var totalGroups=document.querySelectorAll("#help-body .help-group").length;var totalRows=document.querySelectorAll("#help-body .help-row").length;document.querySelector("[data-help-cat=syntax]").click();var syntaxGroups=document.querySelectorAll("#help-body .help-group").length;var inp=document.getElementById("help-filter");inp.value="mermaid";inp.dispatchEvent(new Event("input",{bubbles:true}));var filteredRows=document.querySelectorAll("#help-body .help-row").length;inp.value="";inp.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("[data-help-cat=all]").click();return {opened,totalGroups,totalRows,syntaxGroups,filteredRows};})()');
   await wait(150); await shot('24-help-shortcuts');
   await run('window.__app.closeHelp()');
   rec('in-app operations & shortcuts guide opens via F1, filters by tab and search', helpModalCheck.opened && helpModalCheck.totalGroups === 8 && helpModalCheck.totalRows > 40 && helpModalCheck.syntaxGroups === 2 && helpModalCheck.filteredRows >= 1, helpModalCheck);
 
-  const sidebarFiles = await run('(async()=>{var a=window.__app;var doc=await PF.read(' + JSON.stringify(path.join(__dirname, '..', 'samples', 'demo.md')) + ');await a.openDoc(doc);await new Promise(r=>setTimeout(r,200));a.showSidebarTab("files");var items=a.dom.filesList.querySelectorAll(".file-item").length;return {items,folder:a.dom.folderName.textContent};})()');
-  rec('dual-tab sidebar lists Markdown files from current directory', sidebarFiles.items >= 1, sidebarFiles);
+  const sidebarFiles = await run('(async()=>{var a=window.__app;var doc=await PF.read(' + JSON.stringify(path.join(__dirname, '..', 'samples', 'demo.md')) + ');await a.openDoc(doc);await new Promise(r=>setTimeout(r,200));a.showSidebarTab("files");var items=a.dom.filesList.querySelectorAll(".file-item").length;var newWinBtns=a.dom.filesList.querySelectorAll("[data-open-new-win]").length;return {items,newWinBtns,folder:a.dom.folderName.textContent};})()');
+  rec('dual-tab sidebar lists Markdown files with new-window buttons', sidebarFiles.items >= 1 && sidebarFiles.newWinBtns === sidebarFiles.items, sidebarFiles);
   await wait(150); await shot('22-sidebar-files');
   await run('window.__app.toggleOutline()');
+
+  /* ---- Multi-window simultaneous editing E2E ---- */
+  const mwDir = fs.mkdtempSync(path.join(os.tmpdir(), 'markflow-multiwin-'));
+  const fileA = path.join(mwDir, 'alpha.md');
+  const fileB = path.join(mwDir, 'beta.md');
+  const fileC = path.join(mwDir, 'gamma.md');
+  fs.writeFileSync(fileA, '# Alpha 文档\n\n窗口一内容。\n', 'utf8');
+  fs.writeFileSync(fileB, '# Beta 文档\n\n窗口二内容。\n', 'utf8');
+  fs.writeFileSync(fileC, '# Gamma 文档\n\n窗口三内容。\n', 'utf8');
+  const wm = global.__markflowWindows;
+  const parsedArgs = wm.resolveArgPaths(['MarkFlow.exe', fileA, '--flag', fileB, fileA], mwDir);
+  rec('CLI argument parser collects multiple Markdown files and deduplicates', parsedArgs.length === 2, parsedArgs);
+
+  async function waitWinFile(w, expectedName) {
+    for (let i = 0; i < 80; i++) {
+      if (w.isDestroyed()) return null;
+      try {
+        const st = await w.webContents.executeJavaScript('window.__app ? {name:window.__app.fileName,path:window.__app.filePath,raw:window.__app.serialize()} : null', true);
+        if (st && st.name === expectedName) return st;
+      } catch (_) {}
+      await wait(60);
+    }
+    return null;
+  }
+
+  const openedPair = wm.openFilesInWindows([fileA, fileB]);
+  const wA = openedPair[0].window, wB = openedPair[1].window;
+  const stA = await waitWinFile(wA, 'alpha.md');
+  const stB = await waitWinFile(wB, 'beta.md');
+  await wait(120);
+  const bA = wA.getBounds(), bB = wB.getBounds();
+  const titleA = wA.getTitle(), titleB = wB.getTitle();
+  const dedup = wm.openFileInWindow(fileA);
+  rec('multi-window opens multiple md files simultaneously with independent titles and cascaded bounds',
+    wm.getWindows().length === 2 &&
+    !!stA && stA.raw.indexOf('窗口一内容') >= 0 &&
+    !!stB && stB.raw.indexOf('窗口二内容') >= 0 &&
+    titleA.indexOf('alpha.md') >= 0 && titleB.indexOf('beta.md') >= 0 &&
+    (bB.x !== bA.x || bB.y !== bA.y) &&
+    !!dedup && dedup.focusedExisting === true && dedup.window === wA,
+    { count: wm.getWindows().length, titleA, titleB, bA: { x: bA.x, y: bA.y }, bB: { x: bB.x, y: bB.y }, dedupFocused: dedup && dedup.focusedExisting });
+
+  const oldOpenDialog = dialog.showOpenDialog;
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fileB, fileC] });
+  await wA.webContents.executeJavaScript('window.__app.openFileDialog()', true);
+  dialog.showOpenDialog = oldOpenDialog;
+  const allThree = wm.getWindows();
+  const wC = allThree.find(w => w !== wA && w !== wB);
+  const stC = wC ? await waitWinFile(wC, 'gamma.md') : null;
+  const stAStill = await wA.webContents.executeJavaScript('({name:window.__app.fileName,raw:window.__app.serialize()})', true);
+  rec('Ctrl+O multi-select from an occupied window spawns new windows without replacing the current doc',
+    allThree.length === 3 &&
+    stAStill.name === 'alpha.md' && stAStill.raw.indexOf('窗口一内容') >= 0 &&
+    !!stC && stC.raw.indexOf('窗口三内容') >= 0,
+    { totalWindows: allThree.length, aStill: stAStill.name, cLoaded: stC && stC.name });
+
+  for (const extraWin of wm.getWindows()) {
+    try { extraWin.destroy(); } catch (_) {}
+  }
+  await wait(120);
+  try { fs.rmSync(mwDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (_) {}
 
   const largeSplit = await run('(async()=>{var a=window.__app;await a.openText(' + JSON.stringify(makeDoc(5 * 1048576)) + ',"big5m.md",null);var pIdx=a.blocks.findIndex(b=>b.type==="paragraph");a.editor.enter(pIdx,{atStart:false});var t0=performance.now();a.editor.activeView().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));var dt=performance.now()-t0;var nodes=a.virt.domNodes();a.editor.commit(false);return {dt,nodes,blocks:a.blocks.length};})()');
   rec('5MB live Enter paragraph split stays < 80ms and keeps DOM tiny', largeSplit.dt < 80 && largeSplit.nodes < 80, largeSplit);

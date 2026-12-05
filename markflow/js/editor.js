@@ -1418,8 +1418,83 @@
   };
 
   /* ====================================================================== *
-   * Smart Paste (URL over selection, Images -> .assets/, Clean HTML/MD)
+   * Smart Paste (URL over selection, Images -> .assets/, Clean HTML/MD,
+   * Language-aware boundary spacing: Western words spaced, CJK exempted)
    * ====================================================================== */
+  var WESTERN_WORD_CHAR = /[A-Za-z0-9\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u1E00-\u1EFF]/;
+  var CJK_CHAR = /[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+
+  function isWesternWordChar(ch) { return !!ch && WESTERN_WORD_CHAR.test(ch); }
+  function isCjkChar(ch) { return !!ch && CJK_CHAR.test(ch); }
+
+  function computePasteSpaces(prevChar, text, nextChar) {
+    var cleanText = String(text || '').replace(/\u200b/g, '');
+    if (!cleanText) return { before: '', after: '' };
+    var first = cleanText.charAt(0);
+    var last = cleanText.charAt(cleanText.length - 1);
+    var lead = (!/^\s/.test(cleanText) && !isCjkChar(prevChar) && !isCjkChar(first) &&
+                isWesternWordChar(prevChar) && isWesternWordChar(first)) ? ' ' : '';
+    var trail = (!/\s$/.test(cleanText) && !isCjkChar(last) && !isCjkChar(nextChar) &&
+                 isWesternWordChar(last) && isWesternWordChar(nextChar)) ? ' ' : '';
+    return { before: lead, after: trail };
+  }
+
+  function extractHtmlFragment(html) {
+    var src = String(html || '');
+    var startTag = '<!--StartFragment-->';
+    var endTag = '<!--EndFragment-->';
+    var s = src.indexOf(startTag);
+    var e = src.lastIndexOf(endTag);
+    if (s >= 0 && e > s) return src.slice(s + startTag.length, e);
+    return src;
+  }
+
+  function fragmentVisibleText(frag) {
+    var ignore = frag.querySelectorAll('.mf-quote-marker, .mf-delimiter, .mf-table-tools, .mf-fn-label, .mf-fn-back');
+    for (var i = 0; i < ignore.length; i++) ignore[i].remove();
+    return (frag.textContent || '').replace(/\u200b/g, '');
+  }
+
+  Editor.prototype.adjacentChars = function (view, range) {
+    if (!view || !range) return { prev: '', next: '', hasInlineText: false, inCode: false };
+    var startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    var inCode = !!(startEl && startEl.closest && startEl.closest('code,pre'));
+    var host = (startEl && startEl.closest && startEl.closest('p,h1,h2,h3,h4,h5,h6,li,td,th')) || view;
+    if (!view.contains(host)) host = view;
+    var beforeText = '', afterText = '';
+    try {
+      var rBefore = document.createRange();
+      rBefore.selectNodeContents(host);
+      rBefore.setEnd(range.startContainer, range.startOffset);
+      beforeText = fragmentVisibleText(rBefore.cloneContents());
+    } catch (_) {}
+    try {
+      var rAfter = document.createRange();
+      rAfter.selectNodeContents(host);
+      rAfter.setStart(range.endContainer, range.endOffset);
+      afterText = fragmentVisibleText(rAfter.cloneContents());
+    } catch (_) {}
+    return {
+      prev: beforeText ? beforeText.charAt(beforeText.length - 1) : '',
+      next: afterText ? afterText.charAt(0) : '',
+      hasInlineText: !!(beforeText.trim() || afterText.trim()),
+      inCode: inCode
+    };
+  };
+
+  Editor.prototype.insertSmartPlainText = function (view, text) {
+    var normalized = String(text || '').replace(/\r\n?/g, '\n');
+    if (!normalized) return;
+    var sel = global.getSelection();
+    var range = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+    var adj = this.adjacentChars(view, range);
+    var pad = (!adj.inCode && normalized.indexOf('\n') < 0)
+      ? computePasteSpaces(adj.prev, normalized, adj.next)
+      : { before: '', after: '' };
+    this.exec('insertText', pad.before + normalized + pad.after);
+    this.markChanged();
+  };
+
   Editor.prototype.onPaste = function (e) {
     if (this.editing < 0) return;
     var cd = e.clipboardData;
@@ -1440,7 +1515,7 @@
 
     if (!this.rich) return; // Let native textarea paste work in code/math/source mode
 
-    var plain = cd.getData('text/plain') || '';
+    var plain = (cd.getData('text/plain') || '').replace(/\r\n?/g, '\n');
     var html = cd.getData('text/html') || '';
     var view = this.activeView();
     if (!view) return;
@@ -1465,23 +1540,47 @@
       return;
     }
 
-    // 4. Sanitize rich HTML paste so external font/background styles never pollute prose
+    var adj = this.adjacentChars(view, range);
+
+    // 4. Sanitize rich HTML paste so external font/background styles and CF_HTML wrapper newlines never pollute prose
     if (html) {
       e.preventDefault();
-      var cleanFrag = this.cleanPastedHtml(html, plain);
+      var cleanFrag = this.cleanPastedHtml(html, plain, adj.hasInlineText);
       if (cleanFrag) {
-        this.exec('insertHTML', cleanFrag);
+        if (!/<[a-z!/]/i.test(cleanFrag)) {
+          // Pure text after stripping <span>/styles -> insert via insertText to avoid Blink HTML SmartReplace quirks
+          var probePlain = document.createElement('div');
+          probePlain.innerHTML = cleanFrag;
+          this.insertSmartPlainText(view, probePlain.textContent || plain);
+          return;
+        }
+        var isBlockHtml = /<(?:p|div|h[1-6]|ul|ol|li|blockquote|table|pre|hr)\b/i.test(cleanFrag);
+        var pad = { before: '', after: '' };
+        if (!adj.inCode && !isBlockHtml) {
+          var probe = document.createElement('div');
+          probe.innerHTML = cleanFrag;
+          pad = computePasteSpaces(adj.prev, probe.textContent || '', adj.next);
+        }
+        this.exec('insertHTML', (pad.before ? '&nbsp;' : '') + cleanFrag + (pad.after ? '&nbsp;' : ''));
         this.normalizeRichView(view);
         this.prepareQuoteMarkers(view);
         if (view.querySelector('table')) this.prepareTableTools(view);
         this.markChanged();
       }
+      return;
+    }
+
+    // 5. Plain-text paste: bypass Chromium SmartReplace so CJK never gets stray spaces while Western words keep clean spacing
+    if (plain) {
+      e.preventDefault();
+      this.insertSmartPlainText(view, plain);
     }
   };
 
-  Editor.prototype.cleanPastedHtml = function (html, fallbackPlain) {
+  Editor.prototype.cleanPastedHtml = function (html, fallbackPlain, inlineContext) {
     try {
-      var doc = new DOMParser().parseFromString(MF.sanitizeFragment(html), 'text/html');
+      var fragment = extractHtmlFragment(html);
+      var doc = new DOMParser().parseFromString(MF.sanitizeFragment(fragment), 'text/html');
       var allowed = { P: 1, BR: 1, STRONG: 1, B: 1, EM: 1, I: 1, U: 1, DEL: 1, S: 1, MARK: 1, CODE: 1, PRE: 1, A: 1, IMG: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, UL: 1, OL: 1, LI: 1, BLOCKQUOTE: 1, TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TH: 1, TD: 1, HR: 1, SUP: 1, SUB: 1, KBD: 1 };
       function scrub(root) {
         var out = '';
@@ -1513,8 +1612,15 @@
         }
         return out;
       }
-      var res = scrub(doc.body);
-      return res || MF.escapeHtml(fallbackPlain);
+      var res = scrub(doc.body).replace(/^[\r\n]+|[\r\n]+$/g, '');
+      if (inlineContext) {
+        var singleP = /^<p>([\s\S]*)<\/p>$/i.exec(res);
+        if (singleP && !/<p\b|<\/p>/i.test(singleP[1])) res = singleP[1];
+      }
+      var plainStr = String(fallbackPlain || '');
+      if (!/^[ \t\u00a0]/.test(plainStr)) res = res.replace(/^(?:[ \t\u00a0]|&nbsp;)+/, '');
+      if (!/[ \t\u00a0]$/.test(plainStr)) res = res.replace(/(?:[ \t\u00a0]|&nbsp;)+$/, '');
+      return res || MF.escapeHtml(plainStr);
     } catch (e) {
       return MF.escapeHtml(fallbackPlain);
     }
@@ -2798,6 +2904,10 @@
 
   Editor.prototype.isEditing = function () { return this.editing >= 0; };
   Editor.prototype.FORMAT_ACTION = FORMAT_ACTION;
+  Editor.isWesternWordChar = isWesternWordChar;
+  Editor.isCjkChar = isCjkChar;
+  Editor.computePasteSpaces = computePasteSpaces;
+  Editor.extractHtmlFragment = extractHtmlFragment;
 
   MF.Editor = Editor;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('markflow', {
   isElectron: true,
-  open: (defaultPath) => ipcRenderer.invoke('doc:open', defaultPath),
+  open: (defaultPath, opts) => ipcRenderer.invoke('doc:open', opts ? Object.assign({ defaultPath }, opts) : defaultPath),
   read: (p) => ipcRenderer.invoke('doc:read', p),
   save: (p, text, expectedMtime, force) => ipcRenderer.invoke('doc:save', { path: p, text, expectedMtime, force }),
   saveAs: (defaultName, text, defaultPath) => ipcRenderer.invoke('doc:saveAs', { defaultName, text, defaultPath }),
@@ -15,6 +15,11 @@ contextBridge.exposeInMainWorld('markflow', {
   recent: () => ipcRenderer.invoke('recent:get'),
   clearRecent: () => ipcRenderer.invoke('recent:clear'),
   setTitle: (t) => ipcRenderer.invoke('win:title', t),
+  setWindowFile: (info) => ipcRenderer.invoke('win:setFile', info),
+  newWindow: (opts) => ipcRenderer.invoke('win:new', opts),
+  openInWindows: (paths, forceNewWindow) => ipcRenderer.invoke('win:openPaths', { paths, forceNewWindow: !!forceNewWindow }),
+  closeWindow: () => ipcRenderer.invoke('win:close'),
+  windowCount: () => ipcRenderer.invoke('win:count'),
   info: () => ipcRenderer.invoke('app:info'),
   openExternal: (u) => ipcRenderer.invoke('shell:open', u),
   revealInFolder: (p) => ipcRenderer.invoke('shell:reveal', p),

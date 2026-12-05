@@ -11,6 +11,8 @@
       open: mf.open, read: mf.read, save: mf.save, saveAs: mf.saveAs,
       export: mf.export, print: mf.print, pdf: mf.pdf, stat: mf.stat,
       recent: mf.recent, clearRecent: mf.clearRecent, setTitle: mf.setTitle,
+      setWindowFile: mf.setWindowFile, newWindow: mf.newWindow, openInWindows: mf.openInWindows,
+      closeWindow: mf.closeWindow, windowCount: mf.windowCount,
       info: mf.info, openExternal: mf.openExternal, revealInFolder: mf.revealInFolder, pathForFile: mf.pathForFile, typoraRaw: mf.typoraRaw,
       openFolder: mf.openFolder, listFolder: mf.listFolder, saveImage: mf.saveImage, pickImage: mf.pickImage,
       onMenu: mf.onMenu, onOpenPath: mf.onOpenPath
@@ -68,6 +70,11 @@
     recent: async function () { return []; },
     clearRecent: async function () { return []; },
     setTitle: async function (t) { document.title = t; return true; },
+    setWindowFile: async function () { return false; },
+    newWindow: async function () { global.open(global.location.href, '_blank'); return true; },
+    openInWindows: async function () { return { opened: 0 }; },
+    closeWindow: async function () { global.close(); return true; },
+    windowCount: async function () { return 1; },
     info: async function () { return { platform: 'browser', chrome: (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '?' }; },
     typoraRaw: async function () {
       var names = ['github.css', 'newsprint.css', 'night.css', 'pixyll.css', 'whitey.css', 'codeblock.dark.css', 'mermaid.dark.css', 'sourcemode.dark.css'];

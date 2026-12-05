@@ -1,4 +1,4 @@
-# MarkFlow v2.1.0
+# MarkFlow v2.1.1
 
 一个兼具 **Typora 纯粹所见即所得（WYSIWYG）写作体验** 与 **超大文件秒开架构** 的本地 Markdown 阅读 / 编辑器，彻底解决 Typora 的两大核心痛点：
 
@@ -20,7 +20,7 @@ npm start          # 启动桌面应用（已自动兼容 IDE 终端的 ELECTRON
 | 命令 | 作用 |
 |---|---|
 | `npm start` | 启动桌面应用 |
-| `npm test` | 核心引擎测试（204 项断言，含大文件性能、往返无损一致性、Fenwick 增量拼接、查找替换引擎与扩展门控） |
+| `npm test` | 核心引擎测试（212 项断言，含大文件性能、往返无损一致性、Fenwick 增量拼接、查找替换与智能粘贴引擎、扩展门控） |
 | `npm run bench` | 生成 1/5/10/20MB 基准文档并测量词法分析、往返序列化与单块编辑耗时 |
 | `npm run smoke` | 真实 Electron 窗口端到端自动化验证 + 界面截图（`test/shots/`） |
 | `npm run pack` | 打包 Windows 便携版到 `release/MarkFlow-win32-x64/` |
@@ -40,6 +40,7 @@ npm start          # 启动桌面应用（已自动兼容 IDE 终端的 ELECTRON
 - **智能粘贴与截图落盘**：选中文本直接粘贴网址自动生成超链接；剪贴板截图 `Ctrl+V` 自动按 Typora 惯例保存到同目录 `<文档名>.assets/` 并插入相对路径图片；外部网页富文本粘贴自动净化冗余内联样式。
 
 ### 3. 阅读与写作辅助（大文件同样顺滑）
+- **多窗口同时打开多个文档**：支持在独立窗口中同时阅读和编辑多个 `.md` 文件（已打开文档时再通过 `Ctrl+O`、拖放、双击文件或菜单打开新文档会自动级联新建窗口，并支持文件选择框多选与侧边栏 `Ctrl+点击` / 中键 / 悬停按钮新窗口打开；同一文件自动去重聚焦，窗口关闭各自独立确认保存）。
 - **双标签侧边栏（大纲 + 文件树）**：支持「大纲」标题层级浏览与关键词实时筛选，滚动正文时自动同步高亮；「文件」标签页自动扫描当前目录及子目录 Markdown 文档并标注文件体积（含 `2MB+` 标识），支持 `Ctrl+Shift+O` 打开任意文件夹作为工作区。
 - **专注模式（`F8`）与打字机模式（`F9`）**：专注模式自动弱化非当前编辑段落；打字机模式令光标所在行始终保持在视口纵向视觉中心；顶部工具栏可一键隐藏，享受纯粹白纸写作，配合选区浮动格式条与右键快捷菜单。
 - **源代码模式（`Ctrl+/`）**：带行号栏与 CodeMirror 风格语法着色，保留真实空行并在实时/源码模式切换时自动锚定当前阅读位置。
@@ -55,7 +56,7 @@ npm start          # 启动桌面应用（已自动兼容 IDE 终端的 ELECTRON
 
 ## 常用快捷键
 
-- **文件**：`Ctrl+N` 新建 · `Ctrl+O` 打开文件 · `Ctrl+Shift+O` 打开文件夹 · `Ctrl+S` 保存 · `Ctrl+Shift+S` 另存为 · `Ctrl+P` 打印 · `Ctrl+,` 偏好设置
+- **文件**：`Ctrl+N` 新建 · `Ctrl+Shift+N` 新建窗口 · `Ctrl+O` 打开文件（支持多选多窗口） · `Ctrl+Shift+O` 打开文件夹 · `Ctrl+S` 保存 · `Ctrl+Shift+S` 另存为 · `Ctrl+W` 关闭窗口 · `Ctrl+P` 打印 · `Ctrl+,` 偏好设置
 - **编辑**：`Ctrl+Z` 撤销 · `Ctrl+Shift+Z` / `Ctrl+Y` 重做 · `Ctrl+F` 查找 · `Ctrl+H` 替换 · `Ctrl+Shift+C` 复制为 Markdown · `Ctrl+Shift+V` 粘贴纯文本
 - **段落**：`Ctrl+1…6` 一至六级标题 · `Ctrl+T` 表格 · `Ctrl+Shift+K` 代码块 · `Ctrl+Shift+M` 公式块 · `Ctrl+Shift+Q` 引用 · `Ctrl+Shift+]` 无序列表 · `Ctrl+Shift+[` 有序列表
 - **格式**：`Ctrl+B` 加粗 · `Ctrl+I` 斜体 · `Ctrl+U` 下划线 · `Ctrl+Shift+\`` 行内代码 · `Alt+Shift+5` 删除线 · `Ctrl+Shift+H` 高亮 · `Ctrl+K` 链接 · `Ctrl+Shift+I` 图片

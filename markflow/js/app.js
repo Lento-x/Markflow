@@ -45,13 +45,15 @@
       cat: 'shortcuts', title: '文件与工作区',
       items: [
         { label: '新建文档', keys: ['Ctrl', 'N'] },
-        { label: '打开本地文件', keys: ['Ctrl', 'O'] },
+        { label: '新建独立窗口（同时编辑多个文档）', keys: ['Ctrl', 'Shift', 'N'] },
+        { label: '打开本地文件（支持多选并在新窗口同时打开）', keys: ['Ctrl', 'O'] },
         { label: '打开文件夹工作区', keys: ['Ctrl', 'Shift', 'O'] },
         { label: '保存当前文档', keys: ['Ctrl', 'S'] },
         { label: '另存为', keys: ['Ctrl', 'Shift', 'S'] },
         { label: '打印文档', keys: ['Ctrl', 'P'] },
         { label: '打开偏好设置', keys: ['Ctrl', ','] },
         { label: '操作指南与快捷键', keys: ['F1'], altKeys: ['Ctrl', '?'] },
+        { label: '关闭当前窗口', keys: ['Ctrl', 'W'] },
         { label: '退出程序', keys: ['Ctrl', 'Q'] }
       ]
     },
@@ -143,7 +145,8 @@
         { label: '智能网址成链', code: '选中文字后 Ctrl + V 粘贴网址', note: '自动将所选文字包装为 [所选文字](网址)' },
         { label: '修改已渲染格式源码或公式', code: '光标移近文本 / 双击行内公式', note: '光标靠近自动浮现源码定界符；双击公式弹窗编辑' },
         { label: '表格快捷导航与扩行', code: 'Tab / Shift+Tab / Enter', note: '表尾按 Tab 或 Enter 自动新增一行，顶部带对齐与增删工具条' },
-        { label: '拖放打开或插图', code: '拖入 .md 文件或图片文件', note: '拖入文档直接秒开；编辑中拖入图片直接插入正文' },
+        { label: '拖放打开或插图', code: '拖入多个 .md 文件或图片', note: '拖入多个文档自动在多窗口同时打开；编辑中拖入图片直接插入正文' },
+        { label: '多窗口同时阅读与编辑', code: 'Ctrl+O / 侧边栏 Ctrl+单击', note: '已打开文档时再打开其他文件自动新建窗口；文件树悬停按钮或中键也可新窗口打开' },
         { label: '定位磁盘文件与查看性能统计', code: '点击底部路径 / 点击底部词数', note: '点击路径在资源管理器定位；点击词数查看行数与存活 DOM 节点' }
       ]
     }
@@ -258,7 +261,11 @@
     }, { passive: true });
 
     d.recentList.addEventListener('click', function (e) {
-      var li = e.target.closest('li[data-path]'); if (li) self.openPath(li.getAttribute('data-path'));
+      var li = e.target.closest('li[data-path]');
+      if (!li) return;
+      var p = li.getAttribute('data-path');
+      if (e.ctrlKey || e.metaKey) self.newWindow(p);
+      else self.openPath(p);
     });
     if (d.stPath) {
       d.stPath.addEventListener('click', function () { if (self.filePath) self.revealInFolder(); });
@@ -466,10 +473,33 @@
     }
   };
 
-  App.prototype.openFileDialog = async function () {
-    var doc = await PF.open(this.filePath || undefined);
+  App.prototype.isBlankWindow = function () {
+    if (this.dom.welcome && !this.dom.welcome.classList.contains('hidden')) return true;
+    return !this.filePath && !this.dirty && !this.originalText &&
+      this.blocks.length <= 1 && (!this.blocks[0] || this.blocks[0].empty || !MF.blockText(this.li, this.blocks[0]).trim());
+  };
+
+  App.prototype.syncWindowMeta = function () {
+    if (PF.setWindowFile) {
+      PF.setWindowFile({ path: this.filePath || null, isBlank: this.isBlankWindow() });
+    }
+  };
+
+  App.prototype.openFileDialog = async function (opts) {
+    var doc = await PF.open(this.filePath || undefined, opts);
     if (!doc) return false;
+    if (doc.openedInWindows) return true;
     var self = this; return this.replaceDocument(function () { return self.openDoc(doc); });
+  };
+
+  App.prototype.newWindow = function (filePath) {
+    if (PF.newWindow) return PF.newWindow(filePath ? { path: filePath } : undefined);
+    return false;
+  };
+
+  App.prototype.closeWindow = function () {
+    if (PF.closeWindow) return PF.closeWindow();
+    return false;
   };
 
   App.prototype.openFolderDialog = async function () {
@@ -1045,8 +1075,22 @@
     }
     if (d.filesList) {
       d.filesList.addEventListener('click', function (e) {
+        var newWinBtn = e.target.closest('[data-open-new-win]');
+        if (newWinBtn) {
+          e.stopPropagation();
+          self.newWindow(newWinBtn.getAttribute('data-open-new-win'));
+          return;
+        }
         var btn = e.target.closest('[data-file-path]');
-        if (btn) self.openPath(btn.getAttribute('data-file-path'));
+        if (!btn) return;
+        var p = btn.getAttribute('data-file-path');
+        if (e.ctrlKey || e.metaKey || e.shiftKey) self.newWindow(p);
+        else self.openPath(p);
+      });
+      d.filesList.addEventListener('auxclick', function (e) {
+        if (e.button !== 1) return;
+        var btn = e.target.closest('[data-file-path]');
+        if (btn) { e.preventDefault(); self.newWindow(btn.getAttribute('data-file-path')); }
       });
     }
   };
@@ -1101,11 +1145,14 @@
       var isCurrent = this.filePath && f.path.toLowerCase() === this.filePath.toLowerCase();
       var large = f.size >= 2 * 1048576;
       h.push(
-        '<button type="button" class="file-item' + (isCurrent ? ' active' : '') + '" data-file-path="' + MF.escapeHtml(f.path) + '" title="' + MF.escapeHtml(f.rel + ' · ' + formatBytes(f.size)) + '">' +
-          '<svg class="ic file-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg>' +
-          '<span class="file-label">' + MF.escapeHtml(f.rel) + '</span>' +
-          '<span class="file-size' + (large ? ' large' : '') + '">' + formatBytes(f.size) + '</span>' +
-        '</button>'
+        '<div class="file-row' + (isCurrent ? ' active' : '') + '">' +
+          '<button type="button" class="file-item' + (isCurrent ? ' active' : '') + '" data-file-path="' + MF.escapeHtml(f.path) + '" title="' + MF.escapeHtml(f.rel + ' · ' + formatBytes(f.size) + '（Ctrl+点击或中键在新窗口打开）') + '">' +
+            '<svg class="ic file-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg>' +
+            '<span class="file-label">' + MF.escapeHtml(f.rel) + '</span>' +
+            '<span class="file-size' + (large ? ' large' : '') + '">' + formatBytes(f.size) + '</span>' +
+          '</button>' +
+          '<button type="button" class="file-newwin" data-open-new-win="' + MF.escapeHtml(f.path) + '" title="在新窗口中打开" aria-label="在新窗口中打开 ' + MF.escapeHtml(f.name) + '">↗</button>' +
+        '</div>'
       );
     }
     if (this.folderData.truncated) h.push('<div class="ol-empty">仅显示前 600 个文件</div>');
@@ -1266,7 +1313,7 @@
       byId('pop-dom').textContent = (this.virt ? this.virt.domNodes() : 0) + ' 个区块节点';
     }
   };
-  App.prototype.updateTitle = function () { PF.setTitle((this.dirty ? '• ' : '') + this.fileName + ' — MarkFlow'); this.updateChrome(); };
+  App.prototype.updateTitle = function () { PF.setTitle((this.dirty ? '• ' : '') + this.fileName + ' — MarkFlow'); this.syncWindowMeta(); this.updateChrome(); };
 
   App.prototype.updateFormatButtons = function (context) {
     this.formatContext = context || {};
@@ -1426,8 +1473,9 @@
       if (!text) return false;
       if (!this.editor.isEditing() && this.editor.lastIndex >= 0) this.editor.enter(this.editor.lastIndex);
       if (this.editor.isEditing() && this.editor.rich) {
-        document.execCommand('insertText', false, text);
-        this.editor.markChanged();
+        var richView = this.editor.activeView();
+        if (richView && this.editor.insertSmartPlainText) this.editor.insertSmartPlainText(richView, text);
+        else { document.execCommand('insertText', false, text); this.editor.markChanged(); }
       } else if (this.editor.isEditing()) {
         var el = this.virt.nodes.get(this.editor.editing);
         var ta = el && (el.querySelector('.mf-code-area') || el.querySelector('.mf-src'));
@@ -1776,12 +1824,15 @@
     return layer.classList.contains('hidden') ? this.openHelp() : this.closeHelp();
   };
 
-  App.prototype.about = async function () { var info = await PF.info(); this.toast('MarkFlow v' + (info.version || '2.1.0') + ' · ' + (info.electron ? 'Electron ' + info.electron : info.platform) + ' · 无文件大小上限'); };
+  App.prototype.about = async function () { var info = await PF.info(); this.toast('MarkFlow v' + (info.version || '2.1.1') + ' · ' + (info.electron ? 'Electron ' + info.electron : info.platform) + ' · 无文件大小上限'); };
   App.prototype.aboutLarge = function () { this.toast('虚拟化渲染：仅渲染可视区块（约40个节点）；Fenwick 树增量管理高度；编辑只重排当前区块。'); };
 
   App.prototype.action = function (act) {
     switch (act) {
       case 'open': return this.openFileDialog();
+      case 'openInNewWindow': return this.openFileDialog({ alwaysNewWindow: true });
+      case 'newWindow': return this.newWindow();
+      case 'closeWindow': return this.closeWindow();
       case 'openFolder': return this.openFolderDialog();
       case 'save': return this.save();
       case 'saveAs': return this.saveAs();
@@ -1968,7 +2019,9 @@
     var editing = function () { return self.editor.isEditing(); };
     var jump = function (idx) { return function () { if (self.editor.isEditing() && !self.editor.commit(false)) return; self.virt.scrollToIndex(typeof idx === 'function' ? idx() : idx); }; };
     return [
+      [byKey('n', true), function () { self.dispatch('newWindow'); }],
       [byKey('n'), function () { self.dispatch('new'); }],
+      [byKey('w'), function () { self.dispatch('closeWindow'); }],
       [byKey('s', true), function () { self.dispatch('saveAs'); }],
       [byKey('s'), function () { self.dispatch('save'); }],
       [byKey('o', true), function () { self.dispatch('openFolder'); }],
@@ -2052,15 +2105,29 @@
       var files = e.dataTransfer && e.dataTransfer.files; if (!files || !files.length) return;
       e.preventDefault(); depth = 0; document.body.classList.remove('dragging-file');
       var f = files[0];
-      if (/^image\//i.test(f.type || '') && self.blocks.length) {
+      if (files.length === 1 && /^image\//i.test(f.type || '') && self.blocks.length) {
         self.editor.pasteImageFile(f);
         return;
       }
-      if (!/\.(md|markdown|mdown|mkd|mkdn|mdx|txt)$/i.test(f.name || '')) { self.toast('请选择 Markdown、纯文本或图片文件。', 'error'); return; }
-      if (files.length > 1) self.toast('一次打开一个文件，已选择第一个。');
+      var mdFiles = Array.prototype.filter.call(files, function (item) {
+        return /\.(md|markdown|mdown|mkd|mkdn|mdx|txt)$/i.test(item.name || '');
+      });
+      if (!mdFiles.length) { self.toast('请选择 Markdown、纯文本或图片文件。', 'error'); return; }
       try {
-        if (PF.isElectron) { var p = PF.pathForFile(f); if (p) await self.openPath(p); }
-        else await self.replaceDocument(async function () { var text = await f.text(); return self.openText(text, f.name, null); });
+        if (PF.isElectron) {
+          var paths = mdFiles.map(function (item) { return PF.pathForFile(item); }).filter(Boolean);
+          if (!paths.length) return;
+          if (paths.length === 1 && self.isBlankWindow()) {
+            await self.openPath(paths[0]);
+          } else if (PF.openInWindows) {
+            await PF.openInWindows(paths, false);
+          } else {
+            await self.openPath(paths[0]);
+          }
+        } else {
+          if (mdFiles.length > 1) self.toast('浏览器模式一次打开一个文件，已选择第一个。');
+          await self.replaceDocument(async function () { var text = await mdFiles[0].text(); return self.openText(text, mdFiles[0].name, null); });
+        }
       } catch (err) { self.toast('打开失败：' + (err && err.message || err), 'error'); }
     });
   };
@@ -2095,7 +2162,8 @@
       }
       var local = self.resolveLocalPath(href);
       if (local && /\.(md|markdown|mdown|mkd|mkdn|mdx|txt)$/i.test(local)) {
-        self.openPath(local).catch(function (err) { self.toast('打开失败：' + (err && err.message || err), 'error'); });
+        if (e.shiftKey && PF.newWindow) self.newWindow(local);
+        else self.openPath(local).catch(function (err) { self.toast('打开失败：' + (err && err.message || err), 'error'); });
       } else {
         Promise.resolve(PF.openExternal(href)).then(function (r) { if (r && r.error) self.toast('无法打开链接：' + r.error, 'error'); }).catch(function () { self.toast('无法打开链接。', 'error'); });
       }

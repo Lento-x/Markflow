@@ -7,6 +7,7 @@ require('../js/render.js');
 require('../js/virtualizer.js');
 require('../js/typora-themes.js');
 require('../js/find-replace.js');
+require('../js/editor.js');
 const MF = globalThis.MF;
 const BT = String.fromCharCode(96);
 const F = BT + BT + BT;
@@ -378,6 +379,26 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   eq('pickInitialMatch wraps to 0', FR.pickInitialMatch(sampleMatches, { idx: 99, offset: 0 }), 0);
   const spans = FR.hiddenMarkdownSpans('See [result](https://res.com) and $res$ now');
   eq('hiddenMarkdownSpans finds link url and inline math', spans.length, 2);
+
+  /* ============ 7f. Smart paste spacing (CJK exempt, Western spaced) ============ */
+  const ED = MF.Editor;
+  const spZhInZh = ED.computePasteSpaces('是', '汉语表达', '测');
+  eq('paste Chinese inside Chinese adds no spaces', spZhInZh.before + '|' + spZhInZh.after, '|');
+  const spZhInEn = ED.computePasteSpaces('o', '汉语', 'w');
+  eq('paste Chinese inside English adds no spaces', spZhInEn.before + '|' + spZhInEn.after, '|');
+  const spEnInZh = ED.computePasteSpaces('文', 'API', '接');
+  eq('paste English inside Chinese adds no spaces', spEnInZh.before + '|' + spEnInZh.after, '|');
+  const spEnInEn = ED.computePasteSpaces('o', 'world', 't');
+  eq('paste English between English words adds spaces', spEnInEn.before + '|' + spEnInEn.after, ' | ');
+  const spEnAfterSp = ED.computePasteSpaces(' ', 'world', ' ');
+  eq('paste English between existing spaces adds no double spaces', spEnAfterSp.before + '|' + spEnAfterSp.after, '|');
+  const spFrInFr = ED.computePasteSpaces('é', 'résumé', 'à');
+  eq('paste accented Latin words preserves word spacing', spFrInFr.before + '|' + spFrInFr.after, ' | ');
+  const spPunct = ED.computePasteSpaces('o', '.', 't');
+  eq('paste punctuation adds no spaces', spPunct.before + '|' + spPunct.after, '|');
+  eq('extractHtmlFragment strips Windows CF_HTML wrapper newlines',
+    ED.extractHtmlFragment('<html>\n<body>\n<!--StartFragment--><span>汉语</span><!--EndFragment-->\n</body>\n</html>'),
+    '<span>汉语</span>');
 
   /* ============ 8. No artificial size ceiling ============ */
   // A representative section: heading, prose, list, code, table, quote.
