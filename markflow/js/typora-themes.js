@@ -98,6 +98,10 @@
     set('--code-bg', codeBg); set('--code-bar', codeBg);
     var tb = borderParts(pick(['table th', 'th', 'table td', 'td', 'table'], 'border'));
     if (tb) { set('--border', tb.color); set('--table-border-w', tb.w); set('--border-style', tb.style); }
+    var tblHead = deref(pick(['thead', 'table thead', 'table th', 'th'], 'background-color') || pick(['thead', 'table thead', 'table th', 'th'], 'background'), v);
+    if (tblHead && tblHead !== 'transparent') set('--table-head-bg', tblHead);
+    var tblStripe = deref(pick(['table tr:nth-child(2n)', 'table tbody tr:nth-child(2n)', 'tbody tr:nth-child(even)', 'tr:nth-child(even)'], 'background-color') || pick(['table tr:nth-child(2n)', 'table tbody tr:nth-child(2n)', 'tbody tr:nth-child(even)', 'tr:nth-child(even)'], 'background'), v);
+    if (tblStripe && tblStripe !== 'transparent') set('--table-stripe', tblStripe);
     var qb = borderParts(pick(['blockquote'], 'border-left'));
     if (qb) set('--quote-border-w', qb.w);
     set('--quote', pick(['blockquote'], 'color'));

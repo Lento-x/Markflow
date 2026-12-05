@@ -400,6 +400,20 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     ED.extractHtmlFragment('<html>\n<body>\n<!--StartFragment--><span>汉语</span><!--EndFragment-->\n</body>\n</html>'),
     '<span>汉语</span>');
 
+  /* ============ 7g. Typora theme table tokens & empty table row round-trip ============ */
+  const ghCompiled = MF.Typora.compile('body{background:#fff;color:#333} table tr:nth-child(2n), thead{background-color:#f8f8f8}');
+  eq('Typora compiler extracts table head background', ghCompiled['--table-head-bg'], '#f8f8f8');
+  eq('Typora compiler extracts table zebra stripe background', ghCompiled['--table-stripe'], '#f8f8f8');
+  const npCompiled = MF.Typora.compile('thead{background-color:#dadada} tr:nth-child(even){background:#e8e7e7}');
+  eq('Typora compiler extracts newsprint thead bg', npCompiled['--table-head-bg'], '#dadada');
+  eq('Typora compiler extracts newsprint stripe bg', npCompiled['--table-stripe'], '#e8e7e7');
+  const emptyRowTable = '| A | B |\n| --- | --- |\n| 1 | 2 |\n|  |  |\n| 3 | 4 |\n';
+  const emptyRowLex = MF.lex(emptyRowTable);
+  eq('table with empty middle row lexes as one table block', emptyRowLex.blocks.filter(b => b.type === 'table').length, 1);
+  eq('table with empty middle row round-trips losslessly', emptyRowLex.blocks.map(b => MF.blockRaw(emptyRowLex.li, b)).join(''), emptyRowTable);
+  const emptyRowHtml = MF.renderBlock(emptyRowLex.li, emptyRowLex.blocks[0], { tables: true }, 0);
+  eq('table with empty middle row renders 3 tbody rows', (emptyRowHtml.match(/<tr>/g) || []).length, 4);
+
   /* ============ 8. No artificial size ceiling ============ */
   // A representative section: heading, prose, list, code, table, quote.
   const unit = [

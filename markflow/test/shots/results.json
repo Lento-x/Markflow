@@ -1,5 +1,5 @@
 {
-  "pass": 105,
+  "pass": 109,
   "fail": 0,
   "results": [
     {
@@ -49,7 +49,7 @@
       "ok": true,
       "detail": {
         "blocks": 38,
-        "nodes": 29,
+        "nodes": 37,
         "roundTrip": true,
         "h1": true,
         "code": true,
@@ -63,7 +63,7 @@
       "ok": true,
       "detail": {
         "blocks": 38,
-        "nodes": 29,
+        "nodes": 37,
         "roundTrip": true,
         "h1": true,
         "code": true,
@@ -76,7 +76,7 @@
       "name": "demo DOM stays small",
       "ok": true,
       "detail": {
-        "nodes": 29
+        "nodes": 37
       }
     },
     {
@@ -85,16 +85,16 @@
       "detail": {
         "bytes": 1048580,
         "blocks": 31175,
-        "nodes": 26,
+        "nodes": 35,
         "roundTrip": true,
-        "openMs": 27
+        "openMs": 31
       }
     },
     {
       "name": "1MB DOM stays small (<80 nodes)",
       "ok": true,
       "detail": {
-        "nodes": 26,
+        "nodes": 35,
         "blocks": 31175
       }
     },
@@ -102,16 +102,16 @@
       "name": "1MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 27
+        "openMs": 31
       }
     },
     {
       "name": "1MB scroll keeps DOM small",
       "ok": true,
       "detail": {
-        "midNodes": 30,
-        "endNodes": 18,
-        "scrollMs": 22,
+        "midNodes": 36,
+        "endNodes": 25,
+        "scrollMs": 34,
         "pct": 100
       }
     },
@@ -121,16 +121,16 @@
       "detail": {
         "bytes": 5242900,
         "blocks": 155871,
-        "nodes": 26,
+        "nodes": 35,
         "roundTrip": true,
-        "openMs": 143
+        "openMs": 125
       }
     },
     {
       "name": "5MB DOM stays small (<80 nodes)",
       "ok": true,
       "detail": {
-        "nodes": 26,
+        "nodes": 35,
         "blocks": 155871
       }
     },
@@ -138,16 +138,16 @@
       "name": "5MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 143
+        "openMs": 125
       }
     },
     {
       "name": "5MB scroll keeps DOM small",
       "ok": true,
       "detail": {
-        "midNodes": 30,
-        "endNodes": 18,
-        "scrollMs": 26,
+        "midNodes": 36,
+        "endNodes": 25,
+        "scrollMs": 33,
         "pct": 100
       }
     },
@@ -157,16 +157,16 @@
       "detail": {
         "bytes": 10485800,
         "blocks": 311741,
-        "nodes": 26,
+        "nodes": 35,
         "roundTrip": true,
-        "openMs": 248
+        "openMs": 252
       }
     },
     {
       "name": "10MB DOM stays small (<80 nodes)",
       "ok": true,
       "detail": {
-        "nodes": 26,
+        "nodes": 35,
         "blocks": 311741
       }
     },
@@ -174,16 +174,16 @@
       "name": "10MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 248
+        "openMs": 252
       }
     },
     {
       "name": "10MB scroll keeps DOM small",
       "ok": true,
       "detail": {
-        "midNodes": 30,
-        "endNodes": 18,
-        "scrollMs": 24,
+        "midNodes": 36,
+        "endNodes": 25,
+        "scrollMs": 36,
         "pct": 100
       }
     },
@@ -302,7 +302,7 @@
         "rendered": true,
         "inView": true,
         "highlighted": true,
-        "scrollTop": 2833,
+        "scrollTop": 2499,
         "active": "find-input"
       }
     },
@@ -326,7 +326,7 @@
           "val": "数据",
           "focused": true,
           "matches": 36,
-          "scrollTop": 3327
+          "scrollTop": 2662
         }
       }
     },
@@ -358,35 +358,35 @@
           {
             "pos": 2,
             "idx": 96,
-            "scrollTop": 2411,
+            "scrollTop": 1898,
             "inView": true,
             "focused": true
           },
           {
             "pos": 3,
             "idx": 96,
-            "scrollTop": 3164,
+            "scrollTop": 2524,
             "inView": true,
             "focused": true
           },
           {
             "pos": 4,
             "idx": 168,
-            "scrollTop": 4503,
+            "scrollTop": 3668,
             "inView": true,
             "focused": true
           },
           {
             "pos": 5,
             "idx": 168,
-            "scrollTop": 4503,
+            "scrollTop": 3668,
             "inView": true,
             "focused": true
           },
           {
             "pos": 6,
             "idx": 168,
-            "scrollTop": 4503,
+            "scrollTop": 3668,
             "inView": true,
             "focused": true
           }
@@ -586,7 +586,7 @@
               "raw": ""
             }
           ],
-          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499433\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499434\" style=\"transform: translateY(38px);\"></div>"
+          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499496\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499497\" style=\"transform: translateY(38px);\"></div>"
         },
         "editing": {
           "calls": [
@@ -606,7 +606,7 @@
               "raw": ""
             }
           ],
-          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499438\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499439\" style=\"transform: translateY(38px);\"></div>"
+          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499501\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499502\" style=\"transform: translateY(38px);\"></div>"
         }
       }
     },
@@ -911,7 +911,7 @@
           "pdf": true
         },
         "toast": "已导出 export.pdf",
-        "bytes": 1462832
+        "bytes": 1463142
       }
     },
     {
@@ -1076,7 +1076,7 @@
       "name": "compact window keeps every toolbar action and settings accessible",
       "ok": true,
       "detail": {
-        "width": 704,
+        "width": 707,
         "inside": true,
         "panel": true,
         "overflow": false,
@@ -1087,7 +1087,7 @@
       "name": "resized content re-measures without overlapping blocks",
       "ok": true,
       "detail": {
-        "width": 704,
+        "width": 707,
         "inside": true,
         "panel": true,
         "overflow": false,
@@ -1163,9 +1163,102 @@
       "detail": {
         "tableInteractive": {
           "hasTools": true,
+          "floatHidden": true,
           "rows": 3
         },
         "tableSerialized": "| 姓名 | 分数 |\n| :---: | --- |\n| 李四 |  |\n| 张三 | 95 |\n"
+      }
+    },
+    {
+      "name": "long table floats action bar at viewport top edge when scrolled and executes edits in place",
+      "ok": true,
+      "detail": {
+        "longTableSticky": {
+          "hiddenAtTop": true,
+          "floated": true,
+          "beforeRows": 46,
+          "afterRows": 47,
+          "dimText": "47 × 3",
+          "stillEditing": true,
+          "flTop": 6,
+          "flWidth": 860
+        },
+        "longTableBackTop": {
+          "hiddenBackTop": true,
+          "hiddenAfterCommit": true
+        }
+      }
+    },
+    {
+      "name": "table right-click menu exposes all 9 toolbar actions and runs them on the clicked cell",
+      "ok": true,
+      "detail": {
+        "tableCtxMenu": {
+          "menuShown": true,
+          "presentCount": 9,
+          "totalActs": 9
+        },
+        "tableCtxOps": {
+          "md1": "普通段落\n\n| 列A | 新列 | 列B |\n| --- | --- | ---: |\n| 一 |  | 10 |\n|  |  |  |\n| 二 |  | 20 |\n",
+          "md2": "普通段落\n\n| 列A | 列B |\n| --- | ---: |\n| 一 | 10 |\n| 二 | 20 |\n",
+          "hiddenOutside": true
+        }
+      }
+    },
+    {
+      "name": "newly added empty table rows keep identical height to populated rows before and after commit",
+      "ok": true,
+      "detail": {
+        "hText": 45.7,
+        "hEmptyEditing": 45.7,
+        "hEmptyBlurred": 45.7,
+        "hEmptyAfterCol": 45.7,
+        "hTextCommitted": 45.7,
+        "hEmptyCommitted": 45.7,
+        "zebraLight": true,
+        "zebraDark": true,
+        "lightRows": [
+          "color(srgb 0.117647 0.137255 0.164706 / 0.075)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.117647 0.137255 0.164706 / 0.055)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.117647 0.137255 0.164706 / 0.055)"
+        ],
+        "darkRows": [
+          "color(srgb 0.862745 0.87451 0.901961 / 0.075)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.862745 0.87451 0.901961 / 0.055)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.862745 0.87451 0.901961 / 0.055)"
+        ]
+      }
+    },
+    {
+      "name": "table renders Typora-style alternating zebra row colors in light and dark themes",
+      "ok": true,
+      "detail": {
+        "hText": 45.7,
+        "hEmptyEditing": 45.7,
+        "hEmptyBlurred": 45.7,
+        "hEmptyAfterCol": 45.7,
+        "hTextCommitted": 45.7,
+        "hEmptyCommitted": 45.7,
+        "zebraLight": true,
+        "zebraDark": true,
+        "lightRows": [
+          "color(srgb 0.117647 0.137255 0.164706 / 0.075)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.117647 0.137255 0.164706 / 0.055)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.117647 0.137255 0.164706 / 0.055)"
+        ],
+        "darkRows": [
+          "color(srgb 0.862745 0.87451 0.901961 / 0.075)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.862745 0.87451 0.901961 / 0.055)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.862745 0.87451 0.901961 / 0.055)"
+        ]
       }
     },
     {
@@ -1251,8 +1344,8 @@
       "name": "CLI argument parser collects multiple Markdown files and deduplicates",
       "ok": true,
       "detail": [
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-wj8Dlb\\alpha.md",
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-wj8Dlb\\beta.md"
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-7Y6noJ\\alpha.md",
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-7Y6noJ\\beta.md"
       ]
     },
     {
@@ -1267,8 +1360,8 @@
           "y": 11
         },
         "bB": {
-          "x": 24,
-          "y": 24
+          "x": 149,
+          "y": 39
         },
         "dedupFocused": true
       }
@@ -1286,7 +1379,7 @@
       "name": "5MB live Enter paragraph split stays < 80ms and keeps DOM tiny",
       "ok": true,
       "detail": {
-        "dt": 23.900000005960464,
+        "dt": 22.400000005960464,
         "nodes": 30,
         "blocks": 155873
       }

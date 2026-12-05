@@ -13,7 +13,7 @@
 
 ## 下载
 
-前往 [Releases](https://github.com/Lento-x/Markflow/releases) 下载 Windows x64 便携版压缩包（如 `MarkFlow-win32-x64-v2.1.1.zip`），解压后运行其中的 `MarkFlow.exe`，保留整个目录即可，免安装、无需 Node.js 环境。完整性可用同名 `.sha256` 文件校验。
+前往 [Releases](https://github.com/Lento-x/Markflow/releases) 下载 Windows x64 便携版压缩包（如 `MarkFlow-win32-x64-v2.1.2.zip`），解压后运行其中的 `MarkFlow.exe`，保留整个目录即可，免安装、无需 Node.js 环境。完整性可用同名 `.sha256` 文件校验。
 
 ## 从源码运行
 
@@ -21,7 +21,7 @@
 cd markflow
 npm install     # 安装依赖（Electron、KaTeX、Mermaid 等）
 npm start       # 启动桌面应用
-npm test        # 核心引擎测试（212 项断言，含大文件性能、往返无损一致性、查找替换与智能粘贴引擎）
+npm test        # 核心引擎测试（219 项断言，含大文件性能、往返无损一致性、查找替换、智能粘贴与表格主题解析）
 npm run bench   # 生成 1/5/10/20MB 基准文档并测量性能
 npm run smoke   # 真实 Electron 窗口端到端验证 + 界面截图
 npm run pack    # 打包 Windows 便携版到 release/MarkFlow-win32-x64/

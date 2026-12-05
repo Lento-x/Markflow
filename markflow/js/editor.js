@@ -36,6 +36,8 @@
     this.mouseSelecting = false;
     this.suppressMarkers = false;
     this._activeCell = null;
+    this._floatingTableBar = null;
+    this._floatingTableWrap = null;
     this._mermaidTimer = null;
     this.bind();
   }
@@ -130,6 +132,22 @@
       }
     });
 
+    this._floatingTableBar = document.getElementById('table-tools-float');
+    if (this._floatingTableBar) {
+      this._floatingTableBar.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      this._floatingTableBar.addEventListener('click', function (e) {
+        var tblBtn = e.target.closest('[data-tbl-act]');
+        if (!tblBtn) return;
+        e.preventDefault(); e.stopPropagation();
+        self.handleTableAction(tblBtn.getAttribute('data-tbl-act'), self._floatingTableWrap);
+      });
+    }
+    var editorWrap = document.getElementById('editor-wrap');
+    if (editorWrap && global.ResizeObserver) {
+      this._tblRo = new ResizeObserver(function () { self.updateFloatingTableTools(); });
+      this._tblRo.observe(editorWrap);
+    }
+
     c.addEventListener('focusout', function (e) {
       var closedIdx = self.editing;
       var closedTarget = e.target;
@@ -141,7 +159,7 @@
         var currentBlockEl = self.app.virt.nodes.get(self.editing);
         var active = document.activeElement;
         if (!currentBlockEl) return;
-        if (active && (currentBlockEl.contains(active) || (active.closest && active.closest('#toolbar,.dropdown,#ctx-menu,#findbar,#modal')))) return;
+        if (active && (currentBlockEl.contains(active) || (active.closest && active.closest('#toolbar,.dropdown,#ctx-menu,#findbar,#modal,#table-tools-float')))) return;
         self.commit(false);
       }, 0);
     });
@@ -151,9 +169,14 @@
       if (sel && sel.anchorNode) {
         var el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
         var cell = el && el.closest ? el.closest('td,th') : null;
-        if (cell && c.contains(cell)) self._activeCell = cell;
+        if (cell && c.contains(cell)) {
+          self._activeCell = cell;
+          var wrap = cell.closest('.mf-table-wrap');
+          if (wrap) self.syncTableToolState(wrap);
+        }
       }
       self.scheduleContext();
+      self.updateFloatingTableTools();
     });
     document.addEventListener('mouseup', function (e) {
       if (e.button !== 0 || !self.mouseSelecting) return;
@@ -175,7 +198,7 @@
       }
     }, true);
 
-    global.addEventListener('resize', function () { self.app.virt.invalidateAll(); });
+    global.addEventListener('resize', function () { self.app.virt.invalidateAll(); self.updateFloatingTableTools(); });
     this.ensureLangDatalist();
   };
 
@@ -637,35 +660,141 @@
   /* ====================================================================== *
    * Interactive Table Toolbar & Cell Operations
    * ====================================================================== */
+  function tableToolsMarkup(dims) {
+    return (
+      '<span class="mf-tbl-dim">' + dims + '</span>' +
+      '<span class="mf-tbl-sep"></span>' +
+      '<button type="button" class="mf-tbl-btn" data-tbl-act="alignLeft" title="左对齐">居左</button>' +
+      '<button type="button" class="mf-tbl-btn" data-tbl-act="alignCenter" title="居中对齐">居中</button>' +
+      '<button type="button" class="mf-tbl-btn" data-tbl-act="alignRight" title="右对齐">居右</button>' +
+      '<span class="mf-tbl-sep"></span>' +
+      '<button type="button" class="mf-tbl-btn" data-tbl-act="rowAbove" title="在上方插入行">+上行</button>' +
+      '<button type="button" class="mf-tbl-btn" data-tbl-act="rowBelow" title="在下方插入行 (Ctrl+Enter)">+下行</button>' +
+      '<button type="button" class="mf-tbl-btn" data-tbl-act="colLeft" title="在左侧插入列">+左列</button>' +
+      '<button type="button" class="mf-tbl-btn" data-tbl-act="colRight" title="在右侧插入列">+右列</button>' +
+      '<span class="mf-tbl-sep"></span>' +
+      '<button type="button" class="mf-tbl-btn danger" data-tbl-act="rowDel" title="删除当前行">删行</button>' +
+      '<button type="button" class="mf-tbl-btn danger" data-tbl-act="colDel" title="删除当前列">删列</button>'
+    );
+  }
+
   Editor.prototype.prepareTableTools = function (view) {
     var wraps = view.querySelectorAll('.mf-table-wrap');
     for (var i = 0; i < wraps.length; i++) {
       var wrap = wraps[i];
-      if (wrap.querySelector(':scope > .mf-table-tools')) continue;
-      var bar = document.createElement('div');
-      bar.className = 'mf-table-tools';
-      bar.contentEditable = 'false';
-      var tbl = wrap.querySelector('table');
-      var dims = tbl ? (tbl.rows.length + ' × ' + (tbl.rows[0] ? tbl.rows[0].cells.length : 0)) : '';
-      bar.innerHTML =
-        '<span class="mf-tbl-dim">' + dims + '</span>' +
-        '<span class="mf-tbl-sep"></span>' +
-        '<button type="button" class="mf-tbl-btn" data-tbl-act="alignLeft" title="左对齐">居左</button>' +
-        '<button type="button" class="mf-tbl-btn" data-tbl-act="alignCenter" title="居中对齐">居中</button>' +
-        '<button type="button" class="mf-tbl-btn" data-tbl-act="alignRight" title="右对齐">居右</button>' +
-        '<span class="mf-tbl-sep"></span>' +
-        '<button type="button" class="mf-tbl-btn" data-tbl-act="rowAbove" title="在上方插入行">+上行</button>' +
-        '<button type="button" class="mf-tbl-btn" data-tbl-act="rowBelow" title="在下方插入行 (Ctrl+Enter)">+下行</button>' +
-        '<button type="button" class="mf-tbl-btn" data-tbl-act="colLeft" title="在左侧插入列">+左列</button>' +
-        '<button type="button" class="mf-tbl-btn" data-tbl-act="colRight" title="在右侧插入列">+右列</button>' +
-        '<span class="mf-tbl-sep"></span>' +
-        '<button type="button" class="mf-tbl-btn danger" data-tbl-act="rowDel" title="删除当前行">删行</button>' +
-        '<button type="button" class="mf-tbl-btn danger" data-tbl-act="colDel" title="删除当前列">删列</button>';
-      wrap.insertBefore(bar, wrap.firstChild);
+      if (!wrap.querySelector(':scope > .mf-table-tools')) {
+        var bar = document.createElement('div');
+        bar.className = 'mf-table-tools';
+        bar.contentEditable = 'false';
+        var tbl = wrap.querySelector('table');
+        var dims = tbl ? (tbl.rows.length + ' × ' + (tbl.rows[0] ? tbl.rows[0].cells.length : 0)) : '';
+        bar.innerHTML = tableToolsMarkup(dims);
+        wrap.insertBefore(bar, wrap.firstChild);
+      }
+      this.syncTableToolState(wrap);
+    }
+    this.updateFloatingTableTools();
+  };
+
+  Editor.prototype.syncTableToolState = function (wrap) {
+    if (!wrap) return;
+    var tbl = wrap.querySelector('table');
+    if (!tbl || !tbl.rows.length) return;
+    var dims = tbl.rows.length + ' × ' + (tbl.rows[0] ? tbl.rows[0].cells.length : 0);
+    var cell = this._activeCell && tbl.contains(this._activeCell) ? this._activeCell : tbl.rows[0].cells[0];
+    var align = '';
+    if (cell) {
+      align = cell.style.textAlign || (tbl.rows[0].cells[cell.cellIndex] && tbl.rows[0].cells[cell.cellIndex].style.textAlign) || '';
+    }
+    var bars = [];
+    var inlineBar = wrap.querySelector(':scope > .mf-table-tools');
+    if (inlineBar) bars.push(inlineBar);
+    if (this._floatingTableBar && this._floatingTableWrap === wrap) bars.push(this._floatingTableBar);
+    for (var i = 0; i < bars.length; i++) {
+      var b = bars[i];
+      var dimEl = b.querySelector('.mf-tbl-dim');
+      if (dimEl) dimEl.textContent = dims;
+      var btns = b.querySelectorAll('[data-tbl-act^="align"]');
+      for (var j = 0; j < btns.length; j++) {
+        var act = btns[j].getAttribute('data-tbl-act');
+        var match = (act === 'alignLeft' && align === 'left') || (act === 'alignCenter' && align === 'center') || (act === 'alignRight' && align === 'right');
+        btns[j].classList.toggle('active', match);
+        btns[j].setAttribute('aria-pressed', match ? 'true' : 'false');
+      }
     }
   };
 
+  Editor.prototype.hideFloatingTableTools = function () {
+    if (this._floatingTableWrap) {
+      var prevInline = this._floatingTableWrap.querySelector(':scope > .mf-table-tools');
+      if (prevInline) prevInline.classList.remove('mf-table-tools-ghost');
+      this._floatingTableWrap = null;
+    }
+    if (this._floatingTableBar) {
+      this._floatingTableBar.classList.add('hidden');
+    }
+  };
+
+  Editor.prototype.updateFloatingTableTools = function () {
+    if (!this._floatingTableBar) this._floatingTableBar = document.getElementById('table-tools-float');
+    var floatBar = this._floatingTableBar;
+    if (!floatBar) return;
+    if (this.editing < 0 || !this.rich || this.app.mode === 'source') {
+      this.hideFloatingTableTools();
+      return;
+    }
+    var view = this.activeView();
+    if (!view) { this.hideFloatingTableTools(); return; }
+    var wrap = (this._activeCell && view.contains(this._activeCell)) ? this._activeCell.closest('.mf-table-wrap') : null;
+    if (!wrap) wrap = view.querySelector('.mf-table-wrap');
+    var inlineBar = wrap && wrap.querySelector(':scope > .mf-table-tools');
+    if (!wrap || !inlineBar) { this.hideFloatingTableTools(); return; }
+
+    var editorWrap = document.getElementById('editor-wrap');
+    var scroller = this.app.dom && this.app.dom.scroller;
+    if (!editorWrap || !scroller) { this.hideFloatingTableTools(); return; }
+
+    var edRect = editorWrap.getBoundingClientRect();
+    var scRect = scroller.getBoundingClientRect();
+    var wrapRect = wrap.getBoundingClientRect();
+    var barRect = inlineBar.getBoundingClientRect();
+
+    // Float inside the top inner edge of the visible editor viewport only when
+    // the table's top toolbar has actually scrolled above the viewport while the table remains visible.
+    var shouldFloat = barRect.top < scRect.top - 1 && wrapRect.bottom > scRect.top + 36 && wrapRect.top < scRect.bottom;
+    if (!shouldFloat) {
+      this.hideFloatingTableTools();
+      return;
+    }
+
+    if (this._floatingTableWrap && this._floatingTableWrap !== wrap) {
+      var oldInline = this._floatingTableWrap.querySelector(':scope > .mf-table-tools');
+      if (oldInline) oldInline.classList.remove('mf-table-tools-ghost');
+    }
+    if (this._floatingTableWrap !== wrap || !floatBar.firstElementChild) {
+      var tbl = wrap.querySelector('table');
+      var dims = tbl ? (tbl.rows.length + ' × ' + (tbl.rows[0] ? tbl.rows[0].cells.length : 0)) : '';
+      floatBar.innerHTML = tableToolsMarkup(dims);
+    }
+    this._floatingTableWrap = wrap;
+    inlineBar.classList.add('mf-table-tools-ghost');
+    floatBar.classList.remove('hidden');
+    this.syncTableToolState(wrap);
+
+    var left = Math.max(8, Math.round(wrapRect.left - edRect.left));
+    var rightLimit = Math.max(208, Math.round(edRect.width - 18));
+    var right = Math.min(Math.round(wrapRect.right - edRect.left), rightLimit);
+    var width = Math.max(200, right - left);
+    if (left + width > rightLimit) left = Math.max(8, rightLimit - width);
+    var barH = floatBar.offsetHeight || barRect.height || 31;
+    var top = Math.min(6, Math.round(wrapRect.bottom - edRect.top - barH - 4));
+    floatBar.style.left = left + 'px';
+    floatBar.style.width = width + 'px';
+    floatBar.style.top = top + 'px';
+  };
+
   Editor.prototype.removeTableTools = function (view) {
+    this.hideFloatingTableTools();
     if (!view) return;
     var bars = view.querySelectorAll('.mf-table-tools');
     for (var i = 0; i < bars.length; i++) bars[i].remove();
@@ -680,6 +809,8 @@
     r.collapse(!!atStart);
     var s = global.getSelection();
     s.removeAllRanges(); s.addRange(r);
+    var wrap = cell.closest && cell.closest('.mf-table-wrap');
+    if (wrap) this.syncTableToolState(wrap);
   };
 
   Editor.prototype.handleTableAction = function (act, wrap) {
@@ -768,9 +899,11 @@
       this.focusCell(tbl.rows[rIdx].cells[targetCol], false);
     }
 
-    var dimEl = wrap.querySelector('.mf-tbl-dim');
-    if (dimEl) dimEl.textContent = tbl.rows.length + ' × ' + (tbl.rows[0] ? tbl.rows[0].cells.length : 0);
+    this.syncTableToolState(wrap);
     this.markChanged();
+    this.updateFloatingTableTools();
+    var selfTbl = this;
+    requestAnimationFrame(function () { selfTbl.updateFloatingTableTools(); });
   };
 
   /* ====================================================================== *
@@ -1045,6 +1178,7 @@
     app.virt.invalidate(idx);
     app.updateChrome();
     this.updateContext();
+    this.updateFloatingTableTools();
   };
 
   Editor.prototype.autoGrow = function (ta) {

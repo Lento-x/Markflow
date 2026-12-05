@@ -1,7 +1,7 @@
 {
   "name": "markflow",
   "productName": "MarkFlow",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "A Typora-like WYSIWYG Markdown reader/editor that stays fast on multi-megabyte files (no 2MB ceiling).",
   "main": "electron/main.js",
   "author": "MarkFlow contributors",
@@ -11,7 +11,7 @@
     "test": "node test/test-core.js",
     "smoke": "electron . --smoke",
     "bench": "node test/bench-large.js",
-    "pack": "electron-packager . MarkFlow --platform=win32 --arch=x64 --out=release --overwrite --icon=assets/icon.ico --app-version=2.1.1 --ignore=release/ --ignore=test/ --ignore=samples/ --ignore=.git/ --ignore=make_icon.py"
+    "pack": "electron-packager . MarkFlow --platform=win32 --arch=x64 --out=release --overwrite --icon=assets/icon.ico --app-version=2.1.2 --ignore=release/ --ignore=test/ --ignore=samples/ --ignore=.git/ --ignore=make_icon.py"
   },
   "dependencies": {
     "katex": "^0.16.11",
