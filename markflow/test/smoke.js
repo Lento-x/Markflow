@@ -41,7 +41,7 @@ async function runSmoke() {
   const welcomeBtns = await run('Array.from(document.querySelectorAll("#welcome [data-act]")).map(b=>b.getAttribute("data-act"))');
   rec('welcome has no stress button', welcomeBtns.indexOf('largeDemo') < 0, welcomeBtns);
   const chrome = await run('(function(){var uses=Array.from(document.querySelectorAll("#toolbar use"));var buttons=Array.from(document.querySelectorAll("#toolbar [data-act]"));return {actions:buttons.length,missing:uses.filter(function(u){return !document.querySelector(u.getAttribute("href"));}).length,strokes:buttons.filter(function(b){var i=b.querySelector("svg");return i&&getComputedStyle(i).strokeWidth!=="1.7px";}).length};})()');
-  rec('all toolbar actions and icon references preserved', chrome.actions === 37 && chrome.missing === 0, chrome);
+  rec('all toolbar actions and icon references preserved', chrome.actions === 39 && chrome.missing === 0, chrome);
   rec('toolbar icons use one stroke style', chrome.strokes === 0, chrome);
 
   const demo = await run('(async()=>{await window.__app.openDemo();const a=window.__app;const h=a.dom.content.innerHTML;return {blocks:a.blocks.length,nodes:a.virt.nodes.size,roundTrip:a.serialize()===a.originalText,h1:h.indexOf("<h1")>=0,code:h.indexOf("mf-code-wrap")>=0,table:h.indexOf("mf-table")>=0,task:h.indexOf("mf-task")>=0,mark:h.indexOf("<mark")>=0};})()');
@@ -419,6 +419,182 @@ async function runSmoke() {
   }
   await wait(120);
   try { fs.rmSync(mwDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (_) {}
+
+  /* ============ Cross-paragraph drag selection & inline footnote editing (v2.1.3) ============ */
+  async function sendMouseClick(x, y, modifiers) {
+    win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1, modifiers: modifiers || [] });
+    await wait(15);
+    win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1, modifiers: modifiers || [] });
+    await wait(45);
+  }
+  async function sendMouseDrag(x1, y1, x2, y2, clearSel) {
+    if (clearSel) await run('window.__app.hideFloatingBar(); window.getSelection().removeAllRanges();');
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: x1, y: y1, button: 'left', clickCount: 1 });
+    await wait(15);
+    for (let s = 1; s <= 8; s++) {
+      win.webContents.sendInputEvent({
+        type: 'mouseMove',
+        x: Math.round(x1 + (x2 - x1) * (s / 8)),
+        y: Math.round(y1 + (y2 - y1) * (s / 8)),
+        modifiers: ['leftButtonDown']
+      });
+      await wait(8);
+    }
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: x2, y: y2, button: 'left', clickCount: 1 });
+    await wait(35);
+    return run('(function(){ var s=window.getSelection(); return { text: s ? s.toString() : "", collapsed: s ? s.isCollapsed : true, editing: window.__app.editor.editing }; })()');
+  }
+  async function sendChars(str) {
+    for (const ch of str) { win.webContents.sendInputEvent({ type: 'char', keyCode: ch }); await wait(10); }
+    await wait(20);
+  }
+  async function sendKey(keyCode, modifiers) {
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: modifiers || [] });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: modifiers || [] });
+    await wait(25);
+  }
+
+  const selMd = [
+    '第一段文字：这是一段用于测试跨段落拖拽选择的正文，含[链接测试](https://example.com)与脚注[^1]。',
+    '',
+    '第二段文字：从已进入编辑态的段落向下或向上拖选，应流畅跨越段落边界。',
+    '',
+    '第三段文字：继续跨越多个段落依然完整选中。',
+    '',
+    '[^1]: 示例脚注定义。',
+    ''
+  ].join('\n');
+  await run('window.__app.openText(' + JSON.stringify(selMd) + ', "cross-select.md", null)');
+  await wait(120);
+  const selCoords = await run('(function(){ var out=[]; document.querySelectorAll("#write .mf-block").forEach(function(b){ var p=b.querySelector(".mf-p"); if(!p)return; var r=p.getBoundingClientRect(); out.push({idx:Number(b.getAttribute("data-idx")),x:Math.round(r.left+40),y:Math.round(r.top+r.height/2),left:Math.round(r.left)}); }); return out; })()');
+  await sendMouseClick(selCoords[0].x, selCoords[0].y);
+  const crossDown = await sendMouseDrag(selCoords[0].x + 70, selCoords[0].y, selCoords[0].x + 70, selCoords[1].y, false);
+  await run('window.__app.hideFloatingBar(); window.getSelection().removeAllRanges();');
+  await sendMouseClick(selCoords[0].x, selCoords[0].y);
+  const crossMulti = await sendMouseDrag(selCoords[0].x, selCoords[0].y, selCoords[2].x + 120, selCoords[2].y, false);
+  await run('window.__app.hideFloatingBar(); window.getSelection().removeAllRanges();');
+  await sendMouseClick(selCoords[1].x, selCoords[1].y);
+  const crossUp = await sendMouseDrag(selCoords[1].x + 120, selCoords[1].y, selCoords[0].x, selCoords[0].y, false);
+  await run('window.__app.hideFloatingBar(); window.getSelection().removeAllRanges();');
+  await sendMouseClick(selCoords[0].x, selCoords[0].y);
+  await run('document.execCommand("insertText", false, "新字"); window.__app.editor.markChanged();');
+  await wait(20);
+  const crossDirty = await sendMouseDrag(selCoords[0].x, selCoords[0].y, selCoords[1].x + 120, selCoords[1].y, false);
+  const crossDirtyRaw = await run('window.__app.serialize()');
+  await run('window.__app.editor.commit(false); window.getSelection().removeAllRanges();');
+  await wait(25);
+  const linkPt = await run('(function(){ var a=document.querySelector("#write a.mf-link"); var r=a.getBoundingClientRect(); return {x:Math.round(r.left+10),y:Math.round(r.top+r.height/2)}; })()');
+  const crossFromLink = await sendMouseDrag(linkPt.x, linkPt.y, selCoords[1].x + 120, selCoords[1].y, true);
+  const fnPt = await run('(function(){ var f=document.querySelector("#write .mf-fnref"); var r=f.getBoundingClientRect(); return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}; })()');
+  const crossFromFn = await sendMouseDrag(fnPt.x, fnPt.y, selCoords[1].x + 120, selCoords[1].y, true);
+  rec('cross-paragraph mouse drag from active editing block selects across paragraphs (down, multi, up, dirty, link, fnref)',
+    !crossDown.collapsed && crossDown.text.indexOf('第二段') >= 0 &&
+    crossMulti.text.indexOf('第二段') >= 0 && crossMulti.text.indexOf('第三段') >= 0 &&
+    crossUp.text.indexOf('跨段落') >= 0 && crossUp.text.indexOf('第二段') >= 0 &&
+    crossDirty.text.indexOf('第二段') >= 0 && crossDirtyRaw.indexOf('新字') >= 0 &&
+    crossFromLink.text.indexOf('第二段') >= 0 &&
+    crossFromFn.text.indexOf('第二段') >= 0,
+    { down: crossDown.text.length, multi: crossMulti.text.length, up: crossUp.text.length, dirty: crossDirty.text.length, fromLink: crossFromLink.text.length, fromFn: crossFromFn.text.length });
+
+  // Footnote reference: unescaped [] typing, live [^6], editable [^ / ] delimiters, toolbar button & Ctrl+Click jump
+  const liveMdExpr = '(window.__app.editor.syncMarkerState(), MF.viewToMarkdown(window.__app.editor.activeView(), {hadNewline:true}).trim())';
+  await run('window.__app.openText("测试正文"+String.fromCharCode(10),"fn-literal.md",null)');
+  await wait(40);
+  await run('window.__app.editor.enter(0,{atStart:false})');
+  await sendChars('[说明]与[^6]');
+  await wait(30);
+  const fnLiveTyped = await run('({raw:' + liveMdExpr + ',refs:document.querySelectorAll("#write .mf-fnref").length,fnId:document.querySelector("#write .mf-fnref")&&document.querySelector("#write .mf-fnref").getAttribute("data-fn-id")})');
+  await sendKey('Backspace');
+  const fnAfterBs1 = await run(liveMdExpr);
+  await sendKey('Backspace');
+  await sendKey('Backspace');
+  await sendKey('Backspace');
+  const fnAfterBs4 = await run('({live:' + liveMdExpr + ',refs:document.querySelectorAll("#write .mf-fnref").length,raw:window.__app.serialize().trim()})');
+
+  await run('window.__app.openText("测试正文"+String.fromCharCode(10),"fn-toolbar.md",null)');
+  await wait(40);
+  await run('window.__app.editor.enter(0,{atStart:false}); document.querySelector("#toolbar [data-act=footnote]").click();');
+  await wait(30);
+  const fnBtnState = await run('(function(){ var open=document.querySelector("#write .mf-delimiter-open"),close=document.querySelector("#write .mf-delimiter-close"),s=window.getSelection(),anc=s&&s.anchorNode&&(s.anchorNode.nodeType===1?s.anchorNode:s.anchorNode.parentElement); return {open:open&&open.textContent,close:close&&close.textContent,openCe:open&&open.contentEditable,closeCe:close&&close.contentEditable,inFn:!!(anc&&anc.closest(".mf-fnref")),active:document.querySelector("#toolbar [data-act=footnote]").classList.contains("active")}; })()');
+  await sendChars('6');
+  await wait(40);
+  await shot('28-footnote-inline-edit');
+  await sendKey('Enter');
+  await sendChars('后续');
+  const fnToolbarAfter = await run('({delims:document.querySelectorAll("#write .mf-delimiter").length,raw:window.__app.serialize().trim()})');
+
+  const fnParts = ['这是一段包含脚注引用的正文[^6]。'];
+  for (let fi = 0; fi < 45; fi++) fnParts.push('脚注测试填充段落 ' + fi + ' 用于验证单击编辑不跳转与 Ctrl+单击精准跳转。');
+  fnParts.push('[^6]: 第 6 号脚注说明。');
+  fnParts.push('[^9]: 第 9 号脚注说明。');
+  await run('window.__app.openText(' + JSON.stringify(fnParts.join('\n\n') + '\n') + ', "fn-jump.md", null)');
+  await wait(100);
+  const fn6Pt = await run('(function(){ var el=document.querySelector("#write .mf-fnref"); var r=el.getBoundingClientRect(); return {x:Math.round(r.right-2),y:Math.round(r.top+r.height/2)}; })()');
+  await sendMouseClick(fn6Pt.x, fn6Pt.y);
+  const fnPlainClick = await run('(function(){ var s=window.getSelection(),anc=s&&s.anchorNode&&(s.anchorNode.nodeType===1?s.anchorNode:s.anchorNode.parentElement),open=document.querySelector("#write .mf-delimiter-open"),close=document.querySelector("#write .mf-delimiter-close"); return {scrollTop:Math.round(window.__app.dom.scroller.scrollTop),inFn:!!(anc&&anc.closest(".mf-fnref")),open:open&&open.textContent,close:close&&close.textContent}; })()');
+  await sendKey('Backspace');
+  await sendChars('9');
+  const fnInlineEdited = await run('window.__app.serialize().split("\\n")[0]');
+  await run('window.__app.dom.scroller.scrollTop=0; window.__app.virt.render(true,true);');
+  await wait(40);
+  const fn9Pt = await run('(function(){ var el=document.querySelector("#write .mf-fnref"); var r=el.getBoundingClientRect(); return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}; })()');
+  await sendMouseClick(fn9Pt.x, fn9Pt.y, ['control']);
+  await wait(80);
+  const fnCtrlJump = await run('(function(){ var a=window.__app,def=document.getElementById("fn-9"),r=def&&def.getBoundingClientRect(),sr=a.dom.scroller.getBoundingClientRect(); return {scrollTop:Math.round(a.dom.scroller.scrollTop),found:!!def,inView:!!(r&&r.top>=sr.top-4&&r.bottom<=sr.bottom+4)}; })()');
+
+  // Cursor touching [6] reveals delimiters; editing/deleting [^ or ] persists verbatim and unwraps cleanly
+  await run('window.__app.openText("测试[^6]结束"+String.fromCharCode(10),"fn-delim-edit.md",null)');
+  await wait(40);
+  await run('(function(){ var a=window.__app; a.editor.enter(0,{atStart:true}); var p=document.querySelector("#write .mf-p"); var t=Array.from(p.childNodes).find(function(n){return n.nodeType===3&&n.nodeValue.indexOf("测试")>=0;}); var r=document.createRange(); r.setStart(t,t.nodeValue.length); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); a.editor.updateContext(); })()');
+  const fnTouchReveal = await run('({open:document.querySelector("#write .mf-delimiter-open")&&document.querySelector("#write .mf-delimiter-open").textContent,close:document.querySelector("#write .mf-delimiter-close")&&document.querySelector("#write .mf-delimiter-close").textContent})');
+  // Walk right into [^6] -> ^ -> 6, then delete ^ to turn [^6] into literal [6]
+  await sendKey('Right');
+  await sendKey('Right');
+  await sendKey('Backspace');
+  const fnCaretEditedOpen = await run(liveMdExpr);
+  await run('window.__app.editor.placeCaret(window.__app.editor.activeView(), true); window.__app.editor.updateContext();');
+  const fnUnwrappedOpen = await run('({refs:document.querySelectorAll("#write .mf-fnref").length,text:document.querySelector("#write .mf-p").textContent.replace(/\\u200b/g,""),raw:window.__app.serialize().trim()})');
+
+  await run('window.__app.openText("右界定符[^6]结束"+String.fromCharCode(10),"fn-delim-close.md",null)');
+  await wait(40);
+  const fnClosePt = await run('(function(){ var el=document.querySelector("#write .mf-fnref"); var r=el.getBoundingClientRect(); return {x:Math.round(r.right-2),y:Math.round(r.top+r.height/2)}; })()');
+  await sendMouseClick(fnClosePt.x, fnClosePt.y);
+  await sendKey('Delete');
+  const fnDeletedClose = await run(liveMdExpr);
+  await run('window.__app.editor.commit(false)');
+  const fnUnwrappedClose = await run('({refs:document.querySelectorAll("#write .mf-fnref").length,raw:window.__app.serialize().trim()})');
+
+  await run('window.__app.openText("正文12结束"+String.fromCharCode(10),"fn-sel.md",null)');
+  await wait(30);
+  await run('var v=window.__app.dom.content.querySelector(".mf-view"); window.__app.editor.selectText(v,"12"); document.querySelector("#float-bar [data-act=footnote]").click();');
+  await wait(25);
+  const fnFromSel = await run('window.__app.serialize().trim()');
+
+  await run('window.__app.openText("源码段落"+String.fromCharCode(10),"fn-src.md",null); window.__app.setMode("source"); window.__app.editor.enter(0,{atStart:false}); document.querySelector("#toolbar [data-act=footnote]").click();');
+  await wait(25);
+  const fnSource = await run('(function(){ var ta=document.querySelector("#write .mf-src"); return {val:ta&&ta.value,s:ta&&ta.selectionStart,e:ta&&ta.selectionEnd}; })()');
+  await run('window.__app.setMode("live")');
+
+  rec('brackets stay unescaped, live [^6] renders & backspaces char-by-char, and toolbar inserts editable delimiters',
+    fnLiveTyped.raw === '测试正文[说明]与[^6]' && fnLiveTyped.refs === 1 && fnLiveTyped.fnId === '6' &&
+    fnAfterBs1 === '测试正文[说明]与[^6' &&
+    fnAfterBs4.live === '测试正文[说明]与' && fnAfterBs4.raw === '测试正文[说明]与' && fnAfterBs4.refs === 0 &&
+    fnBtnState.open === '[^' && fnBtnState.close === ']' && fnBtnState.openCe === 'true' && fnBtnState.closeCe === 'true' && fnBtnState.inFn && fnBtnState.active &&
+    fnToolbarAfter.raw === '测试正文[^6]后续' && fnToolbarAfter.delims === 0 &&
+    fnFromSel === '正文[^12]结束' &&
+    fnSource.val === '源码段落[^]' && fnSource.s === 6 && fnSource.e === 6,
+    { fnLiveTyped, fnAfterBs1, fnAfterBs4, fnBtnState, fnToolbarAfter, fnFromSel, fnSource });
+
+  rec('touching or clicking [6] reveals editable [^ / ] delimiters without jumping; Ctrl+click jumps to footnote',
+    fnPlainClick.scrollTop === 0 && fnPlainClick.inFn && fnPlainClick.open === '[^' && fnPlainClick.close === ']' &&
+    fnInlineEdited === '这是一段包含脚注引用的正文[^9]。' &&
+    fnCtrlJump.scrollTop > 300 && fnCtrlJump.found && fnCtrlJump.inView &&
+    fnTouchReveal.open === '[^' && fnTouchReveal.close === ']' &&
+    fnCaretEditedOpen === '测试[6]结束' &&
+    fnUnwrappedOpen.refs === 0 && fnUnwrappedOpen.text === '测试[6]结束' && fnUnwrappedOpen.raw === '测试[6]结束' &&
+    fnDeletedClose === '右界定符[^6结束' &&
+    fnUnwrappedClose.refs === 0 && fnUnwrappedClose.raw === '右界定符[^6结束',
+    { fnPlainClick, fnInlineEdited, fnCtrlJump, fnTouchReveal, fnCaretEditedOpen, fnUnwrappedOpen, fnDeletedClose, fnUnwrappedClose });
 
   const largeSplit = await run('(async()=>{var a=window.__app;await a.openText(' + JSON.stringify(makeDoc(5 * 1048576)) + ',"big5m.md",null);var pIdx=a.blocks.findIndex(b=>b.type==="paragraph");a.editor.enter(pIdx,{atStart:false});var t0=performance.now();a.editor.activeView().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));var dt=performance.now()-t0;var nodes=a.virt.domNodes();a.editor.commit(false);return {dt,nodes,blocks:a.blocks.length};})()');
   rec('5MB live Enter paragraph split stays < 80ms and keeps DOM tiny', largeSplit.dt < 80 && largeSplit.nodes < 80, largeSplit);

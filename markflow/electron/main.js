@@ -455,6 +455,7 @@ function buildMenu() {
         { label: '高亮', accelerator: 'CmdOrCtrl+Shift+H', click: () => send('mark') },
         { type: 'separator' },
         { label: '超链接', accelerator: 'CmdOrCtrl+K', click: () => send('link') },
+        { label: '脚注引用', accelerator: 'CmdOrCtrl+Shift+F', click: () => send('footnote') },
         { label: '图像', accelerator: 'CmdOrCtrl+Shift+I', click: () => send('image') }
       ]
     },

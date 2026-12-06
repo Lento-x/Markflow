@@ -13,8 +13,6 @@
       .replace(/`/g, '\\`')
       .replace(/\*/g, '\\*')
       .replace(/_/g, '\\_')
-      .replace(/\[/g, '\\[')
-      .replace(/\]/g, '\\]')
       .replace(/</g, '\\<')
       .replace(/~~/g, '\\~~')
       .replace(/==/g, '\\==');
@@ -86,8 +84,17 @@
       return inlineDelimiters(el, texBody.replace(/\$/g, '\\$'), '$', '$');
     }
     if (el.classList.contains('mf-fnref')) {
-      var id = (el.id && el.id.indexOf('fnref-') === 0) ? el.id.slice(6) : clean(el.textContent).replace(/^\[|\]$/g, '');
-      return '[^' + id + ']';
+      var fnBody = clean(el.textContent);
+      var customOpen = el.getAttribute('data-mf-open');
+      var customClose = el.getAttribute('data-mf-close');
+      if (customOpen !== null || customClose !== null) {
+        return (customOpen === null ? '[^' : customOpen) + fnBody + (customClose === null ? ']' : customClose);
+      }
+      var id = fnBody.replace(/^\[|\]$/g, '').replace(/[\s\]]+/g, '');
+      if (!id) {
+        id = el.getAttribute('data-fn-id') || ((el.id && el.id.indexOf('fnref-') === 0) ? el.id.slice(6) : '');
+      }
+      return id ? ('[^' + id + ']') : '';
     }
     if (tag === 'BR') return terminalBreak(el) ? '' : '  \n';
     if (tag === 'IMG') return '![' + clean(el.getAttribute('alt')).replace(/\]/g, '\\]') + '](' + sourceUrl(el.getAttribute('src'), ctx) + titleSuffix(el) + ')';

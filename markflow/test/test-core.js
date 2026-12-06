@@ -7,6 +7,7 @@ require('../js/render.js');
 require('../js/virtualizer.js');
 require('../js/typora-themes.js');
 require('../js/find-replace.js');
+require('../js/serializer.js');
 require('../js/editor.js');
 const MF = globalThis.MF;
 const BT = String.fromCharCode(96);
@@ -413,6 +414,45 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   eq('table with empty middle row round-trips losslessly', emptyRowLex.blocks.map(b => MF.blockRaw(emptyRowLex.li, b)).join(''), emptyRowTable);
   const emptyRowHtml = MF.renderBlock(emptyRowLex.li, emptyRowLex.blocks[0], { tables: true }, 0);
   eq('table with empty middle row renders 3 tbody rows', (emptyRowHtml.match(/<tr>/g) || []).length, 4);
+
+  /* ============ 7h. Footnote ref inline editing, unescaped brackets & delimiter serializer ============ */
+  const fnRefHtml = MF.inline.render('正文[^6]');
+  ok('fnref renders anchor with id and draggable=false',
+    fnRefHtml.includes('<sup class="mf-fnref" id="fnref-6" data-fn-id="6">') &&
+    fnRefHtml.includes('<a href="#fn-6" draggable="false"') &&
+    fnRefHtml.includes('>6</a></sup>'), fnRefHtml);
+  ok('editor FORMAT_ACTION includes footnote', MF.Editor.prototype.FORMAT_ACTION.test('footnote'));
+  const makeClassList = (...cls) => ({ contains: c => cls.includes(c) });
+  const makeFnMock = (body, attrs) => ({
+    childNodes: [{
+      nodeType: 1, tagName: 'P', classList: makeClassList('mf-p'),
+      textContent: '正文' + body,
+      getAttribute: () => null,
+      querySelector: () => null,
+      childNodes: [
+        { nodeType: 3, nodeValue: '正文' },
+        {
+          nodeType: 1, tagName: 'SUP', id: attrs.id || '', classList: makeClassList('mf-fnref'),
+          textContent: body,
+          getAttribute: k => (Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+          querySelector: () => null,
+          childNodes: []
+        }
+      ]
+    }]
+  });
+  eq('serializer reads live edited fnref text over stale id',
+    MF.viewToMarkdown(makeFnMock('9', { id: 'fnref-6', 'data-fn-id': '6' }), { hadNewline: true }), '正文[^9]\n');
+  eq('serializer respects edited open delimiter [^ -> [ verbatim',
+    MF.viewToMarkdown(makeFnMock('6', { id: 'fnref-6', 'data-fn-id': '6', 'data-mf-open': '[', 'data-mf-close': ']' }), { hadNewline: true }), '正文[6]\n');
+  eq('serializer respects deleted close delimiter verbatim',
+    MF.viewToMarkdown(makeFnMock('6', { id: 'fnref-6', 'data-fn-id': '6', 'data-mf-open': '[^', 'data-mf-close': '' }), { hadNewline: true }), '正文[^6\n');
+  eq('serializer respects deleted both delimiters verbatim',
+    MF.viewToMarkdown(makeFnMock('6', { id: 'fnref-6', 'data-fn-id': '6', 'data-mf-open': '', 'data-mf-close': '' }), { hadNewline: true }), '正文6\n');
+  eq('serializer preserves empty fnref delimiters literally while open',
+    MF.viewToMarkdown(makeFnMock('', { 'data-mf-open': '[^', 'data-mf-close': ']' }), { hadNewline: true }), '正文[^]\n');
+  eq('square brackets [ and ] are written verbatim without backslash escaping',
+    MF.escapeMarkdownText('正文[说明]与[^6]'), '正文[说明]与[^6]');
 
   /* ============ 8. No artificial size ceiling ============ */
   // A representative section: heading, prose, list, code, table, quote.

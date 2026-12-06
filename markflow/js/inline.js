@@ -94,7 +94,7 @@
     { n: 'fnref', re: /\[\^([^\]\s]+)\]/y,
       fn: function (m) {
         var id = escapeHtml(m[1]);
-        return '<sup class="mf-fnref" id="fnref-' + id + '"><a href="#fn-' + id + '">[' + id + ']</a></sup>';
+        return '<sup class="mf-fnref" id="fnref-' + id + '" data-fn-id="' + id + '"><a href="#fn-' + id + '" draggable="false" title="单击编辑脚注引用 · Ctrl+点击跳转到脚注">' + id + '</a></sup>';
       } },
 
     { n: 'link', re: /\[([^\]]*)\]\(\s*<?([^\s>)]*)>?(?:\s+["']([^"']*)["'])?\s*\)/y,

@@ -278,10 +278,34 @@
     var first = Math.max(0, this.heights.indexAt(st) - this.overscanTop);
     var last = Math.min(n - 1, this.heights.indexAt(st + vh) + this.overscanBottom);
 
+    // Preserve blocks spanned by an active non-collapsed selection so scrolling
+    // during cross-paragraph drag never recycles the selection anchor.
+    var selAnchorIdx = -1, selFocusIdx = -1, selKeepMin = -1, selKeepMax = -1;
+    var sel = global.getSelection && global.getSelection();
+    if (sel && sel.rangeCount && !sel.isCollapsed) {
+      var aEl = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+      var fEl = sel.focusNode && (sel.focusNode.nodeType === 1 ? sel.focusNode : sel.focusNode.parentElement);
+      var aBlk = aEl && aEl.closest && this.content.contains(aEl) ? aEl.closest('.mf-block') : null;
+      var fBlk = fEl && fEl.closest && this.content.contains(fEl) ? fEl.closest('.mf-block') : null;
+      if (aBlk) selAnchorIdx = parseInt(aBlk.getAttribute('data-idx'), 10);
+      if (fBlk) selFocusIdx = parseInt(fBlk.getAttribute('data-idx'), 10);
+      if (isNaN(selAnchorIdx)) selAnchorIdx = -1;
+      if (isNaN(selFocusIdx)) selFocusIdx = -1;
+      if (selAnchorIdx >= 0 && selFocusIdx >= 0 && Math.abs(selFocusIdx - selAnchorIdx) <= 120) {
+        selKeepMin = Math.min(selAnchorIdx, selFocusIdx);
+        selKeepMax = Math.max(selAnchorIdx, selFocusIdx);
+      }
+    }
+
     // 1. Drop everything outside the window.
     var self = this;
     this.nodes.forEach(function (el, idx) {
-      if ((idx < first || idx > last) && !el.classList.contains('mf-editing')) { self._recycle(el); self.nodes.delete(idx); }
+      var keepSel = (idx === selAnchorIdx || idx === selFocusIdx) ||
+                    (selKeepMin >= 0 && idx >= selKeepMin && idx <= selKeepMax);
+      if ((idx < first || idx > last) && !el.classList.contains('mf-editing') && !keepSel) {
+        self._recycle(el);
+        self.nodes.delete(idx);
+      }
     });
 
     // 2. Create the missing nodes first, so all writes happen before any reads.

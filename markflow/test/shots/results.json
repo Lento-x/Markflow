@@ -1,5 +1,5 @@
 {
-  "pass": 109,
+  "pass": 112,
   "fail": 0,
   "results": [
     {
@@ -30,7 +30,7 @@
       "name": "all toolbar actions and icon references preserved",
       "ok": true,
       "detail": {
-        "actions": 37,
+        "actions": 39,
         "missing": 0,
         "strokes": 0
       }
@@ -39,7 +39,7 @@
       "name": "toolbar icons use one stroke style",
       "ok": true,
       "detail": {
-        "actions": 37,
+        "actions": 39,
         "missing": 0,
         "strokes": 0
       }
@@ -87,7 +87,7 @@
         "blocks": 31175,
         "nodes": 35,
         "roundTrip": true,
-        "openMs": 31
+        "openMs": 26
       }
     },
     {
@@ -102,7 +102,7 @@
       "name": "1MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 31
+        "openMs": 26
       }
     },
     {
@@ -111,7 +111,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 25,
-        "scrollMs": 34,
+        "scrollMs": 33,
         "pct": 100
       }
     },
@@ -123,7 +123,7 @@
         "blocks": 155871,
         "nodes": 35,
         "roundTrip": true,
-        "openMs": 125
+        "openMs": 122
       }
     },
     {
@@ -138,7 +138,7 @@
       "name": "5MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 125
+        "openMs": 122
       }
     },
     {
@@ -159,7 +159,7 @@
         "blocks": 311741,
         "nodes": 35,
         "roundTrip": true,
-        "openMs": 252
+        "openMs": 237
       }
     },
     {
@@ -174,7 +174,7 @@
       "name": "10MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 252
+        "openMs": 237
       }
     },
     {
@@ -183,7 +183,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 25,
-        "scrollMs": 36,
+        "scrollMs": 32,
         "pct": 100
       }
     },
@@ -911,7 +911,7 @@
           "pdf": true
         },
         "toast": "已导出 export.pdf",
-        "bytes": 1463142
+        "bytes": 1463278
       }
     },
     {
@@ -1326,7 +1326,7 @@
       "detail": {
         "opened": true,
         "totalGroups": 8,
-        "totalRows": 69,
+        "totalRows": 70,
         "syntaxGroups": 2,
         "filteredRows": 1
       }
@@ -1344,8 +1344,8 @@
       "name": "CLI argument parser collects multiple Markdown files and deduplicates",
       "ok": true,
       "detail": [
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-7Y6noJ\\alpha.md",
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-7Y6noJ\\beta.md"
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-7moQDr\\alpha.md",
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-7moQDr\\beta.md"
       ]
     },
     {
@@ -1376,10 +1376,90 @@
       }
     },
     {
+      "name": "cross-paragraph mouse drag from active editing block selects across paragraphs (down, multi, up, dirty, link, fnref)",
+      "ok": true,
+      "detail": {
+        "down": 37,
+        "multi": 80,
+        "up": 44,
+        "dirty": 46,
+        "fromLink": 19,
+        "fromFn": 12
+      }
+    },
+    {
+      "name": "brackets stay unescaped, live [^6] renders & backspaces char-by-char, and toolbar inserts editable delimiters",
+      "ok": true,
+      "detail": {
+        "fnLiveTyped": {
+          "raw": "测试正文[说明]与[^6]",
+          "refs": 1,
+          "fnId": "6"
+        },
+        "fnAfterBs1": "测试正文[说明]与[^6",
+        "fnAfterBs4": {
+          "live": "测试正文[说明]与",
+          "refs": 0,
+          "raw": "测试正文[说明]与"
+        },
+        "fnBtnState": {
+          "open": "[^",
+          "close": "]",
+          "openCe": "true",
+          "closeCe": "true",
+          "inFn": true,
+          "active": true
+        },
+        "fnToolbarAfter": {
+          "delims": 0,
+          "raw": "测试正文[^6]后续"
+        },
+        "fnFromSel": "正文[^12]结束",
+        "fnSource": {
+          "val": "源码段落[^]",
+          "s": 6,
+          "e": 6
+        }
+      }
+    },
+    {
+      "name": "touching or clicking [6] reveals editable [^ / ] delimiters without jumping; Ctrl+click jumps to footnote",
+      "ok": true,
+      "detail": {
+        "fnPlainClick": {
+          "scrollTop": 0,
+          "inFn": true,
+          "open": "[^",
+          "close": "]"
+        },
+        "fnInlineEdited": "这是一段包含脚注引用的正文[^9]。",
+        "fnCtrlJump": {
+          "scrollTop": 1275,
+          "found": true,
+          "inView": true
+        },
+        "fnTouchReveal": {
+          "open": "[^",
+          "close": "]"
+        },
+        "fnCaretEditedOpen": "测试[6]结束",
+        "fnUnwrappedOpen": {
+          "refs": 0,
+          "text": "测试[6]结束",
+          "raw": "测试[6]结束"
+        },
+        "fnDeletedClose": "右界定符[^6结束",
+        "fnUnwrappedClose": {
+          "refs": 0,
+          "raw": "右界定符[^6结束"
+        }
+      }
+    },
+    {
       "name": "5MB live Enter paragraph split stays < 80ms and keeps DOM tiny",
       "ok": true,
       "detail": {
-        "dt": 22.400000005960464,
+        "dt": 21.599999994039536,
         "nodes": 30,
         "blocks": 155873
       }

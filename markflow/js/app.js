@@ -38,7 +38,7 @@
     '结束。试着打开一个 5MB 甚至 10MB 的文件看看流畅度。', ''
   ].join('\n');
 
-  var EXPORT_CSS = 'body{font-family:var(--prose-font);font-size:var(--font-size);line-height:var(--line-height);color:var(--fg);background-color:var(--bg);background-image:var(--bg-image);max-width:var(--line-width);margin:40px auto;padding:0 24px}h1,h2,h3,h4,h5,h6{font-family:var(--heading-font);line-height:1.3}h1,h2{border-bottom:var(--heading-rule);padding-bottom:.25em}h1{font-size:var(--h1-size)}h2{font-size:var(--h2-size)}h3{font-size:var(--h3-size)}h4{font-size:var(--h4-size)}h5{font-size:var(--h5-size)}h6{font-size:var(--h6-size)}code{font-family:var(--mono-font);background:var(--code-bg);border:1px solid var(--border);padding:.1em .38em;border-radius:5px;font-size:.88em}pre{background:var(--code-bg);border:1px solid var(--border);border-radius:var(--code-radius);padding:13px 15px;overflow:auto}pre code{background:none;border:none;padding:0}blockquote{border-left:var(--quote-border-w) solid var(--accent);margin:.7em 0;padding:.35em 1em;color:var(--quote)}table{border-collapse:collapse;width:100%}th,td{border:var(--table-border-w) solid var(--border);padding:7px 13px;min-width:3em;height:calc(1lh + 14px + var(--table-border-w))}thead tr{background:var(--table-head-bg,color-mix(in srgb,var(--fg) 7.5%,transparent))}th{background:transparent;font-weight:650}tbody tr:nth-child(odd){background:transparent}tbody tr:nth-child(even){background:var(--table-stripe,color-mix(in srgb,var(--fg) 5.5%,transparent))}img{max-width:100%}hr{border:none;border-top:1px solid var(--border);margin:1.6em 0}a{color:var(--accent);text-decoration:var(--link-underline)}mark{background:var(--mark)}.mf-code-bar,.mf-table-tools{display:none}.mf-hash{display:none}.mf-task{margin-right:.5em}.t-k{color:var(--tok-k);font-weight:600}.t-s{color:var(--tok-s)}.t-c{color:var(--tok-c);font-style:italic}.t-n{color:var(--tok-n)}.t-f{color:var(--tok-f)}.t-t{color:var(--tok-t)}.t-b{color:var(--tok-b)}.t-a{color:var(--tok-a)}.t-v{color:var(--tok-v)}.t-d{color:var(--tok-d)}.t-h{color:var(--tok-h);font-weight:600}.mf-frontmatter pre{white-space:pre-wrap}.mf-math-raw{font-family:var(--mono-font);text-align:left}@media print{body{margin:0;max-width:none}pre,blockquote,table{break-inside:avoid}}';
+  var EXPORT_CSS = 'body{font-family:var(--prose-font);font-size:var(--font-size);line-height:var(--line-height);color:var(--fg);background-color:var(--bg);background-image:var(--bg-image);max-width:var(--line-width);margin:40px auto;padding:0 24px}h1,h2,h3,h4,h5,h6{font-family:var(--heading-font);line-height:1.3}h1,h2{border-bottom:var(--heading-rule);padding-bottom:.25em}h1{font-size:var(--h1-size)}h2{font-size:var(--h2-size)}h3{font-size:var(--h3-size)}h4{font-size:var(--h4-size)}h5{font-size:var(--h5-size)}h6{font-size:var(--h6-size)}code{font-family:var(--mono-font);background:var(--code-bg);border:1px solid var(--border);padding:.1em .38em;border-radius:5px;font-size:.88em}pre{background:var(--code-bg);border:1px solid var(--border);border-radius:var(--code-radius);padding:13px 15px;overflow:auto}pre code{background:none;border:none;padding:0}blockquote{border-left:var(--quote-border-w) solid var(--accent);margin:.7em 0;padding:.35em 1em;color:var(--quote)}table{border-collapse:collapse;width:100%}th,td{border:var(--table-border-w) solid var(--border);padding:7px 13px;min-width:3em;height:calc(1lh + 14px + var(--table-border-w))}thead tr{background:var(--table-head-bg,color-mix(in srgb,var(--fg) 7.5%,transparent))}th{background:transparent;font-weight:650}tbody tr:nth-child(odd){background:transparent}tbody tr:nth-child(even){background:var(--table-stripe,color-mix(in srgb,var(--fg) 5.5%,transparent))}img{max-width:100%}hr{border:none;border-top:1px solid var(--border);margin:1.6em 0}a{color:var(--accent);text-decoration:var(--link-underline)}mark{background:var(--mark)}.mf-code-bar,.mf-table-tools{display:none}.mf-hash{display:none}.mf-task{margin-right:.5em}.mf-fnref{font-size:.75em;line-height:0}.mf-fnref a{text-decoration:none}.mf-fnref a::before{content:"["}.mf-fnref a::after{content:"]"}.t-k{color:var(--tok-k);font-weight:600}.t-s{color:var(--tok-s)}.t-c{color:var(--tok-c);font-style:italic}.t-n{color:var(--tok-n)}.t-f{color:var(--tok-f)}.t-t{color:var(--tok-t)}.t-b{color:var(--tok-b)}.t-a{color:var(--tok-a)}.t-v{color:var(--tok-v)}.t-d{color:var(--tok-d)}.t-h{color:var(--tok-h);font-weight:600}.mf-frontmatter pre{white-space:pre-wrap}.mf-math-raw{font-family:var(--mono-font);text-align:left}@media print{body{margin:0;max-width:none}pre,blockquote,table{break-inside:avoid}}';
 
   var HELP_GROUPS = [
     {
@@ -94,6 +94,7 @@
         { label: '删除线', keys: ['Alt', 'Shift', '5'] },
         { label: '高亮标记', keys: ['Ctrl', 'Shift', 'H'] },
         { label: '插入或编辑超链接', keys: ['Ctrl', 'K'] },
+        { label: '插入脚注引用（光标触及时展开 [^ 和 ] 界定符）', keys: ['Ctrl', 'Shift', 'F'] },
         { label: '插入图片地址', keys: ['Ctrl', 'Shift', 'I'] }
       ]
     },
@@ -140,7 +141,7 @@
     {
       cat: 'tips', title: '高效写作交互与鼠标技巧',
       items: [
-        { label: '打开超链接或本地关联 Markdown', code: 'Ctrl + 单击链接', note: '页内标题锚点与脚注引用支持直接点击跳转' },
+        { label: '打开超链接或跳转到脚注定义', code: 'Ctrl + 单击链接 / [序号]', note: '普通单击或光标移近脚注 [6] 自动展开 [^6] 界定符并可修改；按住 Ctrl + 单击跳转到对应脚注定义' },
         { label: '截图自动落盘', code: 'Ctrl + V 粘贴剪贴板图片', note: '自动存入同目录 <文档名>.assets/ 并插入相对路径' },
         { label: '智能网址成链', code: '选中文字后 Ctrl + V 粘贴网址', note: '自动将所选文字包装为 [所选文字](网址)' },
         { label: '修改已渲染格式源码或公式', code: '光标移近文本 / 双击行内公式', note: '光标靠近自动浮现源码定界符；双击公式弹窗编辑' },
@@ -973,7 +974,7 @@
     if (this.editor.applyFormat(kind)) return;
     var T = {
       paragraph: '正文', bold: '**粗体**', italic: '*斜体*', underline: '<u>下划线</u>', strike: '~~删除线~~',
-      code: BT + '代码' + BT, link: '[链接](https://example.com)',
+      code: BT + '代码' + BT, link: '[链接](https://example.com)', footnote: '[^1]',
       h1: '# 标题一', h2: '## 标题二', h3: '### 标题三', h4: '#### 标题四', h5: '##### 标题五', h6: '###### 标题六',
       mark: '==高亮==', list: '- 项目', olist: '1. 项目', tasklist: '- [ ] 待办事项', quote: '> 引用', mathblock: '$$\n\n$$',
       table: '| 列1 | 列2 |\n|---|---|\n| a | b |', codeblock: FENCE + 'js\n\n' + FENCE, image: '![描述](https://)', hr: '---'
@@ -1233,7 +1234,7 @@
       var fnId = anchor.slice(3);
       var fnPrefix = '[^' + fnId + ']:';
       for (var i = 0; i < this.blocks.length; i++) {
-        if (this.blocks[i].type === 'paragraph' && MF.blockText(this.li, this.blocks[i]).indexOf(fnPrefix) === 0) {
+        if (this.blocks[i].type === 'paragraph' && MF.blockText(this.li, this.blocks[i]).replace(/^ +/, '').indexOf(fnPrefix) === 0) {
           this.virt.scrollToIndex(i, 'center');
           return true;
         }
@@ -1327,7 +1328,7 @@
     var buttons = document.querySelectorAll('#toolbar [data-act], #float-bar [data-act]');
     for (var i = 0; i < buttons.length; i++) {
       var act = buttons[i].getAttribute('data-act');
-      if (!/^(paragraph|bold|italic|underline|strike|code|link|mark|h[1-6]|list|olist|tasklist|quote|table|codeblock|image|hr|mathblock)$/.test(act)) continue;
+      if (!/^(paragraph|bold|italic|underline|strike|code|link|footnote|mark|h[1-6]|list|olist|tasklist|quote|table|codeblock|image|hr|mathblock)$/.test(act)) continue;
       var active = !!this.formatContext[act];
       buttons[i].classList.toggle('active', active);
       buttons[i].setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -1352,7 +1353,13 @@
   App.prototype.updateFloatingBar = function (sel, view) {
     var bar = this.dom.floatBar;
     if (!bar) return;
-    if (!sel || sel.isCollapsed || !view || this.mode === 'source' || (this.editor && this.editor.mouseSelecting)) {
+    if (!sel || sel.isCollapsed || !view || this.mode === 'source' ||
+        (this.editor && (this.editor.mouseSelecting || this.editor.selectionIndex() === -2))) {
+      bar.classList.add('hidden');
+      return;
+    }
+    var ancNode = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+    if (ancNode && ancNode.closest && ancNode.closest('.mf-fnref')) {
       bar.classList.add('hidden');
       return;
     }
@@ -1907,7 +1914,7 @@
     return layer.classList.contains('hidden') ? this.openHelp() : this.closeHelp();
   };
 
-  App.prototype.about = async function () { var info = await PF.info(); this.toast('MarkFlow v' + (info.version || '2.1.2') + ' · ' + (info.electron ? 'Electron ' + info.electron : info.platform) + ' · 无文件大小上限'); };
+  App.prototype.about = async function () { var info = await PF.info(); this.toast('MarkFlow v' + (info.version || '2.1.3') + ' · ' + (info.electron ? 'Electron ' + info.electron : info.platform) + ' · 无文件大小上限'); };
   App.prototype.aboutLarge = function () { this.toast('虚拟化渲染：仅渲染可视区块（约40个节点）；Fenwick 树增量管理高度；编辑只重排当前区块。'); };
 
   App.prototype.action = function (act) {
@@ -1974,7 +1981,7 @@
       case 'helpClose': return this.closeHelp();
       default:
         if (act && act.indexOf('tbl:') === 0) return this.runTableAction(act.slice(4));
-        if (/^(paragraph|bold|italic|underline|strike|code|link|mark|h[1-6]|list|olist|tasklist|quote|table|codeblock|image|hr|mathblock)$/.test(act)) return this.fmt(act);
+        if (/^(paragraph|bold|italic|underline|strike|code|link|footnote|mark|h[1-6]|list|olist|tasklist|quote|table|codeblock|image|hr|mathblock)$/.test(act)) return this.fmt(act);
     }
   };
   App.prototype.dispatch = function (act) {
@@ -2110,6 +2117,7 @@
       [byKey('s'), function () { self.dispatch('save'); }],
       [byKey('o', true), function () { self.dispatch('openFolder'); }],
       [byKey('o'), function () { self.dispatch('open'); }],
+      [byKey('f', true), fmt('footnote')],
       [byKey('f'), function () { self.dispatch('find'); }],
       [byKey('h'), function () { self.dispatch('replace'); }],
       [byKey('p'), function () { self.dispatch('print'); }],

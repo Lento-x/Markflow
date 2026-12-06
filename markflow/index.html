@@ -49,6 +49,7 @@
 <symbol id="i-typewriter" viewBox="0 0 24 24"><path d="M3.5 12h17"/><path d="m8.8 7.2 3.2-3 3.2 3M8.8 16.8l3.2 3 3.2-3"/></symbol>
 <symbol id="i-replace" viewBox="0 0 24 24"><path d="M4.5 7.5h11.5l-3-3M16 7.5l-3 3"/><path d="M19.5 16.5H8l3 3M8 16.5l3-3"/></symbol>
 <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.2-2.5 3.8"/><circle cx="12" cy="17.1" r=".85" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-footnote" viewBox="0 0 24 24"><path d="M7.5 5.8H4.8v12.4h2.7M16.5 5.8h2.7v12.4h-2.7M9.2 13.8 12 8.6l2.8 5.2"/></symbol>
 </defs></svg>
 
 <div id="app">
@@ -72,6 +73,7 @@
       <button type="button" class="tb" data-act="code" title="行内代码 (Ctrl+Shift+`)" aria-label="行内代码" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-code"/></svg></button>
       <button type="button" class="tb" data-act="mark" title="高亮 (Ctrl+Shift+H)" aria-label="高亮" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-mark"/></svg></button>
       <button type="button" class="tb" data-act="link" title="链接 (Ctrl+K)" aria-label="链接" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-link"/></svg></button>
+      <button type="button" class="tb" data-act="footnote" title="脚注引用 [^] (Ctrl+Shift+F)" aria-label="脚注引用" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-footnote"/></svg></button>
     </div>
     <div class="tb-sep"></div>
     <div class="tb-group tb-blocks">
@@ -100,6 +102,7 @@
           <button type="button" class="menu-item" data-act="table" title="表格 (Ctrl+T)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-table"/></svg><span>表格</span><kbd>Ctrl T</kbd></button>
           <button type="button" class="menu-item" data-act="mathblock" title="数学块 (Ctrl+Shift+M)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-math"/></svg><span>数学公式</span></button>
           <button type="button" class="menu-item" data-act="image" title="图片 (Ctrl+Shift+I)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-image"/></svg><span>图片</span></button>
+          <button type="button" class="menu-item" data-act="footnote" title="脚注引用 (Ctrl+Shift+F)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-footnote"/></svg><span>脚注引用</span><kbd>Ctrl Shift F</kbd></button>
           <button type="button" class="menu-item" data-act="hr" title="分隔线"><svg class="ic" viewBox="0 0 24 24"><use href="#i-hr"/></svg><span>分隔线</span></button>
         </div>
       </div>
@@ -170,6 +173,7 @@
         <button type="button" class="fb-btn" data-act="code" title="行内代码"><svg class="ic" viewBox="0 0 24 24"><use href="#i-code"/></svg></button>
         <button type="button" class="fb-btn" data-act="mark" title="高亮"><svg class="ic" viewBox="0 0 24 24"><use href="#i-mark"/></svg></button>
         <button type="button" class="fb-btn" data-act="link" title="链接 (Ctrl+K)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-link"/></svg></button>
+        <button type="button" class="fb-btn" data-act="footnote" title="脚注引用 (Ctrl+Shift+F)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-footnote"/></svg></button>
         <span class="fb-sep"></span>
         <button type="button" class="fb-btn fb-txt" data-act="h1" title="一级标题">H1</button>
         <button type="button" class="fb-btn fb-txt" data-act="h2" title="二级标题">H2</button>
@@ -354,6 +358,7 @@
     <button type="button" class="ctx-icon-btn" data-act="code" title="行内代码"><svg class="ic" viewBox="0 0 24 24"><use href="#i-code"/></svg></button>
     <button type="button" class="ctx-icon-btn" data-act="mark" title="高亮"><svg class="ic" viewBox="0 0 24 24"><use href="#i-mark"/></svg></button>
     <button type="button" class="ctx-icon-btn" data-act="link" title="超链接 (Ctrl+K)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-link"/></svg></button>
+    <button type="button" class="ctx-icon-btn" data-act="footnote" title="脚注引用 (Ctrl+Shift+F)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-footnote"/></svg></button>
   </div>
   <div id="ctx-table-section" class="ctx-table-section hidden">
     <div class="menu-divider"></div>

@@ -14,7 +14,7 @@
 
   var MF = global.MF || (global.MF = {});
   var RAW_TYPES = { code: 1, math: 1, frontmatter: 1, html: 1 };
-  var FORMAT_ACTION = /^(paragraph|bold|italic|underline|strike|code|link|mark|h[1-6]|list|olist|tasklist|quote|table|codeblock|image|hr|mathblock)$/;
+  var FORMAT_ACTION = /^(paragraph|bold|italic|underline|strike|code|link|footnote|mark|h[1-6]|list|olist|tasklist|quote|table|codeblock|image|hr|mathblock)$/;
   var CODE_LANGS = [
     'javascript', 'typescript', 'python', 'rust', 'go', 'c', 'cpp', 'csharp', 'java',
     'kotlin', 'swift', 'bash', 'shell', 'powershell', 'json', 'yaml', 'toml', 'html',
@@ -39,22 +39,118 @@
     this._floatingTableBar = null;
     this._floatingTableWrap = null;
     this._mermaidTimer = null;
+    this._dragOrigin = null;
+    this._dragLastPoint = null;
+    this._dragScrollRaf = 0;
+    this._deferFocusOutCommit = false;
     this.bind();
   }
 
   Editor.prototype.bind = function () {
     var self = this;
     var c = this.app.content;
+    var scroller = this.app.dom.scroller;
 
-    c.addEventListener('mousedown', function (e) {
+    scroller.addEventListener('mousedown', function (e) {
       self.downX = e.clientX; self.downY = e.clientY; self.dragged = false;
-      self.mouseSelecting = e.button === 0; self.suppressMarkers = false;
+      self.suppressMarkers = false;
+      self._dragOrigin = null;
+      self._dragLastPoint = null;
+      self._deferFocusOutCommit = false;
+      self.stopDragScroll();
       if (e.target && e.target.closest && e.target.closest('.mf-table-tools')) {
+        e.preventDefault();
+        return;
+      }
+      self.mouseSelecting = e.button === 0;
+      if (e.button !== 0) return;
+      if (self.app.hideFloatingBar) self.app.hideFloatingBar();
+      if (e.target && e.target.closest && e.target.closest('[data-copy], .mf-task, .mf-fn-back, button, input, textarea, select')) return;
+
+      if (self.editing >= 0 && self.rich) {
+        var editEl = self.app.virt.nodes.get(self.editing);
+        var editView = editEl && editEl.querySelector('.mf-view');
+        if (editView) {
+          if (editView.contains(e.target)) {
+            var initRange = self.caretRangeAtPoint(e.clientX, e.clientY);
+            var initInView = !!(initRange && editView.contains(initRange.startContainer));
+            self._dragOrigin = {
+              idx: self.editing,
+              blockId: self.app.blocks[self.editing] ? self.app.blocks[self.editing].id : null,
+              x: e.clientX,
+              y: e.clientY,
+              fallbackNode: initInView ? initRange.startContainer : null,
+              fallbackOffset: initInView ? initRange.startOffset : 0,
+              anchorNode: null,
+              anchorOffset: 0,
+              crossed: false
+            };
+          } else {
+            if (!self.changed) self.exitRichInPlace(editEl, editView);
+            else self.commit(false);
+          }
+        }
+      }
+      if (!self._dragOrigin && e.target && e.target.closest) {
+        var dragLink = e.target.closest('.mf-view a, .mf-fnref');
+        if (dragLink && !dragLink.classList.contains('mf-fn-back')) {
+          var linkRange = self.caretRangeAtPoint(e.clientX, e.clientY);
+          var linkAnchor = (linkRange && c.contains(linkRange.startContainer))
+            ? { node: linkRange.startContainer, offset: linkRange.startOffset }
+            : self.edgeTextPoint(dragLink, true);
+          if (linkAnchor) {
+            e.preventDefault();
+            self._dragOrigin = {
+              idx: self.blockIndexFrom(dragLink),
+              blockId: null,
+              x: e.clientX,
+              y: e.clientY,
+              fallbackNode: linkAnchor.node,
+              fallbackOffset: linkAnchor.offset,
+              anchorNode: linkAnchor.node,
+              anchorOffset: linkAnchor.offset,
+              crossed: false,
+              fromLink: true
+            };
+          }
+        }
+      }
+    });
+    c.addEventListener('dragstart', function (e) {
+      var el = e.target && (e.target.nodeType === 1 ? e.target : e.target.parentElement);
+      if (el && el.closest && el.closest('.mf-view a, .mf-fnref')) {
         e.preventDefault();
       }
     });
-    c.addEventListener('mousemove', function (e) {
-      if (e.buttons && (Math.abs(e.clientX - self.downX) > 4 || Math.abs(e.clientY - self.downY) > 4)) self.dragged = true;
+    document.addEventListener('mousemove', function (e) {
+      if (!self.mouseSelecting) return;
+      if (!(e.buttons & 1)) { self.finishMouseSelection(); return; }
+      if (Math.abs(e.clientX - self.downX) > 4 || Math.abs(e.clientY - self.downY) > 4) self.dragged = true;
+      if (!self._dragOrigin) return;
+      self._dragLastPoint = { x: e.clientX, y: e.clientY };
+
+      if (!self._dragOrigin.crossed) {
+        if (self._dragOrigin.fromLink) {
+          if (!self.dragged) return;
+          self._dragOrigin.crossed = true;
+        } else {
+          if (self.editing !== self._dragOrigin.idx || !self.rich) { self._dragOrigin = null; return; }
+          var activeEl = self.app.virt.nodes.get(self.editing);
+          var activeView = activeEl && activeEl.querySelector('.mf-view');
+          if (!activeView) { self._dragOrigin = null; return; }
+          var viewRect = activeView.getBoundingClientRect();
+          var hitEl = document.elementFromPoint(e.clientX, e.clientY);
+          var hitIdx = hitEl ? self.blockIndexFrom(hitEl) : -1;
+          var crossedBlock = (hitIdx >= 0 && hitIdx !== self.editing) ||
+            (self.dragged && (e.clientY < viewRect.top - 2 || e.clientY > viewRect.bottom + 2));
+          if (!crossedBlock) return;
+          if (!self.beginCrossBlockDrag(activeEl, activeView)) { self._dragOrigin = null; return; }
+        }
+      }
+
+      e.preventDefault();
+      self.extendCrossBlockSelection(e.clientX, e.clientY);
+      self.updateDragScroll();
     });
     c.addEventListener('click', function (e) { self.onClick(e); });
     c.addEventListener('dblclick', function (e) {
@@ -88,6 +184,11 @@
             if (self.composing || !self.rich || self.blockIndexFrom(view) !== self.editing) return;
             self.handleLiveTriggers(view);
             if (self.editing >= 0 && self.rich) {
+              self.syncMarkerState();
+              var selEnd = global.getSelection();
+              var ancEnd = selEnd && selEnd.anchorNode && (selEnd.anchorNode.nodeType === 1 ? selEnd.anchorNode : selEnd.anchorNode.parentElement);
+              var fnEnd = ancEnd && ancEnd.closest ? ancEnd.closest('.mf-fnref') : null;
+              if (fnEnd) self.syncFootnoteRef(fnEnd);
               self.markChanged();
               self.keepTypewriterScroll();
             }
@@ -110,6 +211,14 @@
         if (view && self.blockIndexFrom(view) === self.editing) {
           if (!self.composing) self.handleLiveTriggers(view);
           if (self.editing >= 0 && self.rich) {
+            self.syncMarkerState();
+            var fnActive = t.closest ? t.closest('.mf-fnref') : null;
+            if (!fnActive) {
+              var selIn = global.getSelection();
+              var ancIn = selIn && selIn.anchorNode && (selIn.anchorNode.nodeType === 1 ? selIn.anchorNode : selIn.anchorNode.parentElement);
+              fnActive = ancIn && ancIn.closest ? ancIn.closest('.mf-fnref') : null;
+            }
+            if (fnActive && !self.composing) self.syncFootnoteRef(fnActive, true);
             self.markChanged();
             self.keepTypewriterScroll();
           }
@@ -160,6 +269,7 @@
         var active = document.activeElement;
         if (!currentBlockEl) return;
         if (active && (currentBlockEl.contains(active) || (active.closest && active.closest('#toolbar,.dropdown,#ctx-menu,#findbar,#modal,#table-tools-float')))) return;
+        if (self.mouseSelecting) { self._deferFocusOutCommit = true; return; }
         self.commit(false);
       }, 0);
     });
@@ -180,10 +290,17 @@
     });
     document.addEventListener('mouseup', function (e) {
       if (e.button !== 0 || !self.mouseSelecting) return;
-      self.mouseSelecting = false; self.suppressMarkers = false; self.scheduleContext();
+      self.finishMouseSelection();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Control' || e.key === 'Meta') document.body.classList.add('mf-mod-key');
+    });
+    document.addEventListener('keyup', function (e) {
+      if (!e.ctrlKey && !e.metaKey) document.body.classList.remove('mf-mod-key');
     });
     global.addEventListener('blur', function () {
-      self.mouseSelecting = false; self.suppressMarkers = false; self.scheduleContext();
+      document.body.classList.remove('mf-mod-key');
+      self.finishMouseSelection();
     });
     this._marked = [];
     this._inlineMarkerGroups = [];
@@ -318,7 +435,8 @@
     if (!owner.getAttribute('data-mf-inline-id')) owner.setAttribute('data-mf-inline-id', String(this._inlineMarkerId++));
     var tag = owner.tagName;
     var defaults = { open: '**', close: '**' };
-    if (tag === 'STRONG' || tag === 'B') defaults = { open: '**', close: '**' };
+    if (owner.classList && owner.classList.contains('mf-fnref')) defaults = { open: '[^', close: ']' };
+    else if (tag === 'STRONG' || tag === 'B') defaults = { open: '**', close: '**' };
     else if (tag === 'EM' || tag === 'I') defaults = { open: '*', close: '*' };
     else if (tag === 'U') defaults = { open: '<u>', close: '</u>' };
     else if (tag === 'DEL' || tag === 'S' || tag === 'STRIKE') defaults = { open: '~~', close: '~~' };
@@ -358,6 +476,20 @@
       var roles = Object.keys(group.spans);
       for (var j = 0; j < roles.length; j++) group.spans[roles[j]].remove();
       group.owner.classList.remove('mf-has-markers');
+      if (!this.mouseSelecting && group.owner.isConnected && group.owner.classList.contains('mf-fnref')) {
+        var curOpen = group.owner.getAttribute('data-mf-open');
+        var curClose = group.owner.getAttribute('data-mf-close');
+        var openVal = curOpen === null ? '[^' : curOpen;
+        var closeVal = curClose === null ? ']' : curClose;
+        var curBody = (group.owner.textContent || '').replace(/\u200b/g, '');
+        if (openVal !== '[^' || closeVal !== ']' || !curBody || /[\s\]]/.test(curBody)) {
+          group.owner.replaceWith(document.createTextNode(openVal + curBody + closeVal));
+        } else {
+          this.syncFootnoteRef(group.owner);
+          group.owner.removeAttribute('data-mf-open');
+          group.owner.removeAttribute('data-mf-close');
+        }
+      }
     }
     this._inlineMarkerGroups = keep;
     if (!view || view.contentEditable !== 'true') return;
@@ -399,13 +531,14 @@
         var tag = current.tagName;
         if (!tag) break;
         var inline = false;
-        if (tag === 'STRONG' || tag === 'B') { formats.bold = true; inline = true; }
+        if (current.classList.contains('mf-fnref')) { formats.footnote = true; inline = true; }
+        else if (tag === 'STRONG' || tag === 'B') { formats.bold = true; inline = true; }
         else if (tag === 'EM' || tag === 'I') { formats.italic = true; inline = true; }
         else if (tag === 'U') { formats.underline = true; inline = true; }
         else if (tag === 'DEL' || tag === 'S' || tag === 'STRIKE') { formats.strike = true; inline = true; }
         else if (tag === 'MARK') { formats.mark = true; inline = true; }
         else if (tag === 'CODE' && !(current.parentElement && current.parentElement.tagName === 'PRE')) { formats.code = true; inline = true; }
-        else if (tag === 'A') { formats.link = true; inline = true; }
+        else if (tag === 'A' && !current.closest('.mf-fnref')) { formats.link = true; inline = true; }
         else if (current.classList.contains('katex') || current.classList.contains('mf-math') || current.classList.contains('mf-math-inline')) { formats.mathblock = true; inline = true; }
         if (/^H[1-6]$/.test(tag)) formats[tag.toLowerCase()] = true;
         else if (tag === 'P') formats.paragraph = true;
@@ -426,19 +559,19 @@
       var owner = view.querySelector('[data-mf-inline-id="' + delimiter.getAttribute('data-mf-for') + '"]');
       if (owner) walk(owner);
     }
-    if (el === view || /^(P|DIV|H[1-6]|LI|TD|TH|BLOCKQUOTE)$/.test(el.tagName)) {
+    if (node && node.nodeType === 1 && (el === view || /^(P|DIV|H[1-6]|LI|TD|TH|BLOCKQUOTE)$/.test(el.tagName))) {
       var children = el.childNodes;
       var left = children[sel.anchorOffset - 1];
       var right = children[sel.anchorOffset];
-      if (left && left.nodeType === 1 && /^(STRONG|B|EM|I|U|DEL|S|STRIKE|MARK|CODE|A|SPAN|IMG)$/.test(left.tagName)) walk(left);
-      if (right && right.nodeType === 1 && /^(STRONG|B|EM|I|U|DEL|S|STRIKE|MARK|CODE|A|SPAN|IMG)$/.test(right.tagName)) walk(right);
+      if (left && left.nodeType === 1 && /^(STRONG|B|EM|I|U|DEL|S|STRIKE|MARK|CODE|A|SPAN|IMG|SUP)$/.test(left.tagName)) walk(left);
+      if (right && right.nodeType === 1 && /^(STRONG|B|EM|I|U|DEL|S|STRIKE|MARK|CODE|A|SPAN|IMG|SUP)$/.test(right.tagName)) walk(right);
     }
     function walkBoundarySibling(sibling) {
       if (!sibling || sibling.nodeType !== 1) return;
       if (sibling.classList.contains('mf-delimiter')) {
         var owner2 = view.querySelector('[data-mf-inline-id="' + sibling.getAttribute('data-mf-for') + '"]');
         if (owner2) walk(owner2);
-      } else if (/^(STRONG|B|EM|I|U|DEL|S|STRIKE|MARK|CODE|A|SPAN|IMG)$/.test(sibling.tagName)) walk(sibling);
+      } else if (/^(STRONG|B|EM|I|U|DEL|S|STRIKE|MARK|CODE|A|SPAN|IMG|SUP)$/.test(sibling.tagName)) walk(sibling);
     }
     if (node && node.nodeType === 3) {
       if (sel.anchorOffset === 0) walkBoundarySibling(node.previousSibling);
@@ -483,14 +616,55 @@
       return;
     }
 
-    var fnLink = e.target.closest('.mf-fnref a, a.mf-fn-back');
-    if (fnLink) {
-      var hash = fnLink.getAttribute('href') || '';
-      if (hash.charAt(0) === '#') {
+    var fnBack = e.target.closest('a.mf-fn-back');
+    if (fnBack) {
+      var backHash = fnBack.getAttribute('href') || '';
+      if (backHash.charAt(0) === '#') {
         e.preventDefault(); e.stopPropagation();
-        this.app.scrollToAnchor(hash.slice(1));
+        this.app.scrollToAnchor(backHash.slice(1));
         return;
       }
+    }
+
+    var fnRef = e.target.closest('.mf-fnref');
+    if (fnRef) {
+      e.preventDefault(); e.stopPropagation();
+      if (this.dragged) return;
+      if (e.ctrlKey || e.metaKey) {
+        var targetFnId = this.getFootnoteId(fnRef);
+        if (!targetFnId) return;
+        if (this.isEditing()) this.commit(false);
+        if (!this.app.scrollToAnchor('fn-' + targetFnId)) {
+          this.app.toast('未找到对应的脚注定义 [^' + targetFnId + ']');
+        }
+        return;
+      }
+      var fnBlockIdx = this.blockIndexFrom(fnRef);
+      if (fnBlockIdx < 0) return;
+      this.lastIndex = fnBlockIdx;
+      var fnBlockEl = this.app.virt.nodes.get(fnBlockIdx);
+      var fnOrdinal = fnBlockEl ? Array.prototype.indexOf.call(fnBlockEl.querySelectorAll('.mf-fnref'), fnRef) : -1;
+      var alreadyEditing = fnBlockIdx === this.editing;
+      if (!alreadyEditing) {
+        this.enter(fnBlockIdx, { focus: false });
+      }
+      if (this.editing < 0 || !this.rich) return;
+      var activeFnView = this.activeView();
+      if (!activeFnView) return;
+      var liveFnRef = fnRef.isConnected && activeFnView.contains(fnRef)
+        ? fnRef
+        : (fnOrdinal >= 0 ? activeFnView.querySelectorAll('.mf-fnref')[fnOrdinal] : null);
+      if (!liveFnRef) return;
+      var curSel = global.getSelection();
+      var alreadyInside = !!(alreadyEditing && curSel && curSel.rangeCount && curSel.isCollapsed &&
+        liveFnRef.contains(curSel.anchorNode) && liveFnRef.classList.contains('mf-has-markers'));
+      if (alreadyInside) {
+        try { activeFnView.focus({ preventScroll: true }); } catch (_) { activeFnView.focus(); }
+        this.updateContext();
+      } else {
+        this.focusFootnoteRef(liveFnRef, { x: e.clientX, y: e.clientY });
+      }
+      return;
     }
 
     var task = e.target.closest('.mf-task');
@@ -655,6 +829,577 @@
       marker.textContent = new Array(depth + 1).join('> ');
       p.insertBefore(marker, p.firstChild);
     }
+  };
+
+  /* ====================================================================== *
+   * Interactive Footnote Reference Editing ([^id] with Typora delimiters)
+   * ====================================================================== */
+  function sanitizeFootnoteId(text) {
+    return String(text || '').replace(/[\u200b\u00a0\s\]]+/g, '');
+  }
+
+  Editor.prototype.ensureFootnoteAnchor = function (fnref) {
+    if (!fnref) return null;
+    var anchor = fnref.querySelector('a');
+    if (!anchor) {
+      var txt = (fnref.textContent || '').replace(/^\[|\]$/g, '');
+      anchor = document.createElement('a');
+      anchor.textContent = txt;
+      fnref.innerHTML = '';
+      fnref.appendChild(anchor);
+    } else {
+      var legacyId = anchor.querySelector('.mf-fnref-id');
+      if (legacyId) anchor.textContent = legacyId.textContent;
+    }
+    anchor.setAttribute('draggable', 'false');
+    if (!anchor.getAttribute('title')) anchor.setAttribute('title', '单击编辑脚注引用 · Ctrl+点击跳转到脚注');
+    return anchor;
+  };
+
+  Editor.prototype.getFootnoteId = function (fnref) {
+    if (!fnref) return '';
+    var raw = sanitizeFootnoteId((fnref.textContent || '').replace(/^\[|\]$/g, ''));
+    if (raw) return raw;
+    return sanitizeFootnoteId(fnref.getAttribute('data-fn-id') || (fnref.id && fnref.id.indexOf('fnref-') === 0 ? fnref.id.slice(6) : ''));
+  };
+
+  Editor.prototype.syncFootnoteRef = function (fnref, stripZwsp) {
+    if (!fnref) return '';
+    var anchor = this.ensureFootnoteAnchor(fnref);
+    if (anchor) {
+      var hasExtra = false;
+      for (var c = fnref.firstChild; c; c = c.nextSibling) {
+        if (c !== anchor) { hasExtra = true; break; }
+      }
+      var rawAll = fnref.textContent || '';
+      var hasZwsp = stripZwsp && rawAll.indexOf('\u200b') >= 0 && rawAll.replace(/\u200b/g, '').length > 0;
+      if (hasExtra || hasZwsp) {
+        var sel = global.getSelection();
+        var keepOff = null;
+        if (sel && sel.rangeCount && sel.isCollapsed && fnref.contains(sel.anchorNode)) {
+          try {
+            var rKeep = document.createRange();
+            rKeep.selectNodeContents(fnref);
+            rKeep.setEnd(sel.anchorNode, sel.anchorOffset);
+            keepOff = rKeep.toString().replace(/\u200b/g, '').length;
+          } catch (_) {}
+        }
+        var cleanAll = rawAll.replace(/\u200b/g, '');
+        while (fnref.firstChild) fnref.firstChild.remove();
+        anchor.textContent = cleanAll || '\u200b';
+        fnref.appendChild(anchor);
+        if (keepOff !== null && anchor.firstChild && anchor.firstChild.nodeType === 3) {
+          var rRest = document.createRange();
+          rRest.setStart(anchor.firstChild, Math.min(keepOff, anchor.firstChild.nodeValue.length));
+          rRest.collapse(true);
+          sel.removeAllRanges(); sel.addRange(rRest);
+        }
+      }
+    }
+    var id = sanitizeFootnoteId(anchor ? anchor.textContent : fnref.textContent);
+    fnref.setAttribute('data-fn-id', id);
+    if (id) fnref.id = 'fnref-' + id;
+    else fnref.removeAttribute('id');
+    if (anchor) anchor.setAttribute('href', id ? ('#fn-' + id) : '#');
+    return id;
+  };
+
+  Editor.prototype.prepareFootnoteRefs = function (view) {
+    if (!view) return;
+    var refs = view.querySelectorAll('.mf-fnref');
+    for (var i = 0; i < refs.length; i++) {
+      refs[i].removeAttribute('contenteditable');
+      this.ensureFootnoteAnchor(refs[i]);
+    }
+  };
+
+  Editor.prototype.createFootnoteRefEl = function (initialId) {
+    var cleanId = sanitizeFootnoteId(initialId);
+    var sup = document.createElement('sup');
+    sup.className = 'mf-fnref';
+    sup.setAttribute('data-fn-id', cleanId);
+    if (cleanId) sup.id = 'fnref-' + cleanId;
+    var a = document.createElement('a');
+    a.setAttribute('href', cleanId ? ('#fn-' + cleanId) : '#');
+    a.setAttribute('draggable', 'false');
+    a.setAttribute('title', '单击编辑脚注引用 · Ctrl+点击跳转到脚注');
+    a.textContent = cleanId || '\u200b';
+    sup.appendChild(a);
+    return sup;
+  };
+
+  Editor.prototype.fnrefMarkerSpans = function (fnref) {
+    if (!fnref) return { open: null, close: null };
+    var view = fnref.closest('.mf-view');
+    var mid = fnref.getAttribute('data-mf-inline-id');
+    if (!view || !mid) return { open: null, close: null };
+    return {
+      open: view.querySelector('.mf-delimiter-open[data-mf-for="' + mid + '"]'),
+      close: view.querySelector('.mf-delimiter-close[data-mf-for="' + mid + '"]')
+    };
+  };
+
+  Editor.prototype.focusFootnoteRef = function (fnref, opts) {
+    if (!fnref) return false;
+    opts = opts || {};
+    var view = fnref.closest('.mf-view');
+    var anchor = this.ensureFootnoteAnchor(fnref);
+    if (!anchor) return false;
+    if (view) {
+      try { view.focus({ preventScroll: true }); } catch (_) { view.focus(); }
+    }
+    var rawText = (anchor.textContent || '').replace(/\u200b/g, '');
+    if (!anchor.firstChild || anchor.firstChild.nodeType !== 3) {
+      anchor.textContent = rawText || '\u200b';
+    }
+    var txtNode = anchor.firstChild;
+    var range = document.createRange();
+    if (opts.selectAll && rawText) {
+      range.selectNodeContents(anchor);
+    } else if (!rawText) {
+      range.setStart(txtNode, txtNode.nodeValue.length);
+      range.collapse(true);
+    } else if (opts.x != null && opts.y != null) {
+      var aRect = anchor.getBoundingClientRect();
+      if (opts.x <= aRect.left + 2) {
+        range.setStart(txtNode, 0);
+        range.collapse(true);
+      } else if (opts.x >= aRect.right - 2) {
+        range.setStart(txtNode, txtNode.nodeValue.length);
+        range.collapse(true);
+      } else {
+        var hit = this.caretRangeAtPoint(opts.x, opts.y);
+        if (hit && anchor.contains(hit.startContainer)) range = hit;
+        else { range.setStart(txtNode, txtNode.nodeValue.length); range.collapse(true); }
+      }
+    } else if (opts.atStart) {
+      range.setStart(txtNode, 0);
+      range.collapse(true);
+    } else {
+      range.setStart(txtNode, txtNode.nodeValue.length);
+      range.collapse(true);
+    }
+    var sel = global.getSelection();
+    if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+    this.updateContext();
+    return true;
+  };
+
+  Editor.prototype.exitFootnoteRef = function (fnref, after, stepPast) {
+    if (!fnref || !fnref.parentNode) return false;
+    var view = fnref.closest('.mf-view');
+    var spans = this.fnrefMarkerSpans(fnref);
+    var edgeNode = after !== false ? (spans.close || fnref) : (spans.open || fnref);
+    var parent = edgeNode.parentNode;
+    if (!parent) return false;
+    var targetNode, offset;
+    if (after !== false) {
+      var next = edgeNode.nextSibling;
+      while (next && next.nodeType === 3 && next.nodeValue === '') {
+        var emptyNext = next;
+        next = next.nextSibling;
+        emptyNext.remove();
+      }
+      if (stepPast && next && next.nodeType === 3) {
+        targetNode = next;
+        offset = targetNode.nodeValue.charAt(0) === '\u200b'
+          ? Math.min(targetNode.nodeValue.length, 2)
+          : Math.min(1, targetNode.nodeValue.length);
+      } else if (next && next.nodeType === 3 && next.nodeValue.charAt(0) === '\u200b') {
+        targetNode = next;
+        offset = 1;
+      } else {
+        targetNode = document.createTextNode('\u200b');
+        parent.insertBefore(targetNode, next);
+        offset = 1;
+      }
+    } else {
+      var prev = edgeNode.previousSibling;
+      while (prev && prev.nodeType === 3 && prev.nodeValue === '') {
+        var emptyPrev = prev;
+        prev = prev.previousSibling;
+        emptyPrev.remove();
+      }
+      if (prev && prev.nodeType === 3) {
+        targetNode = prev;
+        var prevLen = targetNode.nodeValue.length;
+        offset = stepPast ? Math.max(0, prevLen - 1) : prevLen;
+      } else {
+        targetNode = document.createTextNode('\u200b');
+        parent.insertBefore(targetNode, edgeNode);
+        offset = 0;
+      }
+    }
+    if (view) {
+      try { view.focus({ preventScroll: true }); } catch (_) { view.focus(); }
+    }
+    var range = document.createRange();
+    range.setStart(targetNode, offset);
+    range.collapse(true);
+    var sel = global.getSelection();
+    if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+    this.updateContext();
+    return true;
+  };
+
+  Editor.prototype.placeCaretInSpan = function (span, offset) {
+    if (!span) return false;
+    var r = document.createRange();
+    if (span.firstChild && span.firstChild.nodeType === 3) {
+      r.setStart(span.firstChild, Math.max(0, Math.min(offset, span.firstChild.nodeValue.length)));
+    } else {
+      r.setStart(span, 0);
+    }
+    r.collapse(true);
+    var sel = global.getSelection();
+    if (sel) { sel.removeAllRanges(); sel.addRange(r); }
+    this.updateContext();
+    return true;
+  };
+
+  Editor.prototype.unwrapFootnoteRef = function (fnref, caretOffset) {
+    if (!fnref || !fnref.parentNode) return false;
+    var view = fnref.closest('.mf-view');
+    var spans = this.fnrefMarkerSpans(fnref);
+    var openTxt = spans.open ? spans.open.textContent : (fnref.getAttribute('data-mf-open') || '');
+    var closeTxt = spans.close ? spans.close.textContent : (fnref.getAttribute('data-mf-close') || '');
+    var bodyTxt = (fnref.textContent || '').replace(/\u200b/g, '');
+    if (spans.open) spans.open.remove();
+    if (spans.close) spans.close.remove();
+    var groups = this._inlineMarkerGroups || [];
+    this._inlineMarkerGroups = groups.filter(function (g) { return g.owner !== fnref; });
+    var combined = openTxt + bodyTxt + closeTxt;
+    var sel = global.getSelection();
+    if (!combined) {
+      var prev = fnref.previousSibling;
+      var next = fnref.nextSibling;
+      fnref.remove();
+      var r0 = document.createRange();
+      if (prev && prev.nodeType === 3) {
+        r0.setStart(prev, prev.nodeValue.length);
+      } else if (next && next.nodeType === 3) {
+        r0.setStart(next, 0);
+      } else {
+        var zw = document.createTextNode('\u200b');
+        if (view && view.firstElementChild) view.firstElementChild.appendChild(zw);
+        r0.setStart(zw, 0);
+      }
+      r0.collapse(true);
+      if (sel) { sel.removeAllRanges(); sel.addRange(r0); }
+    } else {
+      var txtNode = document.createTextNode(combined);
+      fnref.replaceWith(txtNode);
+      var off = caretOffset == null ? combined.length : Math.max(0, Math.min(caretOffset, combined.length));
+      var r1 = document.createRange();
+      r1.setStart(txtNode, off);
+      r1.collapse(true);
+      if (sel) { sel.removeAllRanges(); sel.addRange(r1); }
+    }
+    this.markChanged();
+    this.updateContext();
+    return true;
+  };
+
+  Editor.prototype.handleFootnoteDelimiterKey = function (e, view, delimiter, fnref) {
+    var sel = global.getSelection();
+    if (!sel || !sel.rangeCount) return false;
+    var role = delimiter.getAttribute('data-mf-role');
+    var anchor = this.ensureFootnoteAnchor(fnref);
+    var spans = this.fnrefMarkerSpans(fnref);
+    var txt = (delimiter.textContent || '').replace(/\u200b/g, '');
+    var rPos = document.createRange();
+    rPos.selectNodeContents(delimiter);
+    rPos.setEnd(sel.anchorNode, sel.anchorOffset);
+    var pos = rPos.toString().replace(/\u200b/g, '').length;
+
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      this.syncMarkerState();
+      this.syncFootnoteRef(fnref, true);
+      this.exitFootnoteRef(fnref, true);
+      return true;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      this.syncMarkerState();
+      this.syncFootnoteRef(fnref, true);
+      this.exitFootnoteRef(fnref, !e.shiftKey);
+      return true;
+    }
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && sel.isCollapsed) {
+      if (role === 'open') {
+        if (e.key === 'ArrowRight') {
+          if (pos + 1 >= txt.length) {
+            e.preventDefault();
+            this.focusFootnoteRef(fnref, { atStart: true });
+            return true;
+          }
+          return false;
+        }
+        if (e.key === 'ArrowLeft') {
+          if (pos === 0) {
+            e.preventDefault();
+            this.exitFootnoteRef(fnref, false, true);
+            return true;
+          }
+          if (pos === 1 && delimiter.previousSibling && delimiter.previousSibling.nodeType === 3) {
+            e.preventDefault();
+            this.exitFootnoteRef(fnref, false, false);
+            return true;
+          }
+          return false;
+        }
+        if (e.key === 'Backspace') {
+          if (pos === 0) {
+            e.preventDefault();
+            var prevTxt = delimiter.previousSibling;
+            if (prevTxt && prevTxt.nodeType === 3 && prevTxt.nodeValue.replace(/\u200b/g, '').length > 0) {
+              prevTxt.nodeValue = prevTxt.nodeValue.slice(0, -1);
+              var rp = document.createRange();
+              rp.setStart(prevTxt, prevTxt.nodeValue.length);
+              rp.collapse(true);
+              sel.removeAllRanges(); sel.addRange(rp);
+              this.markChanged();
+              this.updateContext();
+            } else {
+              this.exitFootnoteRef(fnref, false, false);
+            }
+            return true;
+          }
+          if (txt.length <= 1) {
+            e.preventDefault();
+            delimiter.textContent = '';
+            this.syncMarkerState();
+            this.markChanged();
+            var bodyNow = (anchor.textContent || '').replace(/\u200b/g, '');
+            if (!bodyNow) {
+              this.unwrapFootnoteRef(fnref, 0);
+            } else {
+              this.focusFootnoteRef(fnref, { atStart: true });
+            }
+            return true;
+          }
+          return false;
+        }
+        if (e.key === 'Delete' && pos >= txt.length) {
+          e.preventDefault();
+          var bodyDel = (anchor.textContent || '').replace(/\u200b/g, '');
+          if (bodyDel.length > 0) {
+            anchor.textContent = bodyDel.slice(1) || '\u200b';
+            this.syncFootnoteRef(fnref);
+            this.focusFootnoteRef(fnref, { atStart: true });
+            this.markChanged();
+          } else if (spans.close && spans.close.textContent.length > 0) {
+            spans.close.textContent = spans.close.textContent.slice(1);
+            this.syncMarkerState();
+            this.markChanged();
+          }
+          return true;
+        }
+      } else if (role === 'close') {
+        if (e.key === 'ArrowLeft') {
+          if (pos <= 1) {
+            e.preventDefault();
+            this.focusFootnoteRef(fnref, { atEnd: true });
+            return true;
+          }
+          return false;
+        }
+        if (e.key === 'ArrowRight') {
+          if (pos >= txt.length) {
+            e.preventDefault();
+            this.exitFootnoteRef(fnref, true, true);
+            return true;
+          }
+          return false;
+        }
+        if (e.key === 'Backspace') {
+          if (pos === 0) {
+            e.preventDefault();
+            var bodyBs = (anchor.textContent || '').replace(/\u200b/g, '');
+            if (bodyBs.length > 0) {
+              anchor.textContent = bodyBs.slice(0, -1) || '\u200b';
+              this.syncFootnoteRef(fnref);
+              this.focusFootnoteRef(fnref, { atEnd: true });
+              this.markChanged();
+            } else if (spans.open && spans.open.textContent.length > 0) {
+              spans.open.textContent = spans.open.textContent.slice(0, -1);
+              this.syncMarkerState();
+              this.placeCaretInSpan(spans.open, spans.open.textContent.length);
+              this.markChanged();
+            } else {
+              this.unwrapFootnoteRef(fnref, 0);
+            }
+            return true;
+          }
+          if (txt.length <= 1) {
+            e.preventDefault();
+            delimiter.textContent = '';
+            this.syncMarkerState();
+            this.markChanged();
+            this.focusFootnoteRef(fnref, { atEnd: true });
+            return true;
+          }
+          return false;
+        }
+        if (e.key === 'Delete' && pos === 0 && txt.length <= 1) {
+          e.preventDefault();
+          delimiter.textContent = '';
+          this.syncMarkerState();
+          this.markChanged();
+          this.focusFootnoteRef(fnref, { atEnd: true });
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  Editor.prototype.handleFootnoteKey = function (e, view, fnref) {
+    var sel = global.getSelection();
+    if (!sel || !sel.rangeCount) return false;
+    var anchor = this.ensureFootnoteAnchor(fnref);
+    var spans = this.fnrefMarkerSpans(fnref);
+    var rawText = (anchor.textContent || '').replace(/\u200b/g, '');
+
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      this.syncMarkerState();
+      this.syncFootnoteRef(fnref, true);
+      this.exitFootnoteRef(fnref, true);
+      return true;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      this.syncMarkerState();
+      this.syncFootnoteRef(fnref, true);
+      this.exitFootnoteRef(fnref, !e.shiftKey);
+      return true;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === ']') {
+      var closeTxt = spans.close ? spans.close.textContent : '';
+      if ((closeTxt === ']' || closeTxt === '') && sel.isCollapsed) {
+        var rAfter = document.createRange();
+        rAfter.selectNodeContents(anchor);
+        rAfter.setStart(sel.anchorNode, sel.anchorOffset);
+        if (!rAfter.toString().replace(/\u200b/g, '')) {
+          e.preventDefault();
+          if (closeTxt === '' && spans.close) spans.close.textContent = ']';
+          this.syncMarkerState();
+          this.syncFootnoteRef(fnref, true);
+          this.exitFootnoteRef(fnref, true);
+          return true;
+        }
+      }
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Backspace') {
+      var rBefore = document.createRange();
+      rBefore.selectNodeContents(anchor);
+      rBefore.setEnd(sel.anchorNode, sel.anchorOffset);
+      var beforeLen = rBefore.toString().replace(/\u200b/g, '').length;
+      if (sel.isCollapsed && beforeLen === 0) {
+        // Caret is at start of fnref body (right after open delimiter "[^") -> backspace into open delimiter
+        e.preventDefault();
+        if (spans.open && spans.open.textContent.length > 0) {
+          spans.open.textContent = spans.open.textContent.slice(0, -1);
+          this.syncMarkerState();
+          this.markChanged();
+          if (spans.open.textContent.length > 0) {
+            this.placeCaretInSpan(spans.open, spans.open.textContent.length);
+          } else if (!rawText) {
+            this.unwrapFootnoteRef(fnref, 0);
+          } else {
+            this.focusFootnoteRef(fnref, { atStart: true });
+          }
+          return true;
+        }
+        // Open delimiter is already empty -> unwrap and backspace into preceding text if any
+        var prevSib = (spans.open || fnref).previousSibling;
+        if (prevSib && prevSib.nodeType === 3 && prevSib.nodeValue.replace(/\u200b/g, '').length > 0) {
+          prevSib.nodeValue = prevSib.nodeValue.slice(0, -1);
+        }
+        this.unwrapFootnoteRef(fnref, 0);
+        return true;
+      }
+      // Prevent Blink from destroying <sup><a> when deleting the final character of the footnote id
+      var delLen = sel.isCollapsed ? 1 : sel.toString().replace(/\u200b/g, '').length;
+      if (rawText.length > 0 && rawText.length <= delLen) {
+        e.preventDefault();
+        anchor.textContent = '\u200b';
+        var re = document.createRange();
+        re.setStart(anchor.firstChild, 1); re.collapse(true);
+        sel.removeAllRanges(); sel.addRange(re);
+        this.syncFootnoteRef(fnref);
+        this.markChanged();
+        return true;
+      }
+      return false;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Delete') {
+      var rTail = document.createRange();
+      rTail.selectNodeContents(anchor);
+      rTail.setStart(sel.anchorNode, sel.anchorOffset);
+      var tailLen = rTail.toString().replace(/\u200b/g, '').length;
+      if (sel.isCollapsed && tailLen === 0) {
+        if (spans.close && spans.close.textContent.length > 0) {
+          e.preventDefault();
+          spans.close.textContent = spans.close.textContent.slice(1);
+          this.syncMarkerState();
+          this.markChanged();
+          return true;
+        }
+        return false;
+      }
+      var delLen2 = sel.isCollapsed ? 1 : sel.toString().replace(/\u200b/g, '').length;
+      if (rawText.length > 0 && rawText.length <= delLen2) {
+        e.preventDefault();
+        anchor.textContent = '\u200b';
+        var rd = document.createRange();
+        rd.setStart(anchor.firstChild, 1); rd.collapse(true);
+        sel.removeAllRanges(); sel.addRange(rd);
+        this.syncFootnoteRef(fnref);
+        this.markChanged();
+        return true;
+      }
+      return false;
+    }
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'ArrowLeft' && sel.isCollapsed) {
+      var rL = document.createRange();
+      rL.selectNodeContents(anchor);
+      rL.setEnd(sel.anchorNode, sel.anchorOffset);
+      if (rL.toString().replace(/\u200b/g, '').length === 0) {
+        e.preventDefault();
+        if (spans.open && spans.open.textContent.length > 1) {
+          this.placeCaretInSpan(spans.open, spans.open.textContent.length - 1);
+        } else if (spans.open && spans.open.textContent.length === 1) {
+          if (spans.open.previousSibling && spans.open.previousSibling.nodeType === 3) {
+            this.exitFootnoteRef(fnref, false, false);
+          } else {
+            this.placeCaretInSpan(spans.open, 0);
+          }
+        } else {
+          this.exitFootnoteRef(fnref, false, true);
+        }
+        return true;
+      }
+    }
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'ArrowRight' && sel.isCollapsed) {
+      var rR = document.createRange();
+      rR.selectNodeContents(anchor);
+      rR.setStart(sel.anchorNode, sel.anchorOffset);
+      if (rR.toString().replace(/\u200b/g, '').length === 0) {
+        e.preventDefault();
+        if (spans.close && spans.close.textContent.length > 0) {
+          this.placeCaretInSpan(spans.close, spans.close.textContent.length);
+        } else {
+          this.syncMarkerState();
+          this.syncFootnoteRef(fnref, true);
+          this.exitFootnoteRef(fnref, true, true);
+        }
+        return true;
+      }
+    }
+    return false;
   };
 
   /* ====================================================================== *
@@ -1136,17 +1881,18 @@
       el.classList.add('mf-editing', 'mf-rich-editing');
       view.contentEditable = 'true';
       view.spellcheck = false;
-      var fixed = view.querySelectorAll('.katex, .mf-math-block, .mf-fnref, .mf-fn-label, .mf-fn-back');
+      var fixed = view.querySelectorAll('.katex, .mf-math-block, .mf-fn-label, .mf-fn-back');
       for (var i = 0; i < fixed.length; i++) fixed[i].contentEditable = 'false';
+      this.prepareFootnoteRefs(view);
       this.prepareQuoteMarkers(view);
       if (view.querySelector('table')) this.prepareTableTools(view);
       if (opts.focus !== false) {
         try { view.focus({ preventScroll: true }); } catch (e) { view.focus(); }
-      }
-      if (opts.caretOffset != null) {
-        this.placeCaretAtTextOffset(view, opts.caretOffset);
-      } else if (!this.restoreRange(view, range)) {
-        this.placeCaret(view, !!opts.atStart);
+        if (opts.caretOffset != null) {
+          this.placeCaretAtTextOffset(view, opts.caretOffset);
+        } else if (!this.restoreRange(view, range)) {
+          this.placeCaret(view, !!opts.atStart);
+        }
       }
     } else {
       var raw = MF.blockRaw(app.li, b);
@@ -1242,7 +1988,7 @@
     if (wasRich) {
       if (!view) return true;
       this.removeTableTools(view);
-      view.contentEditable = 'false';
+      view.removeAttribute('contenteditable');
       if (cancel) {
         view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(app.li, b, app.renderOpts(), 0);
         app.dirty = this.dirtyBefore;
@@ -1306,7 +2052,7 @@
     var offset = sel.anchorOffset;
     if (!node || !view.contains(node)) return false;
     var parentEl = node.nodeType === 1 ? node : node.parentElement;
-    if (!parentEl || parentEl.closest('.mf-delimiter, .mf-quote-marker, code, pre, .katex, .mf-table-tools')) return false;
+    if (!parentEl || parentEl.closest('.mf-delimiter, .mf-quote-marker, .mf-fnref, code, pre, .katex, .mf-table-tools')) return false;
 
     // 1. Block-level space triggers at start of <p>, <h1-h6>, or <li>
     if (node.nodeType === 3) {
@@ -1452,6 +2198,7 @@
     var patterns = [
       ['img', /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/],
       ['link', /(?<!!)\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/],
+      s.footnotes !== false ? ['fnref', /(?<![\\!])\[\^([^\]\s]+)\]/] : null,
       ['code', /(?<!`)`([^`\n\u200b]+)`(?!`)/],
       s.math !== false ? ['math', /(?<![\\$])\$(?!\s)([^$\n\u200b]+?\S)\$(?!\$)/] : null,
       ['boldItalic', /(\*\*\*|___)(?=\S)([^*\n\u200b]+?\S)\1/],
@@ -1467,6 +2214,7 @@
       if (!patterns[p]) continue;
       var m = patterns[p][1].exec(sub);
       if (m && (m.index === 0 || sub.charAt(m.index - 1) !== '\\')) {
+        if (patterns[p][0] === 'fnref' && ((sub.slice(0, m.index).match(/`/g) || []).length % 2 === 1)) continue;
         if (!match || m.index < match.index) {
           match = m;
           kind = patterns[p][0];
@@ -1494,6 +2242,8 @@
       el.textContent = match[1];
       this.setLinkUrl(el, match[2]);
       if (match[3]) el.title = match[3];
+    } else if (kind === 'fnref') {
+      el = this.createFootnoteRefEl(match[1]);
     } else if (kind === 'code') {
       el = document.createElement('code');
       el.className = 'mf-code';
@@ -1962,7 +2712,8 @@
     var pres = view.querySelectorAll('pre');
     for (i = 0; i < pres.length; i++) pres[i].classList.add('mf-pre');
     var links = view.querySelectorAll('a[href]');
-    for (i = 0; i < links.length; i++) if (!links[i].classList.contains('mf-fn-back')) links[i].classList.add('mf-link');
+    for (i = 0; i < links.length; i++) if (!links[i].classList.contains('mf-fn-back') && !links[i].closest('.mf-fnref')) links[i].classList.add('mf-link');
+    if (view.contentEditable === 'true') this.prepareFootnoteRefs(view);
     var tables = view.querySelectorAll('table');
     for (i = 0; i < tables.length; i++) {
       tables[i].classList.add('mf-table');
@@ -2074,6 +2825,28 @@
         else applyLinkUrl(linkRes);
         return true;
       }
+      case 'footnote': {
+        var fnHost = (range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement);
+        var existingFn = fnHost && fnHost.closest ? fnHost.closest('.mf-fnref') : null;
+        if (existingFn && view.contains(existingFn)) {
+          this.focusFootnoteRef(existingFn, { selectAll: true });
+          return true;
+        }
+        var initialFnId = '';
+        if (!collapsed) {
+          initialFnId = selected.trim().replace(/^\[\^?/, '').replace(/\]$/, '').replace(/[\s\]]+/g, '');
+          range.deleteContents();
+        }
+        var newFn = this.createFootnoteRefEl(initialFnId);
+        range.insertNode(newFn);
+        if (!newFn.nextSibling || newFn.nextSibling.nodeType !== 3 || !newFn.nextSibling.nodeValue) {
+          newFn.parentNode.insertBefore(document.createTextNode('\u200b'), newFn.nextSibling);
+        }
+        this.normalizeRichView(view);
+        this.markChanged();
+        this.focusFootnoteRef(newFn, { atEnd: true });
+        return true;
+      }
       case 'paragraph': this.exec('formatBlock', '<p>'); break;
       case 'h1': case 'h2': case 'h3': case 'h4': case 'h5': case 'h6': {
         var hCur = (range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement);
@@ -2160,6 +2933,16 @@
     if (kind === 'mark') return this.wrapSelection('==');
     if (kind === 'code') return this.wrapSelection('`');
     if (kind === 'link') return this.wrapSelection('[', '](https://)');
+    if (kind === 'footnote') {
+      var cleanSel = selected.trim().replace(/^\[\^?/, '').replace(/\]$/, '').replace(/[\s\]]+/g, '');
+      var token = '[^' + cleanSel + ']';
+      ta.setRangeText(token, s, e, 'end');
+      ta.focus();
+      ta.setSelectionRange(s + 2, s + 2 + cleanSel.length);
+      this.autoGrow(ta);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }
     if (kind === 'paragraph' || /^h[1-6]$/.test(kind) || kind === 'list' || kind === 'olist' || kind === 'tasklist' || kind === 'quote') {
       var ls = ta.value.lastIndexOf('\n', s - 1) + 1;
       var le = ta.value.indexOf('\n', e); if (le < 0) le = ta.value.length;
@@ -2204,16 +2987,286 @@
     return cleanBoundary(frag.textContent).length === 0;
   };
 
+  Editor.prototype.caretRangeAtPoint = function (x, y) {
+    if (document.caretRangeFromPoint) {
+      try { return document.caretRangeFromPoint(x, y); } catch (_) { return null; }
+    }
+    if (document.caretPositionFromPoint) {
+      try {
+        var pos = document.caretPositionFromPoint(x, y);
+        if (pos && pos.offsetNode) {
+          var r = document.createRange();
+          r.setStart(pos.offsetNode, pos.offset);
+          r.collapse(true);
+          return r;
+        }
+      } catch (_) {}
+    }
+    return null;
+  };
+
+  Editor.prototype.charOffsetAtPoint = function (view, node, offset) {
+    if (!view || !node || !view.contains(node)) return 0;
+    try {
+      var r = document.createRange();
+      r.selectNodeContents(view);
+      r.setEnd(node, offset);
+      var frag = r.cloneContents();
+      var ignore = frag.querySelectorAll('.mf-quote-marker, .mf-delimiter, .mf-table-tools, .mf-fn-label, .mf-fn-back');
+      for (var i = 0; i < ignore.length; i++) ignore[i].remove();
+      return frag.textContent.replace(/\u200b/g, '').length;
+    } catch (_) {
+      return 0;
+    }
+  };
+
+  Editor.prototype.pointAtCharOffset = function (view, targetOffset) {
+    if (!view) return null;
+    var walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
+    var remaining = Math.max(0, targetOffset);
+    var node, lastNode = null;
+    while ((node = walker.nextNode())) {
+      var p = node.parentElement;
+      if (p && p.closest('.mf-quote-marker, .mf-delimiter, .mf-table-tools, .katex, .mf-fn-label, .mf-fn-back')) continue;
+      lastNode = node;
+      var rawVal = node.nodeValue;
+      var count = 0;
+      for (var i = 0; i < rawVal.length; i++) {
+        if (rawVal.charCodeAt(i) === 0x200b) continue;
+        if (count === remaining) return { node: node, offset: i };
+        count++;
+      }
+      remaining -= count;
+    }
+    if (lastNode) return { node: lastNode, offset: lastNode.nodeValue.length };
+    return { node: view, offset: 0 };
+  };
+
+  Editor.prototype.edgeTextPoint = function (container, atStart) {
+    if (!container) return null;
+    var walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    var first = null, last = null, n;
+    while ((n = walker.nextNode())) {
+      var p = n.parentElement;
+      if (p && p.closest('.mf-code-bar, .mf-table-tools, .mf-delimiter, .mf-quote-marker, .mf-fn-label, .mf-fn-back, script, style')) continue;
+      if (!n.nodeValue) continue;
+      if (!first) first = n;
+      last = n;
+    }
+    if (atStart && first) return { node: first, offset: 0 };
+    if (!atStart && last) return { node: last, offset: last.nodeValue.length };
+    return { node: container, offset: atStart ? 0 : container.childNodes.length };
+  };
+
+  Editor.prototype.exitRichInPlace = function (el, view) {
+    if (!el || !view) return;
+    var idx = this.editing;
+    var hadTableTools = !!view.querySelector('.mf-table-tools');
+    this.updateInlineMarkers(null, []);
+    var qMarkers = view.querySelectorAll('.mf-quote-marker');
+    for (var q = 0; q < qMarkers.length; q++) qMarkers[q].remove();
+    this.removeTableTools(view);
+    view.removeAttribute('contenteditable');
+    var editableChildren = view.querySelectorAll('.katex, .mf-math-block, .mf-fnref');
+    for (var i = 0; i < editableChildren.length; i++) editableChildren[i].removeAttribute('contenteditable');
+    this.editing = -1;
+    this.rich = false;
+    this.changed = false;
+    this.cleanupWidgets(el);
+    if (document.activeElement && el.contains(document.activeElement) && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
+    if (hadTableTools && idx >= 0) this.app.virt.invalidate(idx);
+    this.app.updateChrome();
+    this.scheduleContext();
+  };
+
+  Editor.prototype.beginCrossBlockDrag = function (activeEl, activeView) {
+    var origin = this._dragOrigin;
+    if (!origin || !activeEl || !activeView) return false;
+    var sel = global.getSelection();
+    var anchorNode = null, anchorOffset = 0;
+    if (sel && sel.anchorNode && activeView.contains(sel.anchorNode)) {
+      anchorNode = sel.anchorNode;
+      anchorOffset = sel.anchorOffset;
+    } else if (origin.fallbackNode && activeView.contains(origin.fallbackNode)) {
+      anchorNode = origin.fallbackNode;
+      anchorOffset = origin.fallbackOffset;
+    } else {
+      var rStart = this.caretRangeAtPoint(origin.x, origin.y);
+      if (rStart && activeView.contains(rStart.startContainer)) {
+        anchorNode = rStart.startContainer;
+        anchorOffset = rStart.startOffset;
+      }
+    }
+    if (!anchorNode) return false;
+
+    var anchorCharOff = this.charOffsetAtPoint(activeView, anchorNode, anchorOffset);
+    origin.crossed = true;
+    this.dragged = true;
+
+    if (!this.changed) {
+      this.exitRichInPlace(activeEl, activeView);
+      if (anchorNode.isConnected && activeView.contains(anchorNode)) {
+        origin.anchorNode = anchorNode;
+        origin.anchorOffset = anchorOffset;
+      } else {
+        var pt = this.pointAtCharOffset(activeView, anchorCharOff);
+        if (!pt) return false;
+        origin.anchorNode = pt.node;
+        origin.anchorOffset = pt.offset;
+      }
+    } else {
+      if (!this.commit(false)) return false;
+      var newIdx = (origin.blockId !== null && this.app.indexOfId) ? this.app.indexOfId(origin.blockId) : origin.idx;
+      var newEl = newIdx >= 0 ? this.app.virt.nodes.get(newIdx) : null;
+      var newView = newEl && newEl.querySelector('.mf-view');
+      if (!newView) return false;
+      var pt2 = this.pointAtCharOffset(newView, anchorCharOff);
+      if (!pt2) return false;
+      origin.anchorNode = pt2.node;
+      origin.anchorOffset = pt2.offset;
+    }
+    return true;
+  };
+
+  Editor.prototype.resolveSelectionPoint = function (clientX, clientY) {
+    var content = this.app.content;
+    var scroller = this.app.dom && this.app.dom.scroller;
+    if (!content || !scroller) return null;
+    var sRect = scroller.getBoundingClientRect();
+    var cx = Math.max(sRect.left + 2, Math.min(sRect.right - 2, clientX));
+    var cy = Math.max(sRect.top + 2, Math.min(sRect.bottom - 2, clientY));
+
+    var r = this.caretRangeAtPoint(cx, cy);
+    if (r && r.startContainer && content.contains(r.startContainer) && r.startContainer !== content) {
+      var el = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+      var blk = el && el.closest ? el.closest('.mf-block') : null;
+      if (blk && !blk.classList.contains('mf-block-blank')) {
+        return { node: r.startContainer, offset: r.startOffset };
+      }
+    }
+
+    var blocks = content.querySelectorAll('.mf-block:not(.mf-block-blank)');
+    if (!blocks.length) return null;
+    var targetBlock = null, position = 'inside', bestDist = Infinity;
+    for (var i = 0; i < blocks.length; i++) {
+      var br = blocks[i].getBoundingClientRect();
+      if (br.height <= 0) continue;
+      if (cy >= br.top && cy <= br.bottom) {
+        targetBlock = blocks[i];
+        position = 'inside';
+        break;
+      }
+      var d = cy < br.top ? (br.top - cy) : (cy - br.bottom);
+      if (d < bestDist) {
+        bestDist = d;
+        targetBlock = blocks[i];
+        position = cy < br.top ? 'above' : 'below';
+      }
+    }
+    if (!targetBlock) return null;
+    var view = targetBlock.querySelector('.mf-view') || targetBlock;
+    var vr = view.getBoundingClientRect();
+    if (position === 'inside' && vr.width > 0) {
+      var clampedX = Math.max(vr.left + 2, Math.min(vr.right - 2, cx));
+      var r2 = this.caretRangeAtPoint(clampedX, cy);
+      if (r2 && view.contains(r2.startContainer)) {
+        return { node: r2.startContainer, offset: r2.startOffset };
+      }
+      return this.edgeTextPoint(view, cx <= vr.left);
+    }
+    return this.edgeTextPoint(view, position === 'above');
+  };
+
+  Editor.prototype.extendCrossBlockSelection = function (clientX, clientY) {
+    var origin = this._dragOrigin;
+    if (!origin || !origin.crossed || !origin.anchorNode || !origin.anchorNode.isConnected) return false;
+    var focus = this.resolveSelectionPoint(clientX, clientY);
+    if (!focus || !focus.node || !focus.node.isConnected) return false;
+    var sel = global.getSelection();
+    if (!sel) return false;
+    try {
+      if (sel.setBaseAndExtent) {
+        sel.setBaseAndExtent(origin.anchorNode, origin.anchorOffset, focus.node, focus.offset);
+      } else {
+        var r = document.createRange();
+        r.setStart(origin.anchorNode, origin.anchorOffset);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+        sel.extend(focus.node, focus.offset);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  Editor.prototype.stopDragScroll = function () {
+    if (this._dragScrollRaf) {
+      cancelAnimationFrame(this._dragScrollRaf);
+      this._dragScrollRaf = 0;
+    }
+  };
+
+  Editor.prototype.updateDragScroll = function () {
+    var self = this;
+    var scroller = this.app.dom && this.app.dom.scroller;
+    if (!scroller || !this._dragOrigin || !this._dragOrigin.crossed || !this._dragLastPoint) {
+      this.stopDragScroll();
+      return;
+    }
+    var sRect = scroller.getBoundingClientRect();
+    var y = this._dragLastPoint.y;
+    var edge = 36;
+    var delta = 0;
+    if (y < sRect.top + edge) delta = -Math.max(4, Math.round((sRect.top + edge - y) * 0.45));
+    else if (y > sRect.bottom - edge) delta = Math.max(4, Math.round((y - (sRect.bottom - edge)) * 0.45));
+    if (!delta) { this.stopDragScroll(); return; }
+    if (this._dragScrollRaf) return;
+    this._dragScrollRaf = requestAnimationFrame(function () {
+      self._dragScrollRaf = 0;
+      if (!self.mouseSelecting || !self._dragOrigin || !self._dragOrigin.crossed || !self._dragLastPoint) return;
+      var before = scroller.scrollTop;
+      scroller.scrollTop += delta;
+      if (scroller.scrollTop !== before) {
+        self.app.virt.render(false);
+        self.extendCrossBlockSelection(self._dragLastPoint.x, self._dragLastPoint.y);
+      }
+      self.updateDragScroll();
+    });
+  };
+
+  Editor.prototype.finishMouseSelection = function () {
+    this.mouseSelecting = false;
+    this.suppressMarkers = false;
+    this._dragOrigin = null;
+    this._dragLastPoint = null;
+    this.stopDragScroll();
+    if (this._deferFocusOutCommit) {
+      this._deferFocusOutCommit = false;
+      if (this.editing >= 0) {
+        var curEl = this.app.virt.nodes.get(this.editing);
+        var actEl = document.activeElement;
+        if (curEl && !(actEl && (curEl.contains(actEl) || (actEl.closest && actEl.closest('#toolbar,.dropdown,#ctx-menu,#findbar,#modal,#table-tools-float'))))) {
+          if (this.rich && !this.changed) {
+            var curView = curEl.querySelector('.mf-view');
+            if (curView) this.exitRichInPlace(curEl, curView);
+            else this.commit(false);
+          } else {
+            this.commit(false);
+          }
+        }
+      }
+    }
+    this.scheduleContext();
+  };
+
   Editor.prototype.textOffsetInView = function (view) {
     var sel = global.getSelection();
     if (!sel || !sel.rangeCount) return 0;
-    var r = document.createRange();
-    r.selectNodeContents(view);
-    r.setEnd(sel.anchorNode, sel.anchorOffset);
-    var frag = r.cloneContents();
-    var ignore = frag.querySelectorAll('.mf-quote-marker, .mf-delimiter, .mf-table-tools, .mf-fn-label, .mf-fn-back');
-    for (var i = 0; i < ignore.length; i++) ignore[i].remove();
-    return frag.textContent.replace(/\u200b/g, '').length;
+    return this.charOffsetAtPoint(view, sel.anchorNode, sel.anchorOffset);
   };
 
   Editor.prototype.placeCaretAtTextOffset = function (view, targetOffset) {
@@ -2411,6 +3464,138 @@
     var sel = global.getSelection();
     var anchor = sel && sel.anchorNode;
     var anchorEl = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement);
+
+    // Inline editing inside a footnote reference [^id] or its editable delimiters
+    var activeFnDelim = anchorEl && anchorEl.closest ? anchorEl.closest('.mf-delimiter') : null;
+    if (activeFnDelim && richView.contains(activeFnDelim)) {
+      var delimOwnerId = activeFnDelim.getAttribute('data-mf-for');
+      var delimFnRef = delimOwnerId ? richView.querySelector('.mf-fnref[data-mf-inline-id="' + delimOwnerId + '"]') : null;
+      if (delimFnRef && this.handleFootnoteDelimiterKey(e, richView, activeFnDelim, delimFnRef)) return;
+    }
+    var activeFnRef = anchorEl && anchorEl.closest ? anchorEl.closest('.mf-fnref') : null;
+    if (activeFnRef && richView.contains(activeFnRef)) {
+      if (this.handleFootnoteKey(e, richView, activeFnRef)) return;
+    }
+    // Seamless Backspace / Delete / Arrow navigation right at the boundary of a footnote reference
+    if (sel && sel.isCollapsed && anchor && anchor.nodeType === 3 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      var beforeNodeTxt = anchor.nodeValue.slice(0, sel.anchorOffset).replace(/\u200b/g, '');
+      var afterNodeTxt = anchor.nodeValue.slice(sel.anchorOffset).replace(/\u200b/g, '');
+      if (beforeNodeTxt === '' && (e.key === 'Backspace' || (!e.shiftKey && e.key === 'ArrowLeft'))) {
+        var prevAdj = anchor.previousSibling;
+        var prevFn = null;
+        if (prevAdj && prevAdj.nodeType === 1) {
+          if (prevAdj.classList.contains('mf-fnref')) prevFn = prevAdj;
+          else if (prevAdj.classList.contains('mf-delimiter-close')) {
+            var prevOwnerId = prevAdj.getAttribute('data-mf-for');
+            prevFn = prevOwnerId ? richView.querySelector('.mf-fnref[data-mf-inline-id="' + prevOwnerId + '"]') : null;
+          }
+        }
+        if (prevFn) {
+          e.preventDefault();
+          var prevSpans = this.fnrefMarkerSpans(prevFn);
+          if (e.key === 'Backspace') {
+            if (!prevSpans.close) {
+              this.focusFootnoteRef(prevFn, { atEnd: true });
+              prevSpans = this.fnrefMarkerSpans(prevFn);
+            }
+            if (prevSpans.close && prevSpans.close.textContent.length > 0) {
+              prevSpans.close.textContent = prevSpans.close.textContent.slice(0, -1);
+              this.syncMarkerState();
+              this.markChanged();
+              if (prevSpans.close.textContent.length > 0) {
+                this.placeCaretInSpan(prevSpans.close, prevSpans.close.textContent.length);
+              } else {
+                this.focusFootnoteRef(prevFn, { atEnd: true });
+              }
+            } else {
+              var pAnchor = this.ensureFootnoteAnchor(prevFn);
+              var pBody = (pAnchor.textContent || '').replace(/\u200b/g, '');
+              if (pBody.length > 0) {
+                pAnchor.textContent = pBody.slice(0, -1) || '\u200b';
+                this.syncFootnoteRef(prevFn);
+                this.focusFootnoteRef(prevFn, { atEnd: true });
+                this.markChanged();
+              } else if (prevSpans.open && prevSpans.open.textContent.length > 0) {
+                prevSpans.open.textContent = prevSpans.open.textContent.slice(0, -1);
+                this.syncMarkerState();
+                this.markChanged();
+                if (prevSpans.open.textContent.length > 0) this.placeCaretInSpan(prevSpans.open, prevSpans.open.textContent.length);
+                else this.unwrapFootnoteRef(prevFn, 0);
+              } else {
+                this.unwrapFootnoteRef(prevFn, 0);
+              }
+            }
+          } else {
+            // ArrowLeft right after [6] or [^6]
+            if (!prevSpans.close) {
+              this.focusFootnoteRef(prevFn, { atEnd: true });
+              prevSpans = this.fnrefMarkerSpans(prevFn);
+              if (prevSpans.close && prevSpans.close.textContent.length > 0) {
+                this.placeCaretInSpan(prevSpans.close, prevSpans.close.textContent.length);
+              }
+            } else if (prevSpans.close.textContent.length > 1) {
+              this.placeCaretInSpan(prevSpans.close, prevSpans.close.textContent.length - 1);
+            } else {
+              this.focusFootnoteRef(prevFn, { atEnd: true });
+            }
+          }
+          return;
+        }
+      }
+      if (afterNodeTxt === '' && (e.key === 'Delete' || (!e.shiftKey && e.key === 'ArrowRight'))) {
+        var nextAdj = anchor.nextSibling;
+        var nextFn = null;
+        if (nextAdj && nextAdj.nodeType === 1) {
+          if (nextAdj.classList.contains('mf-fnref')) nextFn = nextAdj;
+          else if (nextAdj.classList.contains('mf-delimiter-open')) {
+            var nextOwnerId = nextAdj.getAttribute('data-mf-for');
+            nextFn = nextOwnerId ? richView.querySelector('.mf-fnref[data-mf-inline-id="' + nextOwnerId + '"]') : null;
+          }
+        }
+        if (nextFn) {
+          e.preventDefault();
+          var nextSpans = this.fnrefMarkerSpans(nextFn);
+          if (e.key === 'Delete') {
+            if (!nextSpans.open) {
+              this.focusFootnoteRef(nextFn, { atStart: true });
+              nextSpans = this.fnrefMarkerSpans(nextFn);
+            }
+            if (nextSpans.open && nextSpans.open.textContent.length > 0) {
+              nextSpans.open.textContent = nextSpans.open.textContent.slice(1);
+              this.syncMarkerState();
+              this.markChanged();
+              if (nextSpans.open.textContent.length > 0) this.placeCaretInSpan(nextSpans.open, 0);
+              else this.focusFootnoteRef(nextFn, { atStart: true });
+            } else {
+              var nAnchor = this.ensureFootnoteAnchor(nextFn);
+              var nBody = (nAnchor.textContent || '').replace(/\u200b/g, '');
+              if (nBody.length > 0) {
+                nAnchor.textContent = nBody.slice(1) || '\u200b';
+                this.syncFootnoteRef(nextFn);
+                this.focusFootnoteRef(nextFn, { atStart: true });
+                this.markChanged();
+              } else {
+                this.unwrapFootnoteRef(nextFn, 0);
+              }
+            }
+          } else {
+            // ArrowRight right before [6] or [^6]
+            if (!nextSpans.open) {
+              this.focusFootnoteRef(nextFn, { atStart: true });
+              nextSpans = this.fnrefMarkerSpans(nextFn);
+              if (nextSpans.open && nextSpans.open.textContent.length > 0) {
+                this.placeCaretInSpan(nextSpans.open, 0);
+              }
+            } else if (nextSpans.open.textContent.length > 1) {
+              this.placeCaretInSpan(nextSpans.open, 1);
+            } else {
+              this.focusFootnoteRef(nextFn, { atStart: true });
+            }
+          }
+          return;
+        }
+      }
+    }
 
     // Smart wrap when text is selected and user types *, `, ~, =, $ or CJK/ASCII brackets
     if (sel && !sel.isCollapsed && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
