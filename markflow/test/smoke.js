@@ -525,8 +525,7 @@ async function runSmoke() {
 
   const fnParts = ['这是一段包含脚注引用的正文[^6]。'];
   for (let fi = 0; fi < 45; fi++) fnParts.push('脚注测试填充段落 ' + fi + ' 用于验证单击编辑不跳转与 Ctrl+单击精准跳转。');
-  fnParts.push('[^6]: 第 6 号脚注说明。');
-  fnParts.push('[^9]: 第 9 号脚注说明。');
+  fnParts.push('[^6]: 第 6 号脚注说明。\n[^9]: 第 9 号脚注说明。\n[^10]: 第 10 号脚注说明。');
   await run('window.__app.openText(' + JSON.stringify(fnParts.join('\n\n') + '\n') + ', "fn-jump.md", null)');
   await wait(100);
   const fn6Pt = await run('(function(){ var el=document.querySelector("#write .mf-fnref"); var r=el.getBoundingClientRect(); return {x:Math.round(r.right-2),y:Math.round(r.top+r.height/2)}; })()');
@@ -540,7 +539,11 @@ async function runSmoke() {
   const fn9Pt = await run('(function(){ var el=document.querySelector("#write .mf-fnref"); var r=el.getBoundingClientRect(); return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}; })()');
   await sendMouseClick(fn9Pt.x, fn9Pt.y, ['control']);
   await wait(80);
-  const fnCtrlJump = await run('(function(){ var a=window.__app,def=document.getElementById("fn-9"),r=def&&def.getBoundingClientRect(),sr=a.dom.scroller.getBoundingClientRect(); return {scrollTop:Math.round(a.dom.scroller.scrollTop),found:!!def,inView:!!(r&&r.top>=sr.top-4&&r.bottom<=sr.bottom+4)}; })()');
+  const fnCtrlJump = await run('(function(){ var a=window.__app,def=document.getElementById("fn-9"),r=def&&def.getBoundingClientRect(),sr=a.dom.scroller.getBoundingClientRect(),defs=Array.from(document.querySelectorAll("#write .mf-footnote-def")); return {scrollTop:Math.round(a.dom.scroller.scrollTop),found:!!def,inView:!!(r&&r.top>=sr.top-4&&r.bottom<=sr.bottom+4),defIds:defs.map(function(d){return d.id;}),noStrayRef:defs.every(function(d){return !d.querySelector(".mf-fnref");})}; })()');
+  const fnBackPt = await run('(function(){ var b=document.querySelector("#fn-9 .mf-fn-back"); var r=b.getBoundingClientRect(); return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}; })()');
+  await sendMouseClick(fnBackPt.x, fnBackPt.y);
+  await wait(60);
+  const fnBackJump = await run('({scrollTop:Math.round(window.__app.dom.scroller.scrollTop),refFound:!!document.getElementById("fnref-9")})');
 
   // Cursor touching [6] reveals delimiters; editing/deleting [^ or ] persists verbatim and unwraps cleanly
   await run('window.__app.openText("测试[^6]结束"+String.fromCharCode(10),"fn-delim-edit.md",null)');
@@ -585,16 +588,18 @@ async function runSmoke() {
     fnSource.val === '源码段落[^]' && fnSource.s === 6 && fnSource.e === 6,
     { fnLiveTyped, fnAfterBs1, fnAfterBs4, fnBtnState, fnToolbarAfter, fnFromSel, fnSource });
 
-  rec('touching or clicking [6] reveals editable [^ / ] delimiters without jumping; Ctrl+click jumps to footnote',
+  rec('touching or clicking [6] reveals editable [^ / ] delimiters without jumping; Ctrl+click jumps to consecutive footnote defs and back',
     fnPlainClick.scrollTop === 0 && fnPlainClick.inFn && fnPlainClick.open === '[^' && fnPlainClick.close === ']' &&
     fnInlineEdited === '这是一段包含脚注引用的正文[^9]。' &&
     fnCtrlJump.scrollTop > 300 && fnCtrlJump.found && fnCtrlJump.inView &&
+    fnCtrlJump.defIds.join(',') === 'fn-6,fn-9,fn-10' && fnCtrlJump.noStrayRef &&
+    fnBackJump.scrollTop < 120 && fnBackJump.refFound &&
     fnTouchReveal.open === '[^' && fnTouchReveal.close === ']' &&
     fnCaretEditedOpen === '测试[6]结束' &&
     fnUnwrappedOpen.refs === 0 && fnUnwrappedOpen.text === '测试[6]结束' && fnUnwrappedOpen.raw === '测试[6]结束' &&
     fnDeletedClose === '右界定符[^6结束' &&
     fnUnwrappedClose.refs === 0 && fnUnwrappedClose.raw === '右界定符[^6结束',
-    { fnPlainClick, fnInlineEdited, fnCtrlJump, fnTouchReveal, fnCaretEditedOpen, fnUnwrappedOpen, fnDeletedClose, fnUnwrappedClose });
+    { fnPlainClick, fnInlineEdited, fnCtrlJump, fnBackJump, fnTouchReveal, fnCaretEditedOpen, fnUnwrappedOpen, fnDeletedClose, fnUnwrappedClose });
 
   const largeSplit = await run('(async()=>{var a=window.__app;await a.openText(' + JSON.stringify(makeDoc(5 * 1048576)) + ',"big5m.md",null);var pIdx=a.blocks.findIndex(b=>b.type==="paragraph");a.editor.enter(pIdx,{atStart:false});var t0=performance.now();a.editor.activeView().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));var dt=performance.now()-t0;var nodes=a.virt.domNodes();a.editor.commit(false);return {dt,nodes,blocks:a.blocks.length};})()');
   rec('5MB live Enter paragraph split stays < 80ms and keeps DOM tiny', largeSplit.dt < 80 && largeSplit.nodes < 80, largeSplit);

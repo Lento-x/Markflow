@@ -87,7 +87,7 @@
         "blocks": 31175,
         "nodes": 35,
         "roundTrip": true,
-        "openMs": 26
+        "openMs": 31
       }
     },
     {
@@ -102,7 +102,7 @@
       "name": "1MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 26
+        "openMs": 31
       }
     },
     {
@@ -111,7 +111,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 25,
-        "scrollMs": 33,
+        "scrollMs": 45,
         "pct": 100
       }
     },
@@ -123,7 +123,7 @@
         "blocks": 155871,
         "nodes": 35,
         "roundTrip": true,
-        "openMs": 122
+        "openMs": 135
       }
     },
     {
@@ -138,7 +138,7 @@
       "name": "5MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 122
+        "openMs": 135
       }
     },
     {
@@ -147,7 +147,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 25,
-        "scrollMs": 33,
+        "scrollMs": 42,
         "pct": 100
       }
     },
@@ -159,7 +159,7 @@
         "blocks": 311741,
         "nodes": 35,
         "roundTrip": true,
-        "openMs": 237
+        "openMs": 263
       }
     },
     {
@@ -174,7 +174,7 @@
       "name": "10MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 237
+        "openMs": 263
       }
     },
     {
@@ -183,7 +183,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 25,
-        "scrollMs": 32,
+        "scrollMs": 36,
         "pct": 100
       }
     },
@@ -1344,8 +1344,8 @@
       "name": "CLI argument parser collects multiple Markdown files and deduplicates",
       "ok": true,
       "detail": [
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-7moQDr\\alpha.md",
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-7moQDr\\beta.md"
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-05EOe7\\alpha.md",
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-05EOe7\\beta.md"
       ]
     },
     {
@@ -1423,7 +1423,7 @@
       }
     },
     {
-      "name": "touching or clicking [6] reveals editable [^ / ] delimiters without jumping; Ctrl+click jumps to footnote",
+      "name": "touching or clicking [6] reveals editable [^ / ] delimiters without jumping; Ctrl+click jumps to consecutive footnote defs and back",
       "ok": true,
       "detail": {
         "fnPlainClick": {
@@ -1434,9 +1434,19 @@
         },
         "fnInlineEdited": "这是一段包含脚注引用的正文[^9]。",
         "fnCtrlJump": {
-          "scrollTop": 1275,
+          "scrollTop": 1312,
           "found": true,
-          "inView": true
+          "inView": true,
+          "defIds": [
+            "fn-6",
+            "fn-9",
+            "fn-10"
+          ],
+          "noStrayRef": true
+        },
+        "fnBackJump": {
+          "scrollTop": 0,
+          "refFound": true
         },
         "fnTouchReveal": {
           "open": "[^",
@@ -1459,7 +1469,7 @@
       "name": "5MB live Enter paragraph split stays < 80ms and keeps DOM tiny",
       "ok": true,
       "detail": {
-        "dt": 21.599999994039536,
+        "dt": 21.400000005960464,
         "nodes": 30,
         "blocks": 155873
       }

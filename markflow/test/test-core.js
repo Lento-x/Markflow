@@ -453,6 +453,20 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     MF.viewToMarkdown(makeFnMock('', { 'data-mf-open': '[^', 'data-mf-close': ']' }), { hadNewline: true }), '正文[^]\n');
   eq('square brackets [ and ] are written verbatim without backslash escaping',
     MF.escapeMarkdownText('正文[说明]与[^6]'), '正文[说明]与[^6]');
+  const tightFnsSrc = '## 注释\n\n[^1]: 第一条脚注\n[^2]: 第二条脚注\n  续行内容\n[^3]: 第三条脚注\n---\n';
+  const tightFnsLex = MF.lex(tightFnsSrc);
+  const tightFnsNonBlank = tightFnsLex.blocks.filter(b => b.type !== 'blank');
+  eq('consecutive footnote definitions without blank lines split into separate blocks', tightFnsNonBlank.length, 5);
+  eq('consecutive footnote definitions round-trip losslessly',
+    tightFnsLex.blocks.map(b => MF.blockRaw(tightFnsLex.li, b)).join(''), tightFnsSrc);
+  const tightFnsHtml = tightFnsNonBlank.map(b => MF.renderBlock(tightFnsLex.li, b, {}, 0)).join('');
+  ok('every consecutive footnote definition renders its own id and backlink without swallowing the next',
+    tightFnsHtml.includes('id="fn-1"') &&
+    tightFnsHtml.includes('id="fn-2"') &&
+    tightFnsHtml.includes('续行内容') &&
+    tightFnsHtml.includes('id="fn-3"') &&
+    tightFnsHtml.includes('<hr class="mf-hr">') &&
+    !tightFnsHtml.includes('class="mf-fnref"'), tightFnsHtml);
 
   /* ============ 8. No artificial size ceiling ============ */
   // A representative section: heading, prose, list, code, table, quote.

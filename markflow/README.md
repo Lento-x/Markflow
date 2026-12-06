@@ -20,7 +20,7 @@ npm start          # 启动桌面应用（已自动兼容 IDE 终端的 ELECTRON
 | 命令 | 作用 |
 |---|---|
 | `npm start` | 启动桌面应用 |
-| `npm test` | 核心引擎测试（227 项断言，含大文件性能、往返无损一致性、Fenwick 增量拼接、查找替换、智能粘贴、表格主题解析、脚注界定符序列化与扩展门控） |
+| `npm test` | 核心引擎测试（230 项断言，含大文件性能、往返无损一致性、Fenwick 增量拼接、查找替换、智能粘贴、表格主题解析、脚注界定符序列化与扩展门控） |
 | `npm run bench` | 生成 1/5/10/20MB 基准文档并测量词法分析、往返序列化与单块编辑耗时 |
 | `npm run smoke` | 真实 Electron 窗口端到端自动化验证 + 界面截图（`test/shots/`） |
 | `npm run pack` | 打包 Windows 便携版到 `release/MarkFlow-win32-x64/` |

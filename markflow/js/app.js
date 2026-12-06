@@ -1234,7 +1234,7 @@
       var fnId = anchor.slice(3);
       var fnPrefix = '[^' + fnId + ']:';
       for (var i = 0; i < this.blocks.length; i++) {
-        if (this.blocks[i].type === 'paragraph' && MF.blockText(this.li, this.blocks[i]).replace(/^ +/, '').indexOf(fnPrefix) === 0) {
+        if (this.blocks[i].type === 'paragraph' && MF.blockText(this.li, this.blocks[i]).replace(/^[ \t]+/, '').indexOf(fnPrefix) === 0) {
           this.virt.scrollToIndex(i, 'center');
           return true;
         }
@@ -1244,7 +1244,9 @@
       var refNeedle = '[^' + anchor.slice(6) + ']';
       for (var j = 0; j < this.blocks.length; j++) {
         var b = this.blocks[j];
-        if (b.type !== 'blank' && MF.blockText(this.li, b).indexOf(refNeedle) >= 0 && MF.blockText(this.li, b).indexOf(refNeedle + ':') !== 0) {
+        if (b.type === 'blank') continue;
+        var bTxt = MF.blockText(this.li, b);
+        if (bTxt.indexOf(refNeedle) >= 0 && bTxt.replace(/^[ \t]+/, '').indexOf(refNeedle + ':') !== 0) {
           this.virt.scrollToIndex(j, 'center');
           return true;
         }

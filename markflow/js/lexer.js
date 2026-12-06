@@ -73,7 +73,8 @@
     html:       /^ {0,3}(?:<\/?[a-zA-Z][a-zA-Z0-9-]*(?:[\s>\/]|$)|<!--|<[!?])/,
     mathFence:  /^ {0,3}\$\$/,
     indent4:    /^(?: {4}|\t)/,
-    fmDelim:    /^ {0,3}(?:---|\.\.\.)[ \t]*$/
+    fmDelim:    /^ {0,3}(?:---|\.\.\.)[ \t]*$/,
+    footnoteDef:/^ {0,3}\[\^([^\]\s]+)\]:[ \t]*/
   };
 
   /** Visual indent width of a line, expanding tabs to 4-column stops. */
@@ -105,7 +106,7 @@
   function startsNewBlock(line) {
     return RE.blank.test(line) || RE.atx.test(line) || RE.fence.test(line) ||
            RE.hr.test(line) || RE.quote.test(line) || RE.mathFence.test(line) ||
-           RE.html.test(line);
+           RE.html.test(line) || RE.footnoteDef.test(line);
   }
 
   /* ====================================================================== *
@@ -341,6 +342,7 @@
   }
 
   function scanParagraph(li, i, hardTo) {
+    var isFnDef = RE.footnoteDef.test(li.get(i));
     var j = i + 1;
     var level = 0;
     var setext = false;
@@ -349,14 +351,15 @@
       var l = li.get(j);
       if (RE.blank.test(l)) break;
       // Test the setext underline before the thematic break: "---" is both.
-      if (RE.setext.test(l)) {
+      if (!isFnDef && RE.setext.test(l)) {
         setext = true;
         level = l.replace(/[ \t]/g, '').charAt(0) === '=' ? 1 : 2;
         j++;
         break;
       }
       if (RE.atx.test(l) || RE.fence.test(l) || RE.hr.test(l) ||
-          RE.quote.test(l) || RE.mathFence.test(l) || RE.html.test(l)) break;
+          RE.quote.test(l) || RE.mathFence.test(l) || RE.html.test(l) ||
+          RE.footnoteDef.test(l)) break;
       if (indentOf(l) < 4) {
         if (RE.bullet.test(l)) break;
         // Only a list opening at 1 may interrupt a running paragraph.
@@ -408,7 +411,7 @@
       }
       if (!res && RE.quote.test(line)) res = scanQuote(li, i, hardTo);
       if (!res && (RE.bullet.test(line) || RE.ordered.test(line))) res = scanList(li, i, hardTo);
-      if (!res && i + 1 < hardTo) {
+      if (!res && !RE.footnoteDef.test(line) && i + 1 < hardTo) {
         var d = li.get(i + 1);
         // A bare "---" underline is a setext heading, not a one-column table.
         if (d.indexOf('|') !== -1 && RE.tableDelim.test(d)) res = scanTable(li, i, hardTo);
