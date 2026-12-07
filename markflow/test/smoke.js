@@ -3,7 +3,7 @@
  * docs, checks the virtualized DOM stays tiny, verifies lossless round-trips
  * and editing, measures large-file open time, and captures screenshots. */
 'use strict';
-const { app, BrowserWindow, Menu, dialog } = require('electron');
+const { app, BrowserWindow, Menu, dialog, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -116,6 +116,21 @@ async function runSmoke() {
   // Clicking Next jumps accurately across distant prose, tall code blocks (line 4 -> line 38), and link-bearing tail
   const resJump = await run('(async()=>{var a=window.__app,sRect=a.dom.scroller.getBoundingClientRect();a.dom.scroller.scrollTop=0;a.virt.render(true,true);a.dom.findInput.value="res";a.runFind("res");await new Promise(r=>setTimeout(r,60));var nextBtn=a.dom.findNext;var steps=[];var total=a.matches.length;for(var k=0;k<total;k++){var t=a.finder.activeTarget;var rect=t&&t.range?t.range.getBoundingClientRect():(t&&t.element?t.element.getBoundingClientRect():null);steps.push({pos:a.matchPos,idx:a.matches[a.matchPos].idx,scrollTop:Math.round(a.dom.scroller.scrollTop),inView:!!rect&&rect.top>=sRect.top-4&&rect.bottom<=sRect.bottom+4,focused:document.activeElement===a.dom.findInput});if(k+1<total){nextBtn.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true}));nextBtn.click();await new Promise(r=>setTimeout(r,30));}}var jumpedDown=steps.some(s=>s.scrollTop>1500);var codeMoves=steps.filter(s=>a.blocks[s.idx]&&a.blocks[s.idx].type==="code");var codeScrolledDiff=codeMoves.length>=2&&Math.abs(codeMoves[1].scrollTop-codeMoves[0].scrollTop)>200;var allInView=steps.every(s=>s.inView);var allFocused=steps.every(s=>s.focused);return {total,jumpedDown,codeMovesCount:codeMoves.length,codeScrolledDiff,allInView,allFocused,sample:steps};})()');
   rec('clicking Next jumps accurately across distant prose, tall code blocks and links while keeping focus', resJump.total >= 6 && resJump.jumpedDown && resJump.codeScrolledDiff && resJump.allInView && resJump.allFocused, resJump);
+
+  // Tab from find input jumps directly to replace input when replace bar is open, Shift+Tab returns to find input
+  await run('(function(){ var a = window.__app; a.openFind(true); a.dom.findInput.value = "scale"; a.dom.findInput.focus(); a.dom.findInput.dispatchEvent(new Event("input", { bubbles: true })); })()');
+  await wait(30);
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+  await wait(40);
+  const tabToReplace = await run('({ activeId: document.activeElement && document.activeElement.id, matches: window.__app.matches.length })');
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab', modifiers: ['shift'] });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab', modifiers: ['shift'] });
+  await wait(40);
+  const shiftTabToFind = await run('document.activeElement && document.activeElement.id');
+  rec('Tab moves focus directly from find input to replace input and Shift+Tab returns to find input',
+    tabToReplace.activeId === 'replace-input' && tabToReplace.matches >= 1 && shiftTabToFind === 'find-input',
+    { tabToReplace, shiftTabToFind });
   await run('window.__app.closeFind()');
 
   const src = await run('(async()=>{const a=window.__app;a.setMode("source");const isSrc=a.dom.content.innerHTML.indexOf("mf-source")>=0;a.setMode("live");const isLive=a.dom.content.innerHTML.indexOf("mf-view")>=0;return {isSrc,isLive};})()');
@@ -953,6 +968,284 @@ async function runSmoke() {
     ub6Spill.strongs === 1 && ub6Spill.raw === '前面 **加粗**继续 后面\n' &&
     ub7Nested.strongs === 0 && ub7Nested.ems === 1 && ub7Nested.text === '*a b c**',
     { ub1After1, ub1Done, ub2After1, ub2Done, ub3After1, ub3Done, ub4Standalone, ub5LiveBold, ub5AfterBs, ub5Reclosed, ub6Spill, ub7Nested });
+
+  /* ============ Blockquote Formatting on Bold+Text & Clean Copy/Cut/Paste with Visible Delimiters ============ */
+  const boldPara = '**“神主”从器物与制度的实质层面而言，是华夏宗庙及祠堂祭祀体系中用以栖息、代表先祖（及部分社稷山川神祇）魂灵的物质凭依物**，亦即后世通称的“木主”“牌位”“灵位”。它通过一块规制严整的木质（早期亦或兼有石质）方牌，使“无形影”的祖先鬼神获得可依凭的实体，从而实现礼仪上的“象神”“妥灵”与伦理上的“以主系心”。';
+  const boldDoc = '据说：\n\n' + boldPara + '\n\n结尾\n';
+  await run('window.__app.openText(' + JSON.stringify(boldDoc) + ', "quote-bold.md", null)');
+  await wait(60);
+  const quoteBoldRes = await run(`(function(){
+    var a = window.__app;
+    var pi = a.blocks.findIndex(function(b){ return b.type === 'paragraph' && MF.blockText(a.li, b).indexOf('神主') >= 0; });
+    a.editor.enter(pi, { atStart: false });
+    a.action('quote');
+    var v = a.editor.activeView();
+    var hasBqP = !!(v && v.querySelector('blockquote > p'));
+    var hasMarker = !!(v && v.querySelector('blockquote > p > .mf-quote-marker'));
+    var afterSave = a.serialize();
+    // Toggle quote back off
+    a.editor.enter(pi, { atStart: false });
+    a.action('quote');
+    var afterUnquote = a.serialize();
+    return { hasBqP: hasBqP, hasMarker: hasMarker, afterSave: afterSave, afterUnquote: afterUnquote };
+  })()`);
+  rec('quoting a paragraph with leading bold text wraps in <p>, adds quote marker, and saves as one single quoted paragraph',
+    quoteBoldRes.hasBqP && quoteBoldRes.hasMarker &&
+    quoteBoldRes.afterSave === ('据说：\n\n> ' + boldPara + '\n\n结尾\n') &&
+    quoteBoldRes.afterUnquote === boldDoc,
+    quoteBoldRes);
+
+  const savedClipText = clipboard.readText();
+  const savedClipHtml = clipboard.readHTML();
+  let copyDelimRes = null;
+  try {
+    await run('window.__app.openText(' + JSON.stringify(boldDoc) + ', "copy-bold-delim.md", null)');
+    await wait(60);
+    await run(`(function(){
+      var a = window.__app;
+      var pi = a.blocks.findIndex(function(b){ return b.type === 'paragraph' && MF.blockText(a.li, b).indexOf('神主') >= 0; });
+      a.editor.enter(pi, { atStart: true });
+      var v = a.editor.activeView(), st = v.querySelector('strong');
+      var r0 = document.createRange(); r0.setStart(st.firstChild, 0); r0.collapse(true);
+      var s = getSelection(); s.removeAllRanges(); s.addRange(r0);
+      a.editor.updateContext();
+    })()`);
+    win.webContents.selectAll();
+    await wait(60);
+    const delimCountBeforeCopy = await run('window.__app.editor.activeView().querySelectorAll(".mf-delimiter").length');
+    clipboard.clear();
+    win.webContents.copy();
+    await wait(80);
+    const copiedPlain = clipboard.readText();
+    const copiedHtml = clipboard.readHTML();
+
+    // Paste into a new paragraph after 结尾
+    await run(`(function(){
+      var a = window.__app;
+      var li = a.blocks.findIndex(function(b){ return b.type === 'paragraph' && MF.blockText(a.li, b).indexOf('结尾') >= 0; });
+      a.editor.enter(li, { atStart: false });
+      a.editor.activeView().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    })()`);
+    await wait(60);
+    win.webContents.paste();
+    await wait(100);
+    const pastedDoc = await run('window.__app.serialize()');
+
+    // Cut with visible bold delimiters and paste elsewhere
+    await run('window.__app.openText(' + JSON.stringify(boldDoc) + ', "cut-bold-delim.md", null)');
+    await wait(60);
+    await run(`(function(){
+      var a = window.__app;
+      var pi = a.blocks.findIndex(function(b){ return b.type === 'paragraph' && MF.blockText(a.li, b).indexOf('神主') >= 0; });
+      a.editor.enter(pi, { atStart: true });
+      var v = a.editor.activeView(), st = v.querySelector('strong');
+      var r0 = document.createRange(); r0.setStart(st.firstChild, 0); r0.collapse(true);
+      var s = getSelection(); s.removeAllRanges(); s.addRange(r0);
+      a.editor.updateContext();
+    })()`);
+    win.webContents.selectAll();
+    await wait(60);
+    clipboard.clear();
+    win.webContents.cut();
+    await wait(80);
+    const afterCutDoc = await run('window.__app.serialize()');
+    await run(`(function(){
+      var a = window.__app;
+      var li = a.blocks.findIndex(function(b){ return b.type === 'paragraph' && MF.blockText(a.li, b).indexOf('结尾') >= 0; });
+      a.editor.enter(li, { atStart: false });
+      a.editor.activeView().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    })()`);
+    await wait(60);
+    win.webContents.paste();
+    await wait(100);
+    const afterCutPasteDoc = await run('window.__app.serialize()');
+
+    // Defense in depth: cleanPastedHtml directly drops .mf-delimiter & .mf-quote-marker & nested <b><strong>
+    const cleanedDirect = await run(`(function(){
+      var ed = window.__app.editor;
+      return {
+        delim: ed.cleanPastedHtml('<span class="mf-delimiter mf-delimiter-open">**</span><strong>加粗</strong><span class="mf-delimiter mf-delimiter-close">**</span>正文', '**加粗**正文', false),
+        nested: ed.cleanPastedHtml('<b><strong>双重</strong></b>', '双重', false),
+        quote: ed.cleanPastedHtml('<blockquote><p><span class="mf-quote-marker">&gt; </span>引用</p></blockquote>', '> 引用', false)
+      };
+    })()`);
+
+    // Single-delimiter URL selection remains copyable
+    await run('window.__app.openText("访问 [链接](https://example.com/ok) 测试\\n", "copy-url.md", null)');
+    await wait(60);
+    await run(`(function(){
+      var a = window.__app;
+      a.editor.enter(0, { atStart: true });
+      var v = a.editor.activeView(), lnk = v.querySelector('a.mf-link');
+      var r0 = document.createRange(); r0.setStart(lnk.firstChild, 0); r0.collapse(true);
+      var s = getSelection(); s.removeAllRanges(); s.addRange(r0);
+      a.editor.updateContext();
+      var urlSp = v.querySelector('.mf-delimiter-url');
+      var ru = document.createRange(); ru.selectNodeContents(urlSp);
+      s.removeAllRanges(); s.addRange(ru);
+    })()`);
+    clipboard.clear();
+    win.webContents.copy();
+    await wait(80);
+    const copiedUrl = clipboard.readText();
+
+    copyDelimRes = {
+      delimCountBeforeCopy,
+      copiedPlainClean: copiedPlain.startsWith('“神主”') && copiedPlain.indexOf('**') < 0 && copiedPlain.indexOf('\u200b') < 0,
+      copiedHtmlClean: copiedHtml.indexOf('mf-delimiter') < 0 && copiedHtml.indexOf('<strong>“神主”') >= 0,
+      pastedExact: pastedDoc === ('据说：\n\n' + boldPara + '\n\n结尾\n\n' + boldPara + '\n'),
+      cutCleared: afterCutDoc.indexOf('神主') < 0,
+      cutPastedExact: afterCutPasteDoc.endsWith('结尾\n\n' + boldPara + '\n'),
+      cleanedDirect,
+      copiedUrl
+    };
+  } finally {
+    if (savedClipHtml) clipboard.write({ text: savedClipText, html: savedClipHtml });
+    else if (savedClipText) clipboard.writeText(savedClipText);
+    else clipboard.clear();
+  }
+  rec('copy/cut/paste with visible bold delimiters never duplicates ** into **** while keeping delimiter URL copyable',
+    !!copyDelimRes &&
+    copyDelimRes.delimCountBeforeCopy === 2 &&
+    copyDelimRes.copiedPlainClean &&
+    copyDelimRes.copiedHtmlClean &&
+    copyDelimRes.pastedExact &&
+    copyDelimRes.cutCleared &&
+    copyDelimRes.cutPastedExact &&
+    copyDelimRes.cleanedDirect.delim === '<strong>加粗</strong>正文' &&
+    copyDelimRes.cleanedDirect.nested === '<strong>双重</strong>' &&
+    copyDelimRes.cleanedDirect.quote === '<blockquote><p>引用</p></blockquote>' &&
+    copyDelimRes.copiedUrl === 'https://example.com/ok',
+    copyDelimRes);
+
+  /* ============ Blockquote Blank Lines Persistence (Visual + Source Round-Trip + Live Editing) ============ */
+  const qBlankDoc = '> a\n>\n>\n>\n> b\n\noutside\n';
+  await run('window.__app.openText(' + JSON.stringify(qBlankDoc) + ', "quote-blanks.md", null)');
+  await wait(60);
+  const qBlankOpen = await run(`(function(){
+    var ps = document.querySelectorAll('#write blockquote > p');
+    var heights = Array.prototype.map.call(ps, function(p){ return Math.round(p.getBoundingClientRect().height); });
+    return { count: ps.length, heights: heights };
+  })()`);
+  // Enter quote, click outside onto "outside" block, and serialize -> blank lines must survive visually and in Markdown
+  await run(`(function(){
+    var a = window.__app;
+    a.editor.enter(0, { atStart: false });
+    a.editor.markChanged();
+    var outIdx = a.blocks.findIndex(function(b){ return b.type === 'paragraph'; });
+    a.editor.enter(outIdx, { atStart: true });
+  })()`);
+  await wait(50);
+  const qBlankAfterBlur = await run(`(function(){
+    var a = window.__app;
+    var raw = a.serialize();
+    var ps = document.querySelectorAll('#write blockquote > p');
+    var heights = Array.prototype.map.call(ps, function(p){ return Math.round(p.getBoundingClientRect().height); });
+    return { raw: raw, count: ps.length, heights: heights };
+  })()`);
+  // Create 2 blank lines interactively via Enter between a and b, then save/commit, then Backspace one blank line
+  await run('window.__app.openText("> a\\n>\\n> b\\n", "quote-blanks-edit.md", null)');
+  await wait(50);
+  await run('(function(){ var a = window.__app; a.editor.enter(0, { atStart: true }); var p1 = document.querySelectorAll("#write blockquote p")[0]; a.editor.placeCaretInQuoteParagraph(p1, false); })()');
+  await sendEnterKey();
+  await sendEnterKey();
+  const qBlankCreated = await run('({ raw: window.__app.serialize(), count: document.querySelectorAll("#write blockquote > p").length })');
+  // Delete one blank line via Backspace on the second empty paragraph
+  await run('(function(){ var a = window.__app; a.editor.enter(0, { atStart: true }); var ps = document.querySelectorAll("#write blockquote p"); a.editor.placeCaretInQuoteParagraph(ps[2], true); })()');
+  await sendKey('Backspace');
+  const qBlankAfterBs = await run('({ raw: window.__app.serialize(), count: document.querySelectorAll("#write blockquote > p").length })');
+  // Type into remaining blank line
+  await run('(function(){ var a = window.__app; a.editor.enter(0, { atStart: true }); var ps = document.querySelectorAll("#write blockquote p"); a.editor.placeCaretInQuoteParagraph(ps[1], true); })()');
+  await sendChars('mid');
+  const qBlankTyped = await run('window.__app.serialize()');
+  rec('blockquote preserves blank lines visually and in Markdown across open, Enter, blur/save, Backspace and typing',
+    qBlankOpen.count === 4 && qBlankOpen.heights.every(h => h > 10) &&
+    qBlankAfterBlur.raw === qBlankDoc && qBlankAfterBlur.count === 4 && qBlankAfterBlur.heights.every(h => h > 10) &&
+    qBlankCreated.raw === '> a\n>\n>\n>\n> b\n' && qBlankCreated.count === 4 &&
+    qBlankAfterBs.raw === '> a\n>\n>\n> b\n' && qBlankAfterBs.count === 3 &&
+    qBlankTyped === '> a\n>\n> mid\n>\n> b\n',
+    { qBlankOpen, qBlankAfterBlur, qBlankCreated, qBlankAfterBs, qBlankTyped });
+
+  /* ============ Exiting Tall Blockquote via Double-Enter Must Not Jump Viewport ============ */
+  const tallQuoteDoc = [
+    '# 标题一', '',
+    Array(8).fill('前置段落内容，用来让引用块位于页面中部偏下位置，从而可以向下滚动越过引用块顶部。').join('\r\n\r\n'), '',
+    '> 第一段引用文本。\r\n>\r\n>\r\n>\r\n> 第二段引用文本，包含较长的中文说明以撑高引用块高度，模拟真实长文场景下视窗顶部位于引用块内部的情况。\r\n>\r\n>\r\n>\r\n> 第三段引用文本末尾。', '',
+    Array(15).fill('后续段落内容，用于验证双击回车退出引用时视窗不会异常跳到文档末尾。').join('\r\n\r\n'), ''
+  ].join('\r\n');
+  await run('window.__app.openText(' + JSON.stringify(tallQuoteDoc) + ', "quote-no-jump.md", null)');
+  await wait(80);
+  const qNoJumpInit = await run(`(function(){
+    var a = window.__app, s = a.dom.scroller;
+    var qi = a.blocks.findIndex(function(b){ return b.type === 'quote'; });
+    a.virt.scrollToIndex(qi, 'start');
+    var qTop = a.virt.topOf(qi);
+    var qH = a.virt.heights.get(qi);
+    s.scrollTop = qTop + Math.min(280, Math.max(80, Math.round(qH * 0.55)));
+    a.virt.render(true, true);
+    a.editor.enter(qi, { atStart: false });
+    return { qi: qi, st: Math.round(s.scrollTop), qTop: Math.round(qTop), qH: Math.round(qH), max: Math.round(s.scrollHeight - s.clientHeight) };
+  })()`);
+  await sendEnterKey();
+  await sendEnterKey();
+  await wait(120);
+  const qNoJumpAfter = await run(`(function(){
+    var a = window.__app, s = a.dom.scroller;
+    var edIdx = a.editor.editing;
+    var edTop = a.virt.topOffset() + a.virt.topOf(edIdx);
+    var st = Math.round(s.scrollTop);
+    return {
+      st: st,
+      delta: st - ${qNoJumpInit.st},
+      edIdx: edIdx,
+      edType: a.blocks[edIdx] && a.blocks[edIdx].type,
+      inView: edTop >= st && edTop <= st + s.clientHeight - 20
+    };
+  })()`);
+  rec('exiting a tall blockquote via double-Enter opens a non-quoted paragraph without jumping the viewport',
+    qNoJumpAfter.edType === 'paragraph' &&
+    qNoJumpAfter.edIdx === qNoJumpInit.qi + 2 &&
+    Math.abs(qNoJumpAfter.delta) <= 4 &&
+    qNoJumpAfter.inView,
+    { qNoJumpInit, qNoJumpAfter });
+
+  /* ============ Find/Replace & Sidebar Fonts Follow Active Theme ============ */
+  const themeFontRes = await run(`(async function(){
+    var a = window.__app;
+    await a.openText('# 标题“示例”\\n\\n正文“引文”内容。\\n', 'theme-fonts.md', null);
+    var prevTheme = a.settings.theme;
+    var wasHidden = a.dom.outline.classList.contains('hidden');
+    if (wasHidden) a.toggleOutline();
+    a.openFind(true);
+    function snap() {
+      var view = a.dom.content.querySelector('.mf-view');
+      var olItem = a.dom.outlineList.querySelector('.ol-item');
+      return {
+        prose: getComputedStyle(view).fontFamily,
+        find: getComputedStyle(a.dom.findInput).fontFamily,
+        replace: getComputedStyle(a.dom.replaceInput).fontFamily,
+        sidebar: getComputedStyle(a.dom.outline).fontFamily,
+        olFilter: getComputedStyle(document.getElementById('outline-filter')).fontFamily,
+        filesFilter: getComputedStyle(document.getElementById('files-filter')).fontFamily,
+        olItem: olItem ? getComputedStyle(olItem).fontFamily : ''
+      };
+    }
+    a.setTheme('paper');
+    var paper = snap();
+    a.setTheme('terminal');
+    var terminal = snap();
+    a.closeFind();
+    if (wasHidden) a.toggleOutline();
+    a.setTheme(prevTheme);
+    return { paper: paper, terminal: terminal };
+  })()`);
+  const allMatch = s => s && s.prose && s.find === s.prose && s.replace === s.prose && s.sidebar === s.prose && s.olFilter === s.prose && s.filesFilter === s.prose && s.olItem === s.prose;
+  rec('find/replace inputs and sidebar fonts follow the active theme prose font',
+    allMatch(themeFontRes.paper) && allMatch(themeFontRes.terminal) &&
+    /Georgia|serif/i.test(themeFontRes.paper.find) &&
+    /Cascadia|Consolas|monospace/i.test(themeFontRes.terminal.find) &&
+    themeFontRes.paper.find !== themeFontRes.terminal.find,
+    themeFontRes);
 
   const largeSplit = await run('(async()=>{var a=window.__app;await a.openText(' + JSON.stringify(makeDoc(5 * 1048576)) + ',"big5m.md",null);var pIdx=a.blocks.findIndex(b=>b.type==="paragraph");a.editor.enter(pIdx,{atStart:false});var t0=performance.now();a.editor.activeView().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));var dt=performance.now()-t0;var nodes=a.virt.domNodes();a.editor.commit(false);return {dt,nodes,blocks:a.blocks.length};})()');
   rec('5MB live Enter paragraph split stays < 80ms and keeps DOM tiny', largeSplit.dt < 80 && largeSplit.nodes < 80, largeSplit);

@@ -550,6 +550,146 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     MF.viewToMarkdown({ childNodes: [makeInlineP([makeInlineEl('STRONG', 'XXX', { 'data-mf-open': '\u200b__', 'data-mf-close': '__\u200b' })])] }, { hadNewline: true }),
     '__XXX__\n');
 
+  /* ============ 7k. Inline-run grouping in blockquote/list/fragment & nested bold dedup ============ */
+  const makeDelimSpan = (role, txt) => ({
+    nodeType: 1, tagName: 'SPAN', textContent: txt,
+    classList: makeClassList('mf-delimiter', 'mf-delimiter-' + role),
+    getAttribute: () => null, hasAttribute: () => false, querySelector: () => null,
+    childNodes: [{ nodeType: 3, nodeValue: txt }]
+  });
+  eq('blockquote with direct bold + text children stays a single quoted paragraph',
+    MF.viewToMarkdown({
+      childNodes: [makeBq([
+        makeDelimSpan('open', '**'),
+        makeInlineEl('STRONG', '“神主”为物质凭依物'),
+        makeDelimSpan('close', '**'),
+        { nodeType: 3, nodeValue: '，亦即后世通称的“木主”。' }
+      ])]
+    }, { hadNewline: true }),
+    '> **“神主”为物质凭依物**，亦即后世通称的“木主”。\n');
+  eq('list item with direct bold + text children stays a single item without splitting',
+    MF.viewToMarkdown({
+      childNodes: [{
+        nodeType: 1, tagName: 'UL', classList: makeClassList('mf-list'),
+        getAttribute: () => null, querySelector: () => null,
+        children: [{
+          nodeType: 1, tagName: 'LI', classList: makeClassList('mf-li'),
+          getAttribute: () => null, querySelector: () => null,
+          childNodes: [
+            makeInlineEl('STRONG', '加粗项'),
+            { nodeType: 3, nodeValue: '，后续说明' }
+          ]
+        }],
+        childNodes: []
+      }]
+    }, { hadNewline: true }),
+    '- **加粗项**，后续说明\n');
+  eq('fragment with direct bold + text siblings serializes as one paragraph',
+    MF.viewToMarkdown({
+      childNodes: [
+        makeDelimSpan('open', '**'),
+        makeInlineEl('STRONG', '加粗部分'),
+        makeDelimSpan('close', '**'),
+        { nodeType: 3, nodeValue: '，普通正文' }
+      ]
+    }, { hadNewline: false }),
+    '**加粗部分**，普通正文');
+  eq('nested strong tags collapse to single ** delimiters instead of ****',
+    MF.viewToMarkdown({
+      childNodes: [makeInlineP([{
+        nodeType: 1, tagName: 'STRONG', textContent: '双重加粗',
+        classList: { contains: () => false },
+        getAttribute: () => null, hasAttribute: () => false, querySelector: () => null,
+        childNodes: [makeInlineEl('STRONG', '双重加粗')]
+      }])]
+    }, { hadNewline: true }),
+    '**双重加粗**\n');
+  eq('bold span inside strong collapses to single ** delimiters',
+    MF.viewToMarkdown({
+      childNodes: [makeInlineP([{
+        nodeType: 1, tagName: 'STRONG', textContent: '加粗文本',
+        classList: { contains: () => false },
+        getAttribute: () => null, hasAttribute: () => false, querySelector: () => null,
+        childNodes: [{
+          nodeType: 1, tagName: 'SPAN', textContent: '加粗文本',
+          style: { fontWeight: '700' },
+          classList: { contains: () => false },
+          getAttribute: () => null, hasAttribute: () => false, querySelector: () => null,
+          childNodes: [{ nodeType: 3, nodeValue: '加粗文本' }]
+        }]
+      }])]
+    }, { hadNewline: true }),
+    '**加粗文本**\n');
+
+  /* ============ 7l. Blockquote blank lines render & serialization round-trip ============ */
+  const makeEmptyQuoteP = (markerText) => {
+    const marker = markerText != null ? {
+      nodeType: 1, tagName: 'SPAN', classList: makeClassList('mf-quote-marker'),
+      textContent: markerText, getAttribute: () => null, querySelector: () => null, childNodes: []
+    } : null;
+    const br = {
+      nodeType: 1, tagName: 'BR', classList: makeClassList(),
+      textContent: '', getAttribute: () => null, querySelector: () => null, childNodes: []
+    };
+    const p = {
+      nodeType: 1, tagName: 'P', classList: makeClassList('mf-p'),
+      textContent: markerText || '',
+      getAttribute: () => null,
+      querySelector: sel => (sel === ':scope > .mf-quote-marker' ? marker : null),
+      childNodes: (marker ? [marker] : []).concat([br])
+    };
+    br.parentElement = p;
+    return p;
+  };
+  eq('quote with 2 blank > lines renders 1 empty paragraph between a and b',
+    R('> a\n>\n>\n> b\n'),
+    '<blockquote class="mf-quote"><p class="mf-p">a</p><p class="mf-p"><br></p><p class="mf-p">b</p></blockquote>');
+  eq('quote with 3 blank > lines renders 2 empty paragraphs between a and b',
+    R('> a\n>\n>\n>\n> b\n'),
+    '<blockquote class="mf-quote"><p class="mf-p">a</p><p class="mf-p"><br></p><p class="mf-p"><br></p><p class="mf-p">b</p></blockquote>');
+  eq('quote with leading blank > line renders leading empty paragraph',
+    R('>\n> a\n'),
+    '<blockquote class="mf-quote"><p class="mf-p"><br></p><p class="mf-p">a</p></blockquote>');
+  eq('quote with trailing blank > line renders trailing empty paragraph',
+    R('> a\n>\n'),
+    '<blockquote class="mf-quote"><p class="mf-p">a</p><p class="mf-p"><br></p></blockquote>');
+  eq('nested quote preserves blank > > lines visually',
+    R('> > a\n> >\n> >\n> >\n> > b\n'),
+    '<blockquote class="mf-quote"><blockquote class="mf-quote"><p class="mf-p">a</p><p class="mf-p"><br></p><p class="mf-p"><br></p><p class="mf-p">b</p></blockquote></blockquote>');
+  eq('serializer preserves 1 empty paragraph inside quote as 2 blank > lines',
+    MF.viewToMarkdown({ childNodes: [makeBq([makeQuoteP('a', '> '), makeEmptyQuoteP('> '), makeQuoteP('b', '> ')])] }, { hadNewline: true }),
+    '> a\n>\n>\n> b\n');
+  eq('serializer preserves 2 empty paragraphs inside quote as 3 blank > lines',
+    MF.viewToMarkdown({ childNodes: [makeBq([makeQuoteP('a', '> '), makeEmptyQuoteP('> '), makeEmptyQuoteP('> '), makeQuoteP('b', '> ')])] }, { hadNewline: true }),
+    '> a\n>\n>\n>\n> b\n');
+  eq('serializer preserves leading empty paragraph inside quote',
+    MF.viewToMarkdown({ childNodes: [makeBq([makeEmptyQuoteP('> '), makeQuoteP('a', '> ')])] }, { hadNewline: true }),
+    '>\n> a\n');
+  eq('serializer preserves trailing empty paragraph inside quote',
+    MF.viewToMarkdown({ childNodes: [makeBq([makeQuoteP('a', '> '), makeEmptyQuoteP('> ')])] }, { hadNewline: true }),
+    '> a\n>\n');
+  eq('serializer preserves nested quote empty paragraphs',
+    MF.viewToMarkdown({ childNodes: [makeBq([makeBq([makeQuoteP('a', '> > '), makeEmptyQuoteP('> > '), makeEmptyQuoteP('> > '), makeQuoteP('b', '> > ')])])] }, { hadNewline: true }),
+    '> > a\n> >\n> >\n> >\n> > b\n');
+  eq('serializer preserves single empty quote line',
+    MF.viewToMarkdown({ childNodes: [makeBq([makeEmptyQuoteP('> ')])] }, { hadNewline: true }),
+    '>\n');
+  ok('loose list does not emit extra empty <p><br></p> paragraphs',
+    !R('- one\n\n\n- two\n').includes('<p class="mf-p"><br></p>'));
+
+  /* ============ 7m. HeightMap.splice preserves measured heights for matching block ids ============ */
+  const hmSplice = new MF.HeightMap(0);
+  hmSplice.rebuild([{ id: 10 }, { id: 20 }, { id: 30 }], () => 40);
+  hmSplice.set(1, 520); // measured tall blockquote
+  hmSplice.splice(1, 1, [{ id: 20 }, { id: 21 }, { id: 22 }], b => (b.id === 21 ? 0 : 44));
+  eq('HeightMap.splice keeps measured height of preserved block id', hmSplice.get(1), 520);
+  eq('HeightMap.splice estimates newly inserted blocks', [hmSplice.get(2), hmSplice.get(3)].join(','), '0,44');
+  eq('HeightMap.splice keeps prefix sum of trailing block accurate', hmSplice.prefix(4), 40 + 520 + 0 + 44);
+
+  /* ============ 7n. Typora theme compiler resolves prose font from #write and CSS vars ============ */
+  const compiledTheme = MF.Typora.compile(':root { --text-font: "Songti SC", serif; } #write { font-family: var(--text-font); }');
+  eq('Typora compiler resolves var() prose font from #write', compiledTheme['--prose-font'], '"Songti SC", serif');
+
   /* ============ 8. No artificial size ceiling ============ */
   // A representative section: heading, prose, list, code, table, quote.
   const unit = [

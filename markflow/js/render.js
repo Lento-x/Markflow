@@ -34,7 +34,7 @@
   }
 
   /** Lex and render a fragment of already-extracted lines. */
-  function renderLines(lines, opts, depth) {
+  function renderLines(lines, opts, depth, preserveBlanks) {
     if (depth > MAX_DEPTH) return '<pre class="mf-pre">' + esc(lines.join('\n')) + '</pre>';
     var sub = new MF.LineIndex(lines.join('\n'));
     var bs = MF.scan(sub, 0, sub.count);
@@ -42,7 +42,16 @@
     for (var i = 0; i < bs.length; i++) {
       var b = bs[i];
       b.raw = sub.sliceLines(b.start, b.end);
-      if (b.type === 'blank') continue;
+      if (b.type === 'blank') {
+        if (preserveBlanks) {
+          var hasPrev = i > 0 && bs[i - 1].type !== 'blank';
+          var hasNext = i + 1 < bs.length && bs[i + 1].type !== 'blank';
+          var blankCount = Math.max(0, b.end - b.start);
+          var emitCount = (hasPrev && hasNext) ? Math.max(0, blankCount - 1) : blankCount;
+          for (var k = 0; k < emitCount; k++) out.push('<p class="mf-p"><br></p>');
+        }
+        continue;
+      }
       out.push(renderBlock(sub, b, opts, depth + 1));
     }
     return out.join('');
@@ -102,7 +111,7 @@
 
   function renderQuote(li, b, opts, depth) {
     var lines = MF.blockLinesT(li, b).map(function (l) { return l.replace(/^ {0,3}>[ \t]?/, ''); });
-    return '<blockquote class="mf-quote">' + renderLines(lines, opts, depth) + '</blockquote>';
+    return '<blockquote class="mf-quote">' + renderLines(lines, opts, depth, true) + '</blockquote>';
   }
 
   /* -------------------------------- lists ------------------------------- */

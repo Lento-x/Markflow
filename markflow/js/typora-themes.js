@@ -84,9 +84,10 @@
     set('--sel', deref(v['select-text-bg-color'], v));
     set('--accent-soft', deref(v['item-hover-bg-color'], v));
 
-    set('--prose-font', body['font-family']);
-    set('--heading-font', pick(['h1'], 'font-family') || body['font-family']);
-    set('--mono-font', pick(['pre', 'code'], 'font-family'));
+    var proseFont = deref(body['font-family'] || html['font-family'] || pick(['#write', 'p'], 'font-family') || v['text-font'] || v['base-font'] || v['font-family'], v);
+    set('--prose-font', proseFont);
+    set('--heading-font', deref(pick(['h1'], 'font-family'), v) || proseFont);
+    set('--mono-font', deref(pick(['pre', 'code'], 'font-family') || v['monospace'] || v['mono-font'], v));
     set('--line-height', body['line-height']);
     set('--heading-rule', pick(['h1'], 'border-bottom'));
     set('--h1-size', pick(['h1'], 'font-size'));

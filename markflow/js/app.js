@@ -361,8 +361,14 @@
       case 'code': { var n = b.raw ? b.raw.split('\n').length : lines; return Math.max(48, n * (fs * 0.87 * 1.62) + 52); }
       case 'table': return lines * lh + 42;
       case 'math': return lines * lh + 32;
-      case 'list': return lines * lh + 20;
-      case 'quote': return lines * lh + 28;
+      case 'list': {
+        var lLines = Math.max(lines, b.raw ? b.raw.split('\n').length : ((b.end || 1) - (b.start || 0)));
+        return lLines * lh + 20;
+      }
+      case 'quote': {
+        var qLines = Math.max(lines, b.raw ? b.raw.split('\n').length : ((b.end || 1) - (b.start || 0)));
+        return qLines * lh + 28;
+      }
       default: return lines * lh + fs;
     }
   };
@@ -1556,8 +1562,13 @@
       }
       return true;
     }
+    var range = sel.getRangeAt(0);
     var div = document.createElement('div');
-    div.appendChild(sel.getRangeAt(0).cloneContents());
+    if (this.editor && this.editor.cloneRangeWithInlineAncestors && this.content && this.content.contains(range.commonAncestorContainer)) {
+      div.appendChild(this.editor.cloneRangeWithInlineAncestors(range, this.content));
+    } else {
+      div.appendChild(range.cloneContents());
+    }
     var md = MF.viewToMarkdown(div, Object.assign(this.renderOpts(), { hadNewline: false }));
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(md);
     this.toast('已复制为 Markdown');
@@ -1922,7 +1933,7 @@
     return layer.classList.contains('hidden') ? this.openHelp() : this.closeHelp();
   };
 
-  App.prototype.about = async function () { var info = await PF.info(); this.toast('MarkFlow v' + (info.version || '2.1.4') + ' · ' + (info.electron ? 'Electron ' + info.electron : info.platform) + ' · 无文件大小上限'); };
+  App.prototype.about = async function () { var info = await PF.info(); this.toast('MarkFlow v' + (info.version || '2.2.0') + ' · ' + (info.electron ? 'Electron ' + info.electron : info.platform) + ' · 无文件大小上限'); };
   App.prototype.aboutLarge = function () { this.toast('虚拟化渲染：仅渲染可视区块（约40个节点）；Fenwick 树增量管理高度；编辑只重排当前区块。'); };
 
   App.prototype.action = function (act) {

@@ -457,6 +457,24 @@
       self.composing = false;
       self.scheduleFind(0);
     });
+    function flushPendingFind() {
+      if (!self._debounceT) return false;
+      clearTimeout(self._debounceT);
+      self._debounceT = null;
+      self.runFind(inp.value, { jump: true });
+      return true;
+    }
+    function handleCommonKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); self.close(); return true; }
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        var k = (e.key || '').toLowerCase();
+        if (k === 'c') { e.preventDefault(); self.toggleCase(); return true; }
+        if (k === 'w') { e.preventDefault(); self.toggleWord(); return true; }
+        if (k === 'r') { e.preventDefault(); self.toggleRegex(); return true; }
+      }
+      return false;
+    }
+
     inp.addEventListener('input', function () {
       if (self.composing) return;
       self.scheduleFind(110);
@@ -465,22 +483,16 @@
       if (e.isComposing || self.composing) return;
       if (e.key === 'Enter') {
         e.preventDefault();
-        if (self._debounceT) {
-          clearTimeout(self._debounceT);
-          self._debounceT = null;
-          self.runFind(inp.value, { jump: true });
-          return;
-        }
+        if (flushPendingFind()) return;
         if (e.shiftKey) self.findPrev();
         else self.findNext();
-      } else if (e.key === 'Escape') {
+      } else if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && rep && self.isReplaceOpen()) {
         e.preventDefault();
-        self.close();
-      } else if (e.altKey && !e.ctrlKey && !e.metaKey) {
-        var k = (e.key || '').toLowerCase();
-        if (k === 'c') { e.preventDefault(); self.toggleCase(); }
-        else if (k === 'w') { e.preventDefault(); self.toggleWord(); }
-        else if (k === 'r') { e.preventDefault(); self.toggleRegex(); }
+        flushPendingFind();
+        rep.focus();
+        rep.select();
+      } else {
+        handleCommonKey(e);
       }
     });
 
@@ -493,14 +505,12 @@
           e.preventDefault();
           if (e.ctrlKey || e.metaKey) self.replaceAll();
           else self.replaceOne();
-        } else if (e.key === 'Escape') {
+        } else if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
-          self.close();
-        } else if (e.altKey && !e.ctrlKey && !e.metaKey) {
-          var k = (e.key || '').toLowerCase();
-          if (k === 'c') { e.preventDefault(); self.toggleCase(); }
-          else if (k === 'w') { e.preventDefault(); self.toggleWord(); }
-          else if (k === 'r') { e.preventDefault(); self.toggleRegex(); }
+          inp.focus();
+          inp.select();
+        } else {
+          handleCommonKey(e);
         }
       });
     }

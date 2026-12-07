@@ -1,5 +1,5 @@
 {
-  "pass": 118,
+  "pass": 124,
   "fail": 0,
   "results": [
     {
@@ -49,7 +49,7 @@
       "ok": true,
       "detail": {
         "blocks": 38,
-        "nodes": 33,
+        "nodes": 29,
         "roundTrip": true,
         "h1": true,
         "code": true,
@@ -63,7 +63,7 @@
       "ok": true,
       "detail": {
         "blocks": 38,
-        "nodes": 33,
+        "nodes": 29,
         "roundTrip": true,
         "h1": true,
         "code": true,
@@ -76,7 +76,7 @@
       "name": "demo DOM stays small",
       "ok": true,
       "detail": {
-        "nodes": 33
+        "nodes": 29
       }
     },
     {
@@ -85,16 +85,16 @@
       "detail": {
         "bytes": 1048580,
         "blocks": 31175,
-        "nodes": 32,
+        "nodes": 28,
         "roundTrip": true,
-        "openMs": 43
+        "openMs": 29
       }
     },
     {
       "name": "1MB DOM stays small (<80 nodes)",
       "ok": true,
       "detail": {
-        "nodes": 32,
+        "nodes": 28,
         "blocks": 31175
       }
     },
@@ -102,7 +102,7 @@
       "name": "1MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 43
+        "openMs": 29
       }
     },
     {
@@ -111,7 +111,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 55,
+        "scrollMs": 38,
         "pct": 100
       }
     },
@@ -121,16 +121,16 @@
       "detail": {
         "bytes": 5242900,
         "blocks": 155871,
-        "nodes": 32,
+        "nodes": 28,
         "roundTrip": true,
-        "openMs": 163
+        "openMs": 124
       }
     },
     {
       "name": "5MB DOM stays small (<80 nodes)",
       "ok": true,
       "detail": {
-        "nodes": 32,
+        "nodes": 28,
         "blocks": 155871
       }
     },
@@ -138,7 +138,7 @@
       "name": "5MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 163
+        "openMs": 124
       }
     },
     {
@@ -147,7 +147,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 44,
+        "scrollMs": 33,
         "pct": 100
       }
     },
@@ -157,16 +157,16 @@
       "detail": {
         "bytes": 10485800,
         "blocks": 311741,
-        "nodes": 32,
+        "nodes": 28,
         "roundTrip": true,
-        "openMs": 309
+        "openMs": 249
       }
     },
     {
       "name": "10MB DOM stays small (<80 nodes)",
       "ok": true,
       "detail": {
-        "nodes": 32,
+        "nodes": 28,
         "blocks": 311741
       }
     },
@@ -174,7 +174,7 @@
       "name": "10MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 309
+        "openMs": 249
       }
     },
     {
@@ -183,7 +183,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 46,
+        "scrollMs": 31,
         "pct": 100
       }
     },
@@ -394,6 +394,17 @@
       }
     },
     {
+      "name": "Tab moves focus directly from find input to replace input and Shift+Tab returns to find input",
+      "ok": true,
+      "detail": {
+        "tabToReplace": {
+          "activeId": "replace-input",
+          "matches": 2
+        },
+        "shiftTabToFind": "find-input"
+      }
+    },
+    {
       "name": "source/live toggle",
       "ok": true,
       "detail": {
@@ -586,7 +597,7 @@
               "raw": ""
             }
           ],
-          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499466\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499467\" style=\"transform: translateY(43px);\"></div>"
+          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499445\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499446\" style=\"transform: translateY(43px);\"></div>"
         },
         "editing": {
           "calls": [
@@ -606,7 +617,7 @@
               "raw": ""
             }
           ],
-          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499471\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499472\" style=\"transform: translateY(43px);\"></div>"
+          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499450\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499451\" style=\"transform: translateY(43px);\"></div>"
         }
       }
     },
@@ -1344,8 +1355,8 @@
       "name": "CLI argument parser collects multiple Markdown files and deduplicates",
       "ok": true,
       "detail": [
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-5J8Ds0\\alpha.md",
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-5J8Ds0\\beta.md"
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-eSTLfu\\alpha.md",
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-eSTLfu\\beta.md"
       ]
     },
     {
@@ -1356,12 +1367,12 @@
         "titleA": "alpha.md — MarkFlow",
         "titleB": "beta.md — MarkFlow",
         "bA": {
-          "x": 177,
-          "y": 67
+          "x": 130,
+          "y": 24
         },
         "bB": {
-          "x": 205,
-          "y": 95
+          "x": 158,
+          "y": 52
         },
         "dedupFocused": true
       }
@@ -1725,10 +1736,116 @@
       }
     },
     {
+      "name": "quoting a paragraph with leading bold text wraps in <p>, adds quote marker, and saves as one single quoted paragraph",
+      "ok": true,
+      "detail": {
+        "hasBqP": true,
+        "hasMarker": true,
+        "afterSave": "据说：\n\n> **“神主”从器物与制度的实质层面而言，是华夏宗庙及祠堂祭祀体系中用以栖息、代表先祖（及部分社稷山川神祇）魂灵的物质凭依物**，亦即后世通称的“木主”“牌位”“灵位”。它通过一块规制严整的木质（早期亦或兼有石质）方牌，使“无形影”的祖先鬼神获得可依凭的实体，从而实现礼仪上的“象神”“妥灵”与伦理上的“以主系心”。\n\n结尾\n",
+        "afterUnquote": "据说：\n\n**“神主”从器物与制度的实质层面而言，是华夏宗庙及祠堂祭祀体系中用以栖息、代表先祖（及部分社稷山川神祇）魂灵的物质凭依物**，亦即后世通称的“木主”“牌位”“灵位”。它通过一块规制严整的木质（早期亦或兼有石质）方牌，使“无形影”的祖先鬼神获得可依凭的实体，从而实现礼仪上的“象神”“妥灵”与伦理上的“以主系心”。\n\n结尾\n"
+      }
+    },
+    {
+      "name": "copy/cut/paste with visible bold delimiters never duplicates ** into **** while keeping delimiter URL copyable",
+      "ok": true,
+      "detail": {
+        "delimCountBeforeCopy": 2,
+        "copiedPlainClean": true,
+        "copiedHtmlClean": true,
+        "pastedExact": true,
+        "cutCleared": true,
+        "cutPastedExact": true,
+        "cleanedDirect": {
+          "delim": "<strong>加粗</strong>正文",
+          "nested": "<strong>双重</strong>",
+          "quote": "<blockquote><p>引用</p></blockquote>"
+        },
+        "copiedUrl": "https://example.com/ok"
+      }
+    },
+    {
+      "name": "blockquote preserves blank lines visually and in Markdown across open, Enter, blur/save, Backspace and typing",
+      "ok": true,
+      "detail": {
+        "qBlankOpen": {
+          "count": 4,
+          "heights": [
+            30,
+            30,
+            30,
+            30
+          ]
+        },
+        "qBlankAfterBlur": {
+          "raw": "> a\n>\n>\n>\n> b\n\noutside\n",
+          "count": 4,
+          "heights": [
+            30,
+            30,
+            30,
+            30
+          ]
+        },
+        "qBlankCreated": {
+          "raw": "> a\n>\n>\n>\n> b\n",
+          "count": 4
+        },
+        "qBlankAfterBs": {
+          "raw": "> a\n>\n>\n> b\n",
+          "count": 3
+        },
+        "qBlankTyped": "> a\n>\n> mid\n>\n> b\n"
+      }
+    },
+    {
+      "name": "exiting a tall blockquote via double-Enter opens a non-quoted paragraph without jumping the viewport",
+      "ok": true,
+      "detail": {
+        "qNoJumpInit": {
+          "qi": 18,
+          "st": 625,
+          "qTop": 442,
+          "qH": 333,
+          "max": 1309
+        },
+        "qNoJumpAfter": {
+          "st": 625,
+          "delta": 0,
+          "edIdx": 20,
+          "edType": "paragraph",
+          "inView": true
+        }
+      }
+    },
+    {
+      "name": "find/replace inputs and sidebar fonts follow the active theme prose font",
+      "ok": true,
+      "detail": {
+        "paper": {
+          "prose": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "find": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "replace": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "sidebar": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "olFilter": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "filesFilter": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "olItem": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif"
+        },
+        "terminal": {
+          "prose": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "find": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "replace": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "sidebar": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "olFilter": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "filesFilter": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "olItem": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace"
+        }
+      }
+    },
+    {
       "name": "5MB live Enter paragraph split stays < 80ms and keeps DOM tiny",
       "ok": true,
       "detail": {
-        "dt": 23.900000005960464,
+        "dt": 20.600000023841858,
         "nodes": 26,
         "blocks": 155873
       }

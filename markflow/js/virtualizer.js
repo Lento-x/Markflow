@@ -65,6 +65,25 @@
     return idx < this.size ? idx : this.size - 1;
   };
 
+  /** Construct the Fenwick BIT and total from `this.h` in O(n). */
+  HeightMap.prototype._buildBit = function () {
+    var n = this.size;
+    var bit = new Float64Array(n + 1);
+    var total = 0;
+    for (var k = 0; k < n; k++) {
+      var v = this.h[k];
+      bit[k + 1] = v;
+      total += v;
+    }
+    for (var i = 1; i <= n; i++) {
+      var parent = i + (i & -i);
+      if (parent <= n) bit[parent] += bit[i];
+    }
+    this.bit = bit;
+    this.total = total;
+    return this;
+  };
+
   /** Fast typed-array splice when blocks are inserted/removed (e.g. Enter/Backspace). */
   HeightMap.prototype.splice = function (idx, removedCount, inserted, estimate) {
     var oldN = this.size;
@@ -72,6 +91,12 @@
     var newN = oldN - removedCount + insLen;
     var newH = new Float64Array(Math.max(0, newN));
     var newIds = new Float64Array(Math.max(0, newN));
+    var carry = null;
+    if (this.ids && removedCount > 0) {
+      carry = new Map();
+      var remEnd = Math.min(oldN, idx + removedCount);
+      for (var r = idx; r < remEnd; r++) carry.set(this.ids[r], this.h[r]);
+    }
     if (idx > 0 && this.h.length) {
       newH.set(this.h.subarray(0, idx), 0);
       if (this.ids) newIds.set(this.ids.subarray(0, idx), 0);
@@ -79,7 +104,7 @@
     for (var j = 0; j < insLen; j++) {
       var b = inserted[j];
       newIds[idx + j] = b.id;
-      newH[idx + j] = estimate(b, idx + j);
+      newH[idx + j] = (carry && carry.has(b.id)) ? carry.get(b.id) : estimate(b, idx + j);
     }
     var tailStart = idx + removedCount;
     if (tailStart < oldN && this.h.length) {
@@ -89,50 +114,26 @@
     this.size = newN;
     this.h = newH;
     this.ids = newIds;
-    var bit = new Float64Array(newN + 1);
-    var total = 0;
-    for (var k = 0; k < newN; k++) {
-      var v = newH[k];
-      bit[k + 1] = v;
-      total += v;
-    }
-    for (var i = 1; i <= newN; i++) {
-      var parent = i + (i & -i);
-      if (parent <= newN) bit[parent] += bit[i];
-    }
-    this.bit = bit;
-    this.total = total;
-    return this;
+    return this._buildBit();
   };
 
   /** Rebuild for a new block count, carrying measured heights across by block id. */
   HeightMap.prototype.rebuild = function (blocks, estimate) {
     var n = blocks.length;
-    var oldIds = this.ids;
-    var oldH = this.h;
     var carry = null;
-    if (oldIds) {
+    if (this.ids) {
       carry = new Map();
-      for (var i = 0; i < oldIds.length; i++) carry.set(oldIds[i], oldH[i]);
+      for (var i = 0; i < this.ids.length; i++) carry.set(this.ids[i], this.h[i]);
     }
     this.size = n;
     this.h = new Float64Array(n);
-    this.bit = new Float64Array(n + 1);
-    this.total = 0;
     this.ids = new Float64Array(n);
     for (var k = 0; k < n; k++) {
       var b = blocks[k];
       this.ids[k] = b.id;
-      var v = (carry && carry.has(b.id)) ? carry.get(b.id) : estimate(b, k);
-      this.h[k] = v;
-      this.bit[k + 1] = v;
-      this.total += v;
+      this.h[k] = (carry && carry.has(b.id)) ? carry.get(b.id) : estimate(b, k);
     }
-    for (var i = 1; i <= n; i++) {
-      var parent = i + (i & -i);
-      if (parent <= n) this.bit[parent] += this.bit[i];
-    }
-    return this;
+    return this._buildBit();
   };
 
   /* ====================================================================== *
@@ -204,6 +205,15 @@
       this.setDocument(this.li, blocks);
       return;
     }
+    // Capture scroll anchor BEFORE mutating heights so a stale estimate on an
+    // edited block can never shift anchorIdx down the document and cause a jump.
+    var off = this.topOffset();
+    var savedSt = this.scroller.scrollTop;
+    var relSt = Math.max(0, savedSt - off);
+    var prevAnchorIdx = this.heights.indexAt(relSt);
+    var prevAnchorOff = (savedSt - off) - this.heights.prefix(prevAnchorIdx);
+    var editStrictlyAbove = prevAnchorIdx >= idx + removedCount;
+
     this.blocks = blocks;
     for (var i = idx; i < idx + removedCount; i++) {
       var el = this.nodes.get(i);
@@ -225,12 +235,14 @@
       this.heights.splice(idx, removedCount, inserted, this.estimate);
     } else {
       for (var j = 0; j < inserted.length; j++) {
-        this.heights.ids[idx + j] = inserted[j].id;
-        this.heights.set(idx + j, this.estimate(inserted[j], idx + j));
+        var prevId = this.heights.ids ? this.heights.ids[idx + j] : -1;
+        if (this.heights.ids) this.heights.ids[idx + j] = inserted[j].id;
+        if (prevId !== inserted[j].id) {
+          this.heights.set(idx + j, this.estimate(inserted[j], idx + j));
+        }
       }
     }
-    this.applyTotal();
-    this.render(true);
+    this.render(true, true);
     // Re-measure boundary neighbors whose sibling-dependent top margins (e.g.
     // first-block or subordinate heading-after-heading) may have changed.
     var check = [0, 1, idx + inserted.length, idx + inserted.length + 1];
@@ -251,6 +263,14 @@
         nel.style.transform = 'translateY(' + self2.heights.prefix(nIdx).toFixed(1) + 'px)';
       });
       this.applyTotal();
+    }
+    if (editStrictlyAbove) {
+      var nextAnchorIdx = Math.max(0, Math.min(this.blocks.length - 1, prevAnchorIdx + delta));
+      var want = Math.max(0, off + this.heights.prefix(nextAnchorIdx) + prevAnchorOff);
+      if (Math.abs(want - this.scroller.scrollTop) > 0.5) this.scroller.scrollTop = want;
+    } else if (Math.abs(savedSt - this.scroller.scrollTop) > 0.5) {
+      var maxSt = Math.max(0, this.scroller.scrollHeight - this.scroller.clientHeight);
+      this.scroller.scrollTop = Math.min(savedSt, maxSt);
     }
   };
 

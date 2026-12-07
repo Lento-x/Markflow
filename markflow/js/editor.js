@@ -331,20 +331,11 @@
         }
       }
     });
+    document.addEventListener('copy', function (e) {
+      self.onCopy(e);
+    });
     document.addEventListener('cut', function (e) {
-      if (self.editing >= 0 || self.app.mode === 'source' || self.app._modalResolve) return;
-      var active = document.activeElement;
-      if (active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable)) return;
-      var sel = global.getSelection();
-      if (!sel || !sel.rangeCount || sel.isCollapsed) return;
-      var hits = self.contentSelectionBlocks(sel.getRangeAt(0));
-      if (!hits.length) return;
-      var txt = sel.toString().replace(/\u200b/g, '');
-      if (e.clipboardData) {
-        e.clipboardData.setData('text/plain', txt);
-        e.preventDefault();
-      }
-      self.deleteContentSelection();
+      self.onCut(e);
     });
     document.addEventListener('keyup', function (e) {
       if (!e.ctrlKey && !e.metaKey) document.body.classList.remove('mf-mod-key');
@@ -1405,6 +1396,13 @@
 
   Editor.prototype.restoreRange = function (view, range) {
     if (!range || !view.contains(range.commonAncestorContainer)) return false;
+    if (range.collapsed && range.startContainer.nodeType === 1 && range.startContainer.tagName === 'P' && range.startOffset === 0) {
+      var qMarker = range.startContainer.querySelector(':scope > .mf-quote-marker');
+      if (qMarker && range.startContainer.firstChild === qMarker) {
+        this.placeCaretInQuoteParagraph(range.startContainer, true);
+        return true;
+      }
+    }
     var sel = global.getSelection();
     sel.removeAllRanges(); sel.addRange(range);
     return true;
@@ -1487,16 +1485,29 @@
     sel.removeAllRanges(); sel.addRange(range);
   };
 
-  Editor.prototype.placeCaretInQuoteParagraph = function (p, atStart) {
-    if (!p) return;
-    var marker = p.querySelector(':scope > .mf-quote-marker');
+  var EMBEDDED_CONTENT_SELECTOR = 'img,input,svg,math,.katex,.mf-fnref';
+
+  function isQuoteParagraphEmpty(p) {
     var probe = p.cloneNode(true);
     var mNodes = probe.querySelectorAll('.mf-quote-marker, .mf-delimiter');
     for (var i = 0; i < mNodes.length; i++) mNodes[i].remove();
-    var isEmpty = !probe.querySelector('img,input,svg,math,.katex,.mf-fnref') &&
-      cleanBoundary(probe.textContent).length === 0;
+    return cleanBoundary(probe.textContent).length === 0 && !probe.querySelector(EMBEDDED_CONTENT_SELECTOR);
+  }
+
+  function createQuoteMarker(text) {
+    var marker = document.createElement('span');
+    marker.className = 'mf-quote-marker';
+    marker.contentEditable = 'true';
+    marker.spellcheck = false;
+    marker.textContent = text;
+    return marker;
+  }
+
+  Editor.prototype.placeCaretInQuoteParagraph = function (p, atStart) {
+    if (!p) return;
+    var marker = p.querySelector(':scope > .mf-quote-marker');
     var sel = global.getSelection();
-    if (isEmpty) {
+    if (isQuoteParagraphEmpty(p)) {
       var br = null;
       var cur = p.firstChild;
       while (cur) {
@@ -1547,12 +1558,7 @@
       if (p.querySelector(':scope > .mf-quote-marker')) continue;
       var depth = 0, parent = p.parentElement;
       while (parent && parent !== view) { if (parent.tagName === 'BLOCKQUOTE') depth++; parent = parent.parentElement; }
-      var marker = document.createElement('span');
-      marker.className = 'mf-quote-marker';
-      marker.contentEditable = 'true';
-      marker.spellcheck = false;
-      marker.textContent = new Array(depth + 1).join('> ');
-      p.insertBefore(marker, p.firstChild);
+      p.insertBefore(createQuoteMarker(new Array(depth + 1).join('> ')), p.firstChild);
     }
   };
 
@@ -3195,21 +3201,316 @@
     }
   };
 
+  var EDITOR_CHROME_CLASSES = ['mf-delimiter', 'mf-quote-marker', 'mf-table-tools', 'mf-code-bar', 'mf-fn-label', 'mf-fn-back', 'mf-hash'];
+  var EDITOR_CHROME_SELECTOR = '.mf-delimiter, .mf-quote-marker, .mf-table-tools, .mf-code-bar, .mf-fn-label, .mf-fn-back, .mf-hash';
+  var RICH_BLOCK_TAG_RE = /^(P|DIV|H[1-6]|BLOCKQUOTE|UL|OL|PRE|TABLE|HR|DETAILS)$/;
+
+  function isEditorChromeElement(el) {
+    if (!el || el.nodeType !== 1 || !el.classList) return false;
+    for (var i = 0; i < EDITOR_CHROME_CLASSES.length; i++) {
+      if (el.classList.contains(EDITOR_CHROME_CLASSES[i])) return true;
+    }
+    return false;
+  }
+
+  function isMeaningfulInlineNode(node) {
+    return node.nodeType === 1 || (node.nodeType === 3 && node.nodeValue.replace(/\u200b/g, '').trim() !== '');
+  }
+
+  function restoreSelectionPoints(sel, aNode, aOff, fNode, fOff) {
+    if (sel.setBaseAndExtent) {
+      sel.setBaseAndExtent(aNode, aOff, fNode, fOff);
+      return;
+    }
+    var r = document.createRange();
+    r.setStart(aNode, aOff);
+    r.setEnd(fNode, fOff);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+
+  function extractMathTex(node) {
+    var tex = node.getAttribute('data-mf-tex');
+    if (tex !== null) return tex;
+    var ann = node.querySelector && node.querySelector('annotation[encoding="application/x-tex"]');
+    return ann ? (ann.textContent || '') : (node.textContent || '');
+  }
+
+  function wrapInlineRunsInParagraphs(container) {
+    if (!container || !container.childNodes || !container.childNodes.length) return false;
+    var nodes = Array.prototype.slice.call(container.childNodes);
+    var hasBlock = false, hasInline = false;
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (n.nodeType === 1 && RICH_BLOCK_TAG_RE.test(n.tagName)) hasBlock = true;
+      else if (isMeaningfulInlineNode(n)) hasInline = true;
+    }
+    if (!hasInline) return false;
+
+    var sel = global.getSelection ? global.getSelection() : null;
+    var saved = (sel && sel.rangeCount && container.contains(sel.anchorNode) && container.contains(sel.focusNode))
+      ? { aNode: sel.anchorNode, aOff: sel.anchorOffset, fNode: sel.focusNode, fOff: sel.focusOffset }
+      : null;
+
+    var run = [], runStart = 0;
+    function flushRun() {
+      if (!run.length) return;
+      var meaningful = !hasBlock || run.some(isMeaningfulInlineNode);
+      if (meaningful) {
+        var p = document.createElement('p');
+        p.className = 'mf-p';
+        container.insertBefore(p, run[0]);
+        if (saved) {
+          if (saved.aNode === container && saved.aOff >= runStart && saved.aOff <= runStart + run.length) {
+            saved.aNode = p; saved.aOff -= runStart;
+          }
+          if (saved.fNode === container && saved.fOff >= runStart && saved.fOff <= runStart + run.length) {
+            saved.fNode = p; saved.fOff -= runStart;
+          }
+        }
+        for (var k = 0; k < run.length; k++) p.appendChild(run[k]);
+      }
+      run = [];
+    }
+
+    for (var j = 0; j < nodes.length; j++) {
+      var ch = nodes[j];
+      if (ch.nodeType === 1 && RICH_BLOCK_TAG_RE.test(ch.tagName)) {
+        flushRun();
+      } else {
+        if (!run.length) runStart = j;
+        run.push(ch);
+      }
+    }
+    flushRun();
+
+    if (saved && sel && container.contains(saved.aNode) && container.contains(saved.fNode)) {
+      try { restoreSelectionPoints(sel, saved.aNode, saved.aOff, saved.fNode, saved.fOff); } catch (_) {}
+    }
+    return true;
+  }
+
+  function fragmentToPlainText(root) {
+    var INLINE_ONLY = { STRONG: 1, B: 1, EM: 1, I: 1, U: 1, DEL: 1, S: 1, STRIKE: 1, MARK: 1, CODE: 1, A: 1, SUP: 1, SUB: 1, KBD: 1, SPAN: 1, FONT: 1, SMALL: 1, ABBR: 1, CITE: 1, Q: 1 };
+    function walkInline(node) {
+      if (node.nodeType === 3) return (node.nodeValue || '').replace(/\u200b/g, '');
+      if (node.nodeType !== 1 || isEditorChromeElement(node)) return '';
+      var tag = node.tagName;
+      if (tag === 'BR') return '\n';
+      if (tag === 'IMG') return node.getAttribute('alt') || '';
+      if (node.classList && (node.classList.contains('katex') || node.classList.contains('mf-math-inline') || node.classList.contains('mf-math'))) {
+        return extractMathTex(node);
+      }
+      var out = '';
+      for (var i = 0; i < node.childNodes.length; i++) out += walkInline(node.childNodes[i]);
+      return out;
+    }
+    function walkBlock(node) {
+      if (node.nodeType === 3) return (node.nodeValue || '').replace(/\u200b/g, '');
+      if (node.nodeType !== 1 || isEditorChromeElement(node)) return '';
+      var tag = node.tagName;
+      if (tag === 'BR') return '\n';
+      if (tag === 'HR') return '---';
+      if (tag === 'PRE') return (node.textContent || '').replace(/\u200b/g, '');
+      if (node.classList && node.classList.contains('mf-math-block')) return extractMathTex(node);
+      if (tag === 'TABLE') {
+        var rows = [];
+        for (var r = 0; r < node.rows.length; r++) {
+          var cells = [];
+          for (var c = 0; c < node.rows[r].cells.length; c++) cells.push(walkInline(node.rows[r].cells[c]).trim());
+          rows.push(cells.join('\t'));
+        }
+        return rows.join('\n');
+      }
+      if (tag === 'UL' || tag === 'OL') {
+        var items = [];
+        for (var li = 0; li < node.children.length; li++) {
+          if (node.children[li].tagName === 'LI') items.push(walkBlock(node.children[li]));
+        }
+        return items.join('\n');
+      }
+      if (INLINE_ONLY[tag] || tag === 'IMG') return walkInline(node);
+      var parts = [], inlineBuf = '', hasBlock = false;
+      for (var k = 0; k < node.childNodes.length; k++) {
+        var ch = node.childNodes[k];
+        if (ch.nodeType === 3 || (ch.nodeType === 1 && (INLINE_ONLY[ch.tagName] || ch.tagName === 'BR' || ch.tagName === 'IMG'))) {
+          inlineBuf += walkInline(ch);
+        } else if (ch.nodeType === 1 && !isEditorChromeElement(ch)) {
+          hasBlock = true;
+          if (inlineBuf.trim()) parts.push(inlineBuf);
+          inlineBuf = '';
+          var sub = walkBlock(ch);
+          if (sub) parts.push(sub);
+        }
+      }
+      if (inlineBuf && (!hasBlock || inlineBuf.trim())) parts.push(inlineBuf);
+      return parts.join(tag === 'LI' ? '\n' : '\n\n');
+    }
+    return walkBlock(root);
+  }
+
+  Editor.prototype.isSelectionInsideSingleMarker = function (range) {
+    if (!range) return false;
+    var sEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    var eEl = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement;
+    var sMarker = sEl && sEl.closest ? sEl.closest('.mf-delimiter, .mf-quote-marker') : null;
+    var eMarker = eEl && eEl.closest ? eEl.closest('.mf-delimiter, .mf-quote-marker') : null;
+    return !!(sMarker && sMarker === eMarker);
+  };
+
+  Editor.prototype.cloneRangeWithInlineAncestors = function (range, stopContainer) {
+    var frag = range.cloneContents();
+    var cur = range.commonAncestorContainer;
+    if (cur && cur.nodeType === 3) cur = cur.parentElement;
+    var wrappers = [];
+    while (cur && cur !== stopContainer && !RICH_BLOCK_TAG_RE.test(cur.tagName)) {
+      if (cur.classList && (cur.classList.contains('mf-view') || cur.classList.contains('mf-block'))) break;
+      if (isEditorChromeElement(cur)) break;
+      var t = cur.tagName;
+      if (/^(STRONG|B|EM|I|U|DEL|S|STRIKE|MARK|CODE|A|SUP|SUB|KBD)$/.test(t)) {
+        if (!(t === 'CODE' && cur.parentElement && cur.parentElement.tagName === 'PRE')) wrappers.push(cur);
+      }
+      cur = cur.parentElement;
+    }
+    var out = frag;
+    for (var w = 0; w < wrappers.length; w++) {
+      var clone = wrappers[w].cloneNode(false);
+      clone.appendChild(out);
+      out = clone;
+    }
+    return out;
+  };
+
+  Editor.prototype.extractCleanSelection = function (range) {
+    var div = document.createElement('div');
+    var stop = this.app && this.app.content ? this.app.content : null;
+    div.appendChild(this.cloneRangeWithInlineAncestors(range, stop));
+
+    var drop = div.querySelectorAll(EDITOR_CHROME_SELECTOR + ', .mf-block-blank');
+    for (var i = 0; i < drop.length; i++) drop[i].remove();
+
+    var wrappers = div.querySelectorAll('.mf-block, .mf-view');
+    for (var w = wrappers.length - 1; w >= 0; w--) {
+      var wrap = wrappers[w], parent = wrap.parentNode;
+      if (!parent) continue;
+      while (wrap.firstChild) parent.insertBefore(wrap.firstChild, wrap);
+      wrap.remove();
+    }
+
+    var walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT, null);
+    var tNode;
+    while ((tNode = walker.nextNode())) {
+      if (tNode.nodeValue && tNode.nodeValue.indexOf('\u200b') >= 0) {
+        tNode.nodeValue = tNode.nodeValue.replace(/\u200b/g, '');
+      }
+    }
+
+    var stripAttrs = ['data-mf-inline-id', 'data-mf-open', 'data-mf-close', 'data-mf-sep', 'contenteditable', 'spellcheck'];
+    var els = div.querySelectorAll('*');
+    for (var e = 0; e < els.length; e++) {
+      var el = els[e];
+      for (var a = 0; a < stripAttrs.length; a++) el.removeAttribute(stripAttrs[a]);
+      if (el.tagName === 'A' && el.hasAttribute('data-mf-url')) {
+        var customHref = el.getAttribute('data-mf-url');
+        if (customHref !== null) el.setAttribute('href', customHref);
+      }
+      if (el.classList) {
+        el.classList.remove('mf-has-markers', 'mf-inline-context');
+        if (el.hasAttribute('class') && !el.getAttribute('class').trim()) el.removeAttribute('class');
+      }
+      var cellAlign = (el.tagName === 'TH' || el.tagName === 'TD') && el.style ? el.style.textAlign : '';
+      el.removeAttribute('style');
+      if (cellAlign) el.style.textAlign = cellAlign;
+    }
+
+    return { html: div.innerHTML, text: fragmentToPlainText(div) };
+  };
+
+  Editor.prototype.activeClipboardRange = function () {
+    if (this.app.mode === 'source' || this.app._modalResolve) return null;
+    var active = document.activeElement;
+    if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return null;
+    var sel = global.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+    var range = sel.getRangeAt(0);
+    if (!this.app.content || !this.app.content.contains(range.commonAncestorContainer)) return null;
+    if (this.isSelectionInsideSingleMarker(range)) return null;
+    return range;
+  };
+
+  Editor.prototype.writeCleanClipboard = function (e, range) {
+    if (!e.clipboardData) return false;
+    var payload = this.extractCleanSelection(range);
+    if (!payload.text && !payload.html) return false;
+    e.clipboardData.setData('text/plain', payload.text);
+    if (payload.html) e.clipboardData.setData('text/html', payload.html);
+    e.preventDefault();
+    return true;
+  };
+
+  Editor.prototype.onCopy = function (e) {
+    var range = this.activeClipboardRange();
+    if (range) this.writeCleanClipboard(e, range);
+  };
+
+  Editor.prototype.onCut = function (e) {
+    var range = this.activeClipboardRange();
+    if (!range) return;
+    this.writeCleanClipboard(e, range);
+
+    if (this.editing < 0) {
+      if (this.contentSelectionBlocks(range).length) this.deleteContentSelection();
+      return;
+    }
+
+    if (this.rich) {
+      var view = this.activeView();
+      if (!view || !view.contains(range.commonAncestorContainer)) return;
+      var delRange = range.cloneRange();
+      function expandBoundary(isStart) {
+        var c = isStart ? delRange.startContainer : delRange.endContainer;
+        var el = c.nodeType === 1 ? c : c.parentElement;
+        var delim = el && el.closest ? el.closest('.mf-delimiter') : null;
+        if (!delim || !view.contains(delim)) return;
+        var ownerId = delim.getAttribute('data-mf-for');
+        var owner = ownerId ? view.querySelector('[data-mf-inline-id="' + ownerId + '"]') : null;
+        if (!owner) return;
+        var isOpen = delim.getAttribute('data-mf-role') === 'open';
+        if (isStart) { if (isOpen) delRange.setStartBefore(owner); else delRange.setStartAfter(owner); }
+        else { if (isOpen) delRange.setEndBefore(owner); else delRange.setEndAfter(owner); }
+      }
+      expandBoundary(true);
+      expandBoundary(false);
+      this.updateInlineMarkers(null, []);
+      this.deleteRangeInRichView(view, delRange);
+      this.reconcileInlineMarkers(view);
+      this.updateContext();
+    }
+  };
+
   Editor.prototype.cleanPastedHtml = function (html, fallbackPlain, inlineContext) {
     try {
       var fragment = extractHtmlFragment(html);
       var doc = new DOMParser().parseFromString(MF.sanitizeFragment(fragment), 'text/html');
       var allowed = { P: 1, BR: 1, STRONG: 1, B: 1, EM: 1, I: 1, U: 1, DEL: 1, S: 1, MARK: 1, CODE: 1, PRE: 1, A: 1, IMG: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, UL: 1, OL: 1, LI: 1, BLOCKQUOTE: 1, TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TH: 1, TD: 1, HR: 1, SUP: 1, SUB: 1, KBD: 1 };
-      function scrub(root) {
+      var dedupTags = { strong: 1, em: 1, u: 1, del: 1, mark: 1, code: 1 };
+      function scrub(root, active) {
         var out = '';
         for (var i = 0; i < root.childNodes.length; i++) {
           var n = root.childNodes[i];
-          if (n.nodeType === 3) { out += MF.escapeHtml(n.nodeValue); continue; }
+          if (n.nodeType === 3) { out += MF.escapeHtml(n.nodeValue.replace(/\u200b/g, '')); continue; }
           if (n.nodeType !== 1) continue;
           var tag = n.tagName;
           if (/^(SCRIPT|STYLE|META|LINK|HEAD|SVG)$/.test(tag)) continue;
-          var inner = scrub(n);
-          if (!allowed[tag]) { out += inner; continue; }
+          if (isEditorChromeElement(n)) continue;
+          if (tag === 'SUP' && n.classList && n.classList.contains('mf-fnref')) {
+            var fnId = sanitizeFootnoteId(n.textContent || n.getAttribute('data-fn-id') || '');
+            if (fnId) {
+              var escId = MF.escapeHtml(fnId);
+              out += '<sup class="mf-fnref" id="fnref-' + escId + '" data-fn-id="' + escId + '"><a href="#fn-' + escId + '" draggable="false" title="单击编辑脚注引用 · Ctrl+点击跳转到脚注">' + escId + '</a></sup>';
+            }
+            continue;
+          }
           var low = tag.toLowerCase();
           if (tag === 'B') low = 'strong';
           if (tag === 'I') low = 'em';
@@ -3221,6 +3522,14 @@
             if (src && src !== '#') out += '<img class="mf-img" src="' + MF.escapeHtml(src) + '" alt="' + MF.escapeHtml(alt) + '">';
             continue;
           }
+          var nextActive = active;
+          if (allowed[tag] && dedupTags[low] && !active[low]) {
+            nextActive = Object.assign({}, active);
+            nextActive[low] = true;
+          }
+          var inner = scrub(n, nextActive);
+          if (!allowed[tag]) { out += inner; continue; }
+          if (dedupTags[low] && active[low]) { out += inner; continue; }
           if (tag === 'A') {
             var href = MF.inline.safeUrl(n.getAttribute('href') || '');
             out += '<a class="mf-link" href="' + MF.escapeHtml(href) + '" data-mf-url="' + MF.escapeHtml(href) + '">' + inner + '</a>';
@@ -3230,12 +3539,12 @@
         }
         return out;
       }
-      var res = scrub(doc.body).replace(/^[\r\n]+|[\r\n]+$/g, '');
+      var res = scrub(doc.body, {}).replace(/^[\r\n]+|[\r\n]+$/g, '');
       if (inlineContext) {
         var singleP = /^<p>([\s\S]*)<\/p>$/i.exec(res);
         if (singleP && !/<p\b|<\/p>/i.test(singleP[1])) res = singleP[1];
       }
-      var plainStr = String(fallbackPlain || '');
+      var plainStr = String(fallbackPlain || '').replace(/\u200b/g, '');
       if (!/^[ \t\u00a0]/.test(plainStr)) res = res.replace(/^(?:[ \t\u00a0]|&nbsp;)+/, '');
       if (!/[ \t\u00a0]$/.test(plainStr)) res = res.replace(/(?:[ \t\u00a0]|&nbsp;)+$/, '');
       return res || MF.escapeHtml(plainStr);
@@ -3442,7 +3751,10 @@
       if (items[i].querySelector(':scope > .mf-task')) items[i].classList.add('mf-li-task');
     }
     var quotes = view.querySelectorAll('blockquote');
-    for (i = 0; i < quotes.length; i++) quotes[i].classList.add('mf-quote');
+    for (i = 0; i < quotes.length; i++) {
+      quotes[i].classList.add('mf-quote');
+      wrapInlineRunsInParagraphs(quotes[i]);
+    }
     var pres = view.querySelectorAll('pre');
     for (i = 0; i < pres.length; i++) pres[i].classList.add('mf-pre');
     var links = view.querySelectorAll('a[href]');
@@ -3594,14 +3906,59 @@
       case 'quote': {
         var qHost = (range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement);
         var inQuote = qHost && qHost.closest ? qHost.closest('blockquote') : null;
-        if (inQuote) {
-          var qFrag = document.createDocumentFragment();
+        var qSel = global.getSelection();
+        var qAnc = qSel && qSel.rangeCount ? qSel.anchorNode : null;
+        var qAncOff = qSel && qSel.rangeCount ? qSel.anchorOffset : 0;
+        var qFoc = qSel && qSel.rangeCount ? qSel.focusNode : null;
+        var qFocOff = qSel && qSel.rangeCount ? qSel.focusOffset : 0;
+        var hadMarkerAnc = !!(qAnc && qAnc.nodeType === 1 && qAnc.tagName === 'P' && qAnc.querySelector(':scope > .mf-quote-marker'));
+        var hadMarkerFoc = !!(qFoc && qFoc.nodeType === 1 && qFoc.tagName === 'P' && qFoc.querySelector(':scope > .mf-quote-marker'));
+        if (inQuote && view.contains(inQuote)) {
           var qMarkers = inQuote.querySelectorAll('.mf-quote-marker');
-          for (var qm = 0; qm < qMarkers.length; qm++) qMarkers[qm].remove();
+          for (var qm = 0; qm < qMarkers.length; qm++) {
+            if (qAnc && qMarkers[qm].contains(qAnc)) qAnc = null;
+            if (qFoc && qMarkers[qm].contains(qFoc)) qFoc = null;
+            qMarkers[qm].remove();
+          }
+          wrapInlineRunsInParagraphs(inQuote);
+          var qFrag = document.createDocumentFragment();
           while (inQuote.firstChild) qFrag.appendChild(inQuote.firstChild);
           inQuote.replaceWith(qFrag);
         } else {
-          this.exec('formatBlock', '<blockquote>');
+          var qBlocks = Array.prototype.filter.call(view.children, function (el) {
+            return RICH_BLOCK_TAG_RE.test(el.tagName) && range.intersectsNode(el);
+          });
+          if (!qBlocks.length) {
+            var qBlock = qHost && qHost.closest ? qHost.closest('p,h1,h2,h3,h4,h5,h6,div,ul,ol,pre,table') : null;
+            if (qBlock && qBlock !== view && view.contains(qBlock)) qBlocks = [qBlock];
+          }
+          var bq = document.createElement('blockquote');
+          bq.className = 'mf-quote';
+          if (qBlocks.length) {
+            qBlocks[0].parentNode.insertBefore(bq, qBlocks[0]);
+            for (var qb = 0; qb < qBlocks.length; qb++) bq.appendChild(qBlocks[qb]);
+          } else {
+            var qWrapP = document.createElement('p');
+            qWrapP.className = 'mf-p';
+            while (view.firstChild) qWrapP.appendChild(view.firstChild);
+            bq.appendChild(qWrapP);
+            view.appendChild(bq);
+          }
+          wrapInlineRunsInParagraphs(bq);
+        }
+        this.normalizeRichView(view);
+        this.prepareQuoteMarkers(view);
+        if (qSel && qAnc && qFoc && view.contains(qAnc) && view.contains(qFoc)) {
+          var hasMarkerAnc = !!(qAnc.nodeType === 1 && qAnc.tagName === 'P' && qAnc.querySelector(':scope > .mf-quote-marker'));
+          var hasMarkerFoc = !!(qFoc.nodeType === 1 && qFoc.tagName === 'P' && qFoc.querySelector(':scope > .mf-quote-marker'));
+          if (hasMarkerAnc !== hadMarkerAnc) qAncOff = Math.max(0, Math.min(qAnc.childNodes.length, qAncOff + (hasMarkerAnc ? 1 : -1)));
+          if (hasMarkerFoc !== hadMarkerFoc) qFocOff = Math.max(0, Math.min(qFoc.childNodes.length, qFocOff + (hasMarkerFoc ? 1 : -1)));
+          try { restoreSelectionPoints(qSel, qAnc, qAncOff, qFoc, qFocOff); }
+          catch (_) { this.placeCaret(view, false); }
+        } else if (view.querySelector('blockquote p')) {
+          this.placeCaretInQuoteParagraph(view.querySelector('blockquote p'), true);
+        } else {
+          this.placeCaret(view, false);
         }
         break;
       }
@@ -4222,11 +4579,13 @@
           var hit = hits[0];
           var aNode = sel.anchorNode, aOff = sel.anchorOffset, fNode = sel.focusNode, fOff = sel.focusOffset;
           var savedR = hit.range.cloneRange();
+          this.suppressMarkers = true;
           this.enter(hit.idx, { range: savedR });
           var liveView = this.activeView();
           if (liveView && sel.setBaseAndExtent && aNode && fNode && liveView.contains(aNode) && liveView.contains(fNode)) {
             try { sel.setBaseAndExtent(aNode, aOff, fNode, fOff); } catch (_) {}
           }
+          this.suppressMarkers = false;
         }
       }
     }
@@ -5055,6 +5414,19 @@
     }
   };
 
+  Editor.prototype.commitAndAppendParagraphAfter = function (idx) {
+    var beforeCount = this.app.blocks.length;
+    this.changed = true;
+    this.commit(false);
+    var targetIdx = idx + Math.max(0, this.app.blocks.length - beforeCount);
+    var newP = this.app.appendEmptyParagraphAfter(targetIdx);
+    if (newP >= 0) {
+      this.app.virt.scrollToIndex(newP, 'nearest');
+      this.enter(newP, { atStart: true });
+      this.keepTypewriterScroll();
+    }
+  };
+
   Editor.prototype.handleRichEnter = function (e, view, sel, anchorEl) {
     if (!sel || !sel.rangeCount) return false;
     var range = sel.getRangeAt(0);
@@ -5088,10 +5460,7 @@
           this.app.convertBlockToEmptyParagraph(idx);
           this.enter(idx, { atStart: true });
         } else {
-          this.changed = true;
-          this.commit(false);
-          var newP = this.app.appendEmptyParagraphAfter(idx);
-          if (newP >= 0) this.enter(newP, { atStart: true });
+          this.commitAndAppendParagraphAfter(idx);
         }
         return true;
       }
@@ -5139,10 +5508,7 @@
       if (e.shiftKey) return false;
       var qP = anchorEl.closest('p');
       if (qP && bq.contains(qP)) {
-        var qClone = qP.cloneNode(true);
-        var qm = qClone.querySelectorAll('.mf-quote-marker,.mf-delimiter');
-        for (var qi = 0; qi < qm.length; qi++) qm[qi].remove();
-        if (cleanBoundary(qClone.textContent).length === 0 && !qP.nextElementSibling) {
+        if (isQuoteParagraphEmpty(qP) && !qP.nextElementSibling) {
           e.preventDefault();
           var qIdx = this.editing;
           var outerBq = bq.parentElement && bq.parentElement.closest ? bq.parentElement.closest('blockquote') : null;
@@ -5166,10 +5532,7 @@
             this.app.convertBlockToEmptyParagraph(qIdx);
             this.enter(qIdx, { atStart: true });
           } else {
-            this.changed = true;
-            this.commit(false);
-            var afterQ = this.app.appendEmptyParagraphAfter(qIdx);
-            if (afterQ >= 0) this.enter(afterQ, { atStart: true });
+            this.commitAndAppendParagraphAfter(qIdx);
           }
           return true;
         }
@@ -5193,23 +5556,13 @@
         var strayQm = tailFrag.querySelectorAll('.mf-quote-marker');
         for (var sq = 0; sq < strayQm.length; sq++) strayQm[sq].remove();
 
-        var leftProbe = qP.cloneNode(true);
-        var leftMarkers = leftProbe.querySelectorAll('.mf-quote-marker');
-        for (var lm = 0; lm < leftMarkers.length; lm++) leftMarkers[lm].remove();
-        if (!cleanBoundary(leftProbe.textContent) && !leftProbe.querySelector('img,input,svg,math,.katex,.mf-fnref')) {
-          if (!qP.querySelector('br')) qP.appendChild(document.createElement('br'));
+        if (isQuoteParagraphEmpty(qP) && !qP.querySelector('br')) {
+          qP.appendChild(document.createElement('br'));
         }
 
         var newQP = document.createElement('p');
         newQP.className = 'mf-p';
-        if (curMarker) {
-          var newMarker = document.createElement('span');
-          newMarker.className = 'mf-quote-marker';
-          newMarker.contentEditable = 'true';
-          newMarker.spellcheck = false;
-          newMarker.textContent = curMarker.textContent;
-          newQP.appendChild(newMarker);
-        }
+        if (curMarker) newQP.appendChild(createQuoteMarker(curMarker.textContent));
         newQP.appendChild(tailFrag);
         qP.parentNode.insertBefore(newQP, qP.nextSibling);
         this.normalizeRichView(view);
@@ -5408,10 +5761,14 @@
               }
             }
             curQP.remove();
-            var rJoin = document.createRange();
-            rJoin.setStart(joinMarker, 1);
-            rJoin.collapse(true);
-            selQ.removeAllRanges(); selQ.addRange(rJoin);
+            if (isQuoteParagraphEmpty(prevQP)) {
+              this.placeCaretInQuoteParagraph(prevQP, true);
+            } else {
+              var rJoin = document.createRange();
+              rJoin.setStart(joinMarker, 1);
+              rJoin.collapse(true);
+              selQ.removeAllRanges(); selQ.addRange(rJoin);
+            }
             this.markChanged();
             return true;
           }
