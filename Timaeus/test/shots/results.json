@@ -1,0 +1,1917 @@
+{
+  "pass": 128,
+  "fail": 0,
+  "results": [
+    {
+      "name": "app booted",
+      "ok": true
+    },
+    {
+      "name": "native menu localized with populated File, Window and Timaeus Help",
+      "ok": true,
+      "detail": {
+        "label": "文件(&F)",
+        "fileOptions": 21,
+        "hasWinMenu": true,
+        "about": "关于 Timaeus"
+      }
+    },
+    {
+      "name": "Timaeus branding and flat light vector emblem present",
+      "ok": true,
+      "detail": {
+        "h1": "Timaeus",
+        "title": "Timaeus",
+        "hasLogoSvg": true
+      }
+    },
+    {
+      "name": "welcome has no stress button",
+      "ok": true,
+      "detail": [
+        "new",
+        "open",
+        "openFolder",
+        "demo",
+        "help",
+        "clearRecent"
+      ]
+    },
+    {
+      "name": "all toolbar actions and icon references preserved",
+      "ok": true,
+      "detail": {
+        "actions": 39,
+        "missing": 0,
+        "strokes": 0
+      }
+    },
+    {
+      "name": "toolbar icons use one stroke style",
+      "ok": true,
+      "detail": {
+        "actions": 39,
+        "missing": 0,
+        "strokes": 0
+      }
+    },
+    {
+      "name": "demo round-trip lossless",
+      "ok": true,
+      "detail": {
+        "blocks": 38,
+        "nodes": 29,
+        "roundTrip": true,
+        "h1": true,
+        "code": true,
+        "table": true,
+        "task": true,
+        "mark": true
+      }
+    },
+    {
+      "name": "demo WYSIWYG renders heading/code/table/task",
+      "ok": true,
+      "detail": {
+        "blocks": 38,
+        "nodes": 29,
+        "roundTrip": true,
+        "h1": true,
+        "code": true,
+        "table": true,
+        "task": true,
+        "mark": true
+      }
+    },
+    {
+      "name": "demo DOM stays small",
+      "ok": true,
+      "detail": {
+        "nodes": 29
+      }
+    },
+    {
+      "name": "1MB opens (no ceiling)",
+      "ok": true,
+      "detail": {
+        "bytes": 1048580,
+        "blocks": 31175,
+        "nodes": 28,
+        "roundTrip": true,
+        "openMs": 34
+      }
+    },
+    {
+      "name": "1MB DOM stays small (<80 nodes)",
+      "ok": true,
+      "detail": {
+        "nodes": 28,
+        "blocks": 31175
+      }
+    },
+    {
+      "name": "1MB open < 6000ms",
+      "ok": true,
+      "detail": {
+        "openMs": 34
+      }
+    },
+    {
+      "name": "1MB scroll keeps DOM small",
+      "ok": true,
+      "detail": {
+        "midNodes": 36,
+        "endNodes": 16,
+        "scrollMs": 31,
+        "pct": 100
+      }
+    },
+    {
+      "name": "5MB opens (no ceiling)",
+      "ok": true,
+      "detail": {
+        "bytes": 5242900,
+        "blocks": 155871,
+        "nodes": 28,
+        "roundTrip": true,
+        "openMs": 130
+      }
+    },
+    {
+      "name": "5MB DOM stays small (<80 nodes)",
+      "ok": true,
+      "detail": {
+        "nodes": 28,
+        "blocks": 155871
+      }
+    },
+    {
+      "name": "5MB open < 6000ms",
+      "ok": true,
+      "detail": {
+        "openMs": 130
+      }
+    },
+    {
+      "name": "5MB scroll keeps DOM small",
+      "ok": true,
+      "detail": {
+        "midNodes": 36,
+        "endNodes": 16,
+        "scrollMs": 34,
+        "pct": 100
+      }
+    },
+    {
+      "name": "10MB opens (no ceiling)",
+      "ok": true,
+      "detail": {
+        "bytes": 10485800,
+        "blocks": 311741,
+        "nodes": 28,
+        "roundTrip": true,
+        "openMs": 259
+      }
+    },
+    {
+      "name": "10MB DOM stays small (<80 nodes)",
+      "ok": true,
+      "detail": {
+        "nodes": 28,
+        "blocks": 311741
+      }
+    },
+    {
+      "name": "10MB open < 6000ms",
+      "ok": true,
+      "detail": {
+        "openMs": 259
+      }
+    },
+    {
+      "name": "10MB scroll keeps DOM small",
+      "ok": true,
+      "detail": {
+        "midNodes": 36,
+        "endNodes": 16,
+        "scrollMs": 35,
+        "pct": 100
+      }
+    },
+    {
+      "name": "edit marks dirty + splices",
+      "ok": true,
+      "detail": {
+        "dirty": true,
+        "has": true,
+        "restored": true,
+        "blocks": 38
+      }
+    },
+    {
+      "name": "undo restores exactly",
+      "ok": true,
+      "detail": {
+        "dirty": true,
+        "has": true,
+        "restored": true,
+        "blocks": 38
+      }
+    },
+    {
+      "name": "undo/redo buttons track history state",
+      "ok": true,
+      "detail": {
+        "afterUndo": {
+          "u": true,
+          "r": false
+        },
+        "afterRedo": {
+          "u": false,
+          "r": true
+        }
+      }
+    },
+    {
+      "name": "split-block undo/redo restores the whole range and saved state",
+      "ok": true,
+      "detail": {
+        "split": true,
+        "undone": true,
+        "redone": true,
+        "count": 4,
+        "raw": "第一段\n\n第二段\n"
+      }
+    },
+    {
+      "name": "saving does not clear edits made while the write is pending",
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "dirty": true,
+        "raw": "第二次\n"
+      }
+    },
+    {
+      "name": "real IPC save writes atomically and clears only the saved revision",
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "clean": true
+      }
+    },
+    {
+      "name": "external modification is detected and cancel preserves the disk version",
+      "ok": true,
+      "detail": {
+        "cancelled": true,
+        "dirty": true
+      }
+    },
+    {
+      "name": "external version is overwritten only after explicit confirmation",
+      "ok": true,
+      "detail": {
+        "saved": true,
+        "clean": true
+      }
+    },
+    {
+      "name": "document guard cancels safely and discards only after confirmation",
+      "ok": true,
+      "detail": {
+        "cancelled": true,
+        "discarded": true,
+        "typed": true,
+        "raw": "新文档内容"
+      }
+    },
+    {
+      "name": "a new empty document accepts typing immediately",
+      "ok": true,
+      "detail": {
+        "cancelled": true,
+        "discarded": true,
+        "typed": true,
+        "raw": "新文档内容"
+      }
+    },
+    {
+      "name": "raw edits mark dirty immediately and Escape restores the saved state",
+      "ok": true,
+      "detail": {
+        "marked": true,
+        "cancelled": true
+      }
+    },
+    {
+      "name": "find counts every occurrence, keeps input focus and scrolls to distant matches",
+      "ok": true,
+      "detail": {
+        "count": 3,
+        "keptFocus": true,
+        "rendered": true,
+        "inView": true,
+        "highlighted": true,
+        "scrollTop": 3285,
+        "active": "find-input"
+      }
+    },
+    {
+      "name": "continuous typing in find input keeps focus after live search results display",
+      "ok": true,
+      "detail": {
+        "value": "sc",
+        "focused": true,
+        "matches": 3,
+        "hasHighlight": true
+      }
+    },
+    {
+      "name": "CJK IME composition does not interrupt input or fire mid-pinyin searches",
+      "ok": true,
+      "detail": {
+        "duringMid": true,
+        "stillMid": true,
+        "afterCommit": {
+          "val": "数据",
+          "focused": true,
+          "matches": 36,
+          "scrollTop": 2989
+        }
+      }
+    },
+    {
+      "name": "clicking Next jumps accurately across distant prose, tall code blocks and links while keeping focus",
+      "ok": true,
+      "detail": {
+        "total": 7,
+        "jumpedDown": true,
+        "codeMovesCount": 2,
+        "codeScrolledDiff": true,
+        "allInView": true,
+        "allFocused": true,
+        "sample": [
+          {
+            "pos": 0,
+            "idx": 2,
+            "scrollTop": 0,
+            "inView": true,
+            "focused": true
+          },
+          {
+            "pos": 1,
+            "idx": 2,
+            "scrollTop": 0,
+            "inView": true,
+            "focused": true
+          },
+          {
+            "pos": 2,
+            "idx": 96,
+            "scrollTop": 2208,
+            "inView": true,
+            "focused": true
+          },
+          {
+            "pos": 3,
+            "idx": 96,
+            "scrollTop": 2847,
+            "inView": true,
+            "focused": true
+          },
+          {
+            "pos": 4,
+            "idx": 168,
+            "scrollTop": 4529,
+            "inView": true,
+            "focused": true
+          },
+          {
+            "pos": 5,
+            "idx": 168,
+            "scrollTop": 4529,
+            "inView": true,
+            "focused": true
+          },
+          {
+            "pos": 6,
+            "idx": 168,
+            "scrollTop": 4529,
+            "inView": true,
+            "focused": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "Tab moves focus directly from find input to replace input and Shift+Tab returns to find input",
+      "ok": true,
+      "detail": {
+        "tabToReplace": {
+          "activeId": "replace-input",
+          "matches": 2
+        },
+        "shiftTabToFind": "find-input"
+      }
+    },
+    {
+      "name": "source/live toggle",
+      "ok": true,
+      "detail": {
+        "isSrc": true,
+        "isLive": true
+      }
+    },
+    {
+      "name": "ordinary blocks edit in place without font/layout switch",
+      "ok": true,
+      "detail": {
+        "rich": true,
+        "before": {
+          "size": "16px",
+          "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Roboto, Helvetica, Arial, sans-serif"
+        },
+        "after": {
+          "size": "16px",
+          "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Roboto, Helvetica, Arial, sans-serif"
+        },
+        "heading": true,
+        "bold": true,
+        "noAppend": true,
+        "quote": true,
+        "table": true,
+        "text": "## 标题\n\n普通文本 **加粗这里**。\n\n> 引用文本\n\n| A | B |\n|---|---|\n| 单元格 | 内容 |\n",
+        "tableText": "## 标题\n\n普通文本 **加粗这里**。\n\n> **引用文本**\n\n| A | B |\n| --- | --- |\n| **单元格** | 已修改 |\n"
+      }
+    },
+    {
+      "name": "heading toolbar transforms selected block without template append",
+      "ok": true,
+      "detail": {
+        "rich": true,
+        "before": {
+          "size": "16px",
+          "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Roboto, Helvetica, Arial, sans-serif"
+        },
+        "after": {
+          "size": "16px",
+          "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Roboto, Helvetica, Arial, sans-serif"
+        },
+        "heading": true,
+        "bold": true,
+        "noAppend": true,
+        "quote": true,
+        "table": true,
+        "text": "## 标题\n\n普通文本 **加粗这里**。\n\n> 引用文本\n\n| A | B |\n|---|---|\n| 单元格 | 内容 |\n",
+        "tableText": "## 标题\n\n普通文本 **加粗这里**。\n\n> **引用文本**\n\n| A | B |\n| --- | --- |\n| **单元格** | 已修改 |\n"
+      }
+    },
+    {
+      "name": "selection formatting writes back paragraph and quote Markdown",
+      "ok": true,
+      "detail": {
+        "rich": true,
+        "before": {
+          "size": "16px",
+          "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Roboto, Helvetica, Arial, sans-serif"
+        },
+        "after": {
+          "size": "16px",
+          "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Roboto, Helvetica, Arial, sans-serif"
+        },
+        "heading": true,
+        "bold": true,
+        "noAppend": true,
+        "quote": true,
+        "table": true,
+        "text": "## 标题\n\n普通文本 **加粗这里**。\n\n> 引用文本\n\n| A | B |\n|---|---|\n| 单元格 | 内容 |\n",
+        "tableText": "## 标题\n\n普通文本 **加粗这里**。\n\n> **引用文本**\n\n| A | B |\n| --- | --- |\n| **单元格** | 已修改 |\n"
+      }
+    },
+    {
+      "name": "table cells edit and format directly with valid table round-trip",
+      "ok": true,
+      "detail": {
+        "rich": true,
+        "before": {
+          "size": "16px",
+          "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Roboto, Helvetica, Arial, sans-serif"
+        },
+        "after": {
+          "size": "16px",
+          "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Roboto, Helvetica, Arial, sans-serif"
+        },
+        "heading": true,
+        "bold": true,
+        "noAppend": true,
+        "quote": true,
+        "table": true,
+        "text": "## 标题\n\n普通文本 **加粗这里**。\n\n> 引用文本\n\n| A | B |\n|---|---|\n| 单元格 | 内容 |\n",
+        "tableText": "## 标题\n\n普通文本 **加粗这里**。\n\n> **引用文本**\n\n| A | B |\n| --- | --- |\n| **单元格** | 已修改 |\n"
+      }
+    },
+    {
+      "name": "toolbar acts on a dragged selection before entering edit mode",
+      "ok": true,
+      "detail": {
+        "notEditing": true,
+        "raw": "拖选 *文本* 内容\n",
+        "ok": true
+      }
+    },
+    {
+      "name": "every remaining toolbar action uses the current selection",
+      "ok": true,
+      "detail": {
+        "underline": {
+          "ok": true,
+          "raw": "普通 <u>选区</u> 文本\n"
+        },
+        "strike": {
+          "ok": true,
+          "raw": "普通 ~~选区~~ 文本\n"
+        },
+        "code": {
+          "ok": true,
+          "raw": "普通 `选区` 文本\n"
+        },
+        "mark": {
+          "ok": true,
+          "raw": "普通 ==选区== 文本\n"
+        },
+        "link": {
+          "ok": true,
+          "raw": "普通 [选区](https://example.com) 文本\n"
+        },
+        "image": {
+          "ok": true,
+          "raw": "普通 ![选区](https://example.com/a.png) 文本\n"
+        },
+        "list": {
+          "ok": true,
+          "raw": "- 普通 选区 文本\n"
+        },
+        "olist": {
+          "ok": true,
+          "raw": "1. 普通 选区 文本\n"
+        },
+        "quote": {
+          "ok": true,
+          "raw": "> 普通 选区 文本\n"
+        },
+        "codeblock": {
+          "ok": true,
+          "raw": "```\n普通 选区 文本\n```\n"
+        },
+        "table": {
+          "ok": true,
+          "raw": "| 普通 选区 文本 | 列 2 |\n| --- | --- |\n|  |  |\n"
+        },
+        "mathblock": {
+          "ok": true,
+          "raw": "$$\n普通 选区 文本\n$$\n"
+        },
+        "hr": {
+          "ok": true,
+          "raw": "普通 选区\n\n---\n\n 文本\n"
+        }
+      }
+    },
+    {
+      "name": "rich list editing preserves nesting and task markers",
+      "ok": true,
+      "detail": {
+        "raw": "- 修改项\n  - 子项\n- [ ] 待办\n",
+        "ok": true
+      }
+    },
+    {
+      "name": "clicking an empty task preserves and checks its Markdown source",
+      "ok": true,
+      "detail": {
+        "plain": {
+          "calls": [
+            "- [x]\n"
+          ],
+          "checked": false,
+          "raw": "- [x]\n",
+          "currentChecked": true,
+          "currentHasTask": true,
+          "blocks": [
+            {
+              "type": "list",
+              "raw": "- [x]\n"
+            },
+            {
+              "type": "blank",
+              "raw": ""
+            }
+          ],
+          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499445\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499446\" style=\"transform: translateY(43px);\"></div>"
+        },
+        "editing": {
+          "calls": [
+            "- [x]\n"
+          ],
+          "checked": false,
+          "raw": "- [x]\n",
+          "currentChecked": true,
+          "currentHasTask": true,
+          "blocks": [
+            {
+              "type": "list",
+              "raw": "- [x]\n"
+            },
+            {
+              "type": "blank",
+              "raw": ""
+            }
+          ],
+          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499450\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499451\" style=\"transform: translateY(43px);\"></div>"
+        }
+      }
+    },
+    {
+      "name": "real mouse click preserves every task and its rendered text",
+      "ok": true,
+      "detail": [
+        {
+          "editing": false,
+          "state": {
+            "raw": "- [ ] 第一项\n  - 子项一\n  - 子项二\n- [x] 第二项\n- [x] 已完成\n",
+            "text": "第一项子项一子项二第二项已完成",
+            "items": 5,
+            "checked": true
+          }
+        },
+        {
+          "editing": true,
+          "state": {
+            "raw": "- [ ] 第一项\n  - 子项一\n  - 子项二\n- [x] 第二项\n- [x] 已完成\n",
+            "text": "第一项子项一子项二第二项已完成",
+            "items": 5,
+            "checked": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "native click on the nested demo list preserves all Markdown and rendered content",
+      "ok": true,
+      "detail": {
+        "raw": "# Timaeus 演示文档\n\n一个 **所见即所得** 的 Markdown 阅读/编辑器，灵感源自 Typora，但 *不会* 因为文件变大而卡顿，也 **没有 2MB 打开上限**。\n\n> 点击普通文本即可在原排版中直接编辑，移开光标提交修改。试试点击这一段，或直接输入 `# `、`- [ ] `、`**文字**` 体验实时渲染。\n\n## 行内样式\n\n支持 **粗体**、*斜体*、***粗斜体***、~~删除线~~、==高亮==、`行内代码`，以及 [链接](https://example.com) 和自动链接 https://example.com 。\n\n## 列表与任务\n\n- 第一项\n- 第二项\n  - 嵌套项\n- [x] 待办事项（点击复选框可切换）\n- [x] 已完成事项\n\n1. 有序一\n2. 有序二\n3. 有序三\n\n## 代码块\n\n```js\nconst total = items.reduce((n, x) => n + x.value, 0);\nfunction greet(name) { return name.toUpperCase(); }\n```\n\n## 表格\n\n| 功能 | Typora | Timaeus |\n|:-----|:------:|---------:|\n| 所见即所得 | 支持 | 支持 |\n| 1MB 文件 | 卡顿 | 流畅 |\n| 2MB+ 文件 | 禁止打开 | 正常打开 |\n\n## 数学公式\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n\n行内公式 $E = mc^2$ 也支持。\n\n## 引用与分隔\n\n> 单层引用\n> > 嵌套引用\n\n---\n\n结束。试着打开一个 5MB 甚至 10MB 的文件看看流畅度。\n",
+        "expected": "# Timaeus 演示文档\n\n一个 **所见即所得** 的 Markdown 阅读/编辑器，灵感源自 Typora，但 *不会* 因为文件变大而卡顿，也 **没有 2MB 打开上限**。\n\n> 点击普通文本即可在原排版中直接编辑，移开光标提交修改。试试点击这一段，或直接输入 `# `、`- [ ] `、`**文字**` 体验实时渲染。\n\n## 行内样式\n\n支持 **粗体**、*斜体*、***粗斜体***、~~删除线~~、==高亮==、`行内代码`，以及 [链接](https://example.com) 和自动链接 https://example.com 。\n\n## 列表与任务\n\n- 第一项\n- 第二项\n  - 嵌套项\n- [x] 待办事项（点击复选框可切换）\n- [x] 已完成事项\n\n1. 有序一\n2. 有序二\n3. 有序三\n\n## 代码块\n\n```js\nconst total = items.reduce((n, x) => n + x.value, 0);\nfunction greet(name) { return name.toUpperCase(); }\n```\n\n## 表格\n\n| 功能 | Typora | Timaeus |\n|:-----|:------:|---------:|\n| 所见即所得 | 支持 | 支持 |\n| 1MB 文件 | 卡顿 | 流畅 |\n| 2MB+ 文件 | 禁止打开 | 正常打开 |\n\n## 数学公式\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n\n行内公式 $E = mc^2$ 也支持。\n\n## 引用与分隔\n\n> 单层引用\n> > 嵌套引用\n\n---\n\n结束。试着打开一个 5MB 甚至 10MB 的文件看看流畅度。\n",
+        "text": "第一项第二项嵌套项待办事项（点击复选框可切换）已完成事项",
+        "html": "<ul class=\"mf-list mf-tight\"><li class=\"mf-li\"><p class=\"mf-p\">第一项</p></li><li class=\"mf-li\"><p class=\"mf-p\">第二项</p><ul class=\"mf-list mf-tight\"><li class=\"mf-li\"><p class=\"mf-p\">嵌套项</p></li></ul></li><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"><p class=\"mf-p\">待办事项（点击复选框可切换）</p></li><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"><p class=\"mf-p\">已完成事项</p></li></ul>",
+        "hasTask": true,
+        "checked": true
+      }
+    },
+    {
+      "name": "editing preserves links math footnotes and literal markup",
+      "ok": true,
+      "detail": {
+        "raw": "[链接](https://example.com) \\*字面\\* $x^2$ [^1] 修改\n",
+        "cancelled": true,
+        "ok": true
+      }
+    },
+    {
+      "name": "escape cancels rich edits and restores dirty state",
+      "ok": true,
+      "detail": {
+        "raw": "[链接](https://example.com) \\*字面\\* $x^2$ [^1] 修改\n",
+        "cancelled": true,
+        "ok": true
+      }
+    },
+    {
+      "name": "scrolling retains the active edited block and its changes",
+      "ok": true,
+      "detail": {
+        "kept": true,
+        "ok": true
+      }
+    },
+    {
+      "name": "native undo/redo works during an uncommitted rich edit",
+      "ok": true,
+      "detail": {
+        "bold": true,
+        "undone": true,
+        "redone": true,
+        "raw": "撤销 **文本**\n"
+      }
+    },
+    {
+      "name": "real click event enters in-place editing without a source box",
+      "ok": true,
+      "detail": {
+        "rich": true
+      }
+    },
+    {
+      "name": "heading context lights toolbar and shows left H1 label at every caret position",
+      "ok": true,
+      "detail": {
+        "heading": true,
+        "checks": {
+          "bold": true,
+          "italic": true,
+          "strike": true,
+          "underline": true,
+          "code": true,
+          "mark": true,
+          "link": true
+        },
+        "mathActive": true,
+        "unique": {
+          "bold": true,
+          "italic": true,
+          "strike": true,
+          "underline": true,
+          "code": true,
+          "mark": true,
+          "link": true
+        },
+        "mathUnique": true
+      }
+    },
+    {
+      "name": "inline context shows toolbar state and source delimiters at every caret position",
+      "ok": true,
+      "detail": {
+        "heading": true,
+        "checks": {
+          "bold": true,
+          "italic": true,
+          "strike": true,
+          "underline": true,
+          "code": true,
+          "mark": true,
+          "link": true
+        },
+        "mathActive": true,
+        "unique": {
+          "bold": true,
+          "italic": true,
+          "strike": true,
+          "underline": true,
+          "code": true,
+          "mark": true,
+          "link": true
+        },
+        "mathUnique": true
+      }
+    },
+    {
+      "name": "math selection shows source delimiters and active format",
+      "ok": true,
+      "detail": {
+        "heading": true,
+        "checks": {
+          "bold": true,
+          "italic": true,
+          "strike": true,
+          "underline": true,
+          "code": true,
+          "mark": true,
+          "link": true
+        },
+        "mathActive": true,
+        "unique": {
+          "bold": true,
+          "italic": true,
+          "strike": true,
+          "underline": true,
+          "code": true,
+          "mark": true,
+          "link": true
+        },
+        "mathUnique": true
+      }
+    },
+    {
+      "name": "each inline delimiter appears exactly once and all marker nodes are editable",
+      "ok": true,
+      "detail": {
+        "unique": {
+          "bold": true,
+          "italic": true,
+          "strike": true,
+          "underline": true,
+          "code": true,
+          "mark": true,
+          "link": true
+        },
+        "mathUnique": true
+      }
+    },
+    {
+      "name": "active delimiters are visibly rendered as one editable pair",
+      "ok": true,
+      "detail": [
+        {
+          "text": "**",
+          "display": "inline",
+          "visibility": "visible",
+          "opacity": "0.62",
+          "width": 15.375,
+          "height": 15,
+          "editable": "true"
+        },
+        {
+          "text": "**",
+          "display": "inline",
+          "visibility": "visible",
+          "opacity": "0.62",
+          "width": 15.375,
+          "height": 15,
+          "editable": "true"
+        }
+      ]
+    },
+    {
+      "name": "drag selection suppresses marker churn until mouseup",
+      "ok": true,
+      "detail": {
+        "initial": 2,
+        "stable": true,
+        "createdDuringDrag": 0,
+        "createdOnRelease": 1,
+        "restored": 2,
+        "active": true
+      }
+    },
+    {
+      "name": "caret immediately before the first formatted character reveals delimiters",
+      "ok": true,
+      "detail": {
+        "counts": {
+          "textStart": 2,
+          "parentBeforeStrong": 2,
+          "precedingTextEnd": 2
+        }
+      }
+    },
+    {
+      "name": "format menu preserves selection and applies the chosen block format",
+      "ok": true,
+      "detail": {
+        "blockOpen": true,
+        "blockApplied": true,
+        "themeOpen": true,
+        "direct": true
+      }
+    },
+    {
+      "name": "theme picker opens all themes and selects directly without cycling",
+      "ok": true,
+      "detail": {
+        "blockOpen": true,
+        "blockApplied": true,
+        "themeOpen": true,
+        "direct": true
+      }
+    },
+    {
+      "name": "escape closes only the open menu without cancelling the edit",
+      "ok": true,
+      "detail": {
+        "ok": true
+      }
+    },
+    {
+      "name": "inline delimiters and link URL are editable and copyable",
+      "ok": true,
+      "detail": {
+        "editable": true,
+        "copyable": true,
+        "raw": "普通 __粗体__ [链接](https://new.example.com/path)\n",
+        "ok": true
+      }
+    },
+    {
+      "name": "ctrl+click opens the newly edited URL externally",
+      "ok": true,
+      "detail": {
+        "opened": "https://new.example.com/path"
+      }
+    },
+    {
+      "name": "link toolbar edits the current URL instead of nesting a new link",
+      "ok": true,
+      "detail": {
+        "initial": "https://old.example.com",
+        "raw": "[链接](https://toolbar.example.com)\n"
+      }
+    },
+    {
+      "name": "quote delimiters can change nesting or remove quoting",
+      "ok": true,
+      "detail": {
+        "editable": true,
+        "nested": true,
+        "unquoted": true
+      }
+    },
+    {
+      "name": "export commits current edits and opening a document cannot contaminate it",
+      "ok": true,
+      "detail": {
+        "exported": true,
+        "clean": true
+      }
+    },
+    {
+      "name": "HTML export preserves the active theme and embeds KaTeX offline",
+      "ok": true,
+      "detail": {
+        "result": {
+          "html": true,
+          "pdf": true
+        },
+        "toast": "已导出 export.pdf",
+        "bytes": 1464284
+      }
+    },
+    {
+      "name": "PDF export renders a real document through the print pipeline",
+      "ok": true,
+      "detail": {
+        "result": {
+          "html": true,
+          "pdf": true
+        },
+        "bytes": 34209
+      }
+    },
+    {
+      "name": "quotes use only a subtle indented left rule and inherit body typography",
+      "ok": true,
+      "detail": {
+        "marginLeft": "12px",
+        "leftWidth": "3px",
+        "topWidth": "0px",
+        "rightWidth": "0px",
+        "bottomWidth": "0px",
+        "padLeft": "16.8px",
+        "padRight": "0px",
+        "image": "none",
+        "background": "rgba(0, 0, 0, 0)",
+        "radius": "0px",
+        "color": "rgb(27, 31, 39)",
+        "baseColor": "rgb(27, 31, 39)",
+        "font": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Roboto, Helvetica, Arial, sans-serif",
+        "baseFont": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", Roboto, Helvetica, Arial, sans-serif",
+        "weight": "400",
+        "baseWeight": "400",
+        "style": "normal",
+        "baseStyle": "normal",
+        "nested": true
+      }
+    },
+    {
+      "name": "individual table/task toggles work",
+      "ok": true,
+      "detail": {
+        "off": true,
+        "on": true,
+        "ti": 22
+      }
+    },
+    {
+      "name": "settings exposes all extension toggles",
+      "ok": true
+    },
+    {
+      "name": "extension presets and sanitize dependency stay in sync",
+      "ok": true,
+      "detail": {
+        "gfm": true,
+        "custom": true,
+        "sanitizeDisabled": true,
+        "htmlOffCustom": true,
+        "restored": true
+      }
+    },
+    {
+      "name": "find/settings panels and pressed states stay consistent",
+      "ok": true,
+      "detail": {
+        "find": true,
+        "settings": true
+      }
+    },
+    {
+      "name": "typora themes loaded",
+      "ok": true,
+      "detail": [
+        "github",
+        "newsprint",
+        "night",
+        "pixyll",
+        "whitey"
+      ]
+    },
+    {
+      "name": "typora theme compiles to native vars",
+      "ok": true,
+      "detail": {
+        "bg": "#363B40",
+        "tok": "#C88FD0"
+      }
+    },
+    {
+      "name": "settings reset clears imported theme and restores defaults",
+      "ok": true,
+      "detail": {
+        "theme": "light",
+        "inline": "",
+        "tables": true,
+        "font": 16
+      }
+    },
+    {
+      "name": "mermaid renders to svg",
+      "ok": true,
+      "detail": {
+        "svg": true
+      }
+    },
+    {
+      "name": "source mode uses CodeMirror tokens",
+      "ok": true
+    },
+    {
+      "name": "new file resets document",
+      "ok": true,
+      "detail": {
+        "name": "未命名.md",
+        "blocks": 1,
+        "dirty": false,
+        "editing": true
+      }
+    },
+    {
+      "name": "ctrl+wheel zooms text",
+      "ok": true,
+      "detail": {
+        "before": 16,
+        "after": 17
+      }
+    },
+    {
+      "name": "ctrl+B formats the rendered selection",
+      "ok": true,
+      "detail": {
+        "has": true,
+        "serialized": true
+      }
+    },
+    {
+      "name": "ctrl+shift+I inserts an image instead of applying italic",
+      "ok": true,
+      "detail": {
+        "raw": "图片 \n\n![选区](https://example.com/a.png)\n",
+        "html": "<p class=\"mf-p\">图片&nbsp;</p><img class=\"mf-img\" src=\"https://example.com/a.png\" alt=\"选区\">",
+        "toast": "已打开 shortcut.md · 2 块 · 0ms",
+        "ok": true
+      }
+    },
+    {
+      "name": "ctrl+T inserts table",
+      "ok": true,
+      "detail": {
+        "table": true
+      }
+    },
+    {
+      "name": "format buttons show name+shortcut tooltips",
+      "ok": true,
+      "detail": {
+        "bad": []
+      }
+    },
+    {
+      "name": "compact window keeps every toolbar action and settings accessible",
+      "ok": true,
+      "detail": {
+        "width": 707,
+        "inside": true,
+        "panel": true,
+        "overflow": false,
+        "overlaps": []
+      }
+    },
+    {
+      "name": "resized content re-measures without overlapping blocks",
+      "ok": true,
+      "detail": {
+        "width": 707,
+        "inside": true,
+        "panel": true,
+        "overflow": false,
+        "overlaps": []
+      }
+    },
+    {
+      "name": "Typora clean paper: no focus box on edited prose and subtle gutter badge only when active",
+      "ok": true,
+      "detail": {
+        "idleBadgeOpacity": 0,
+        "editBadgeOpacity": 0.48,
+        "boxShadow": "none"
+      }
+    },
+    {
+      "name": "virtualizer keeps DOM children strictly ordered after scrolling up and down",
+      "ok": true,
+      "detail": {
+        "count": 51,
+        "sorted": true,
+        "sample": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      }
+    },
+    {
+      "name": "live Markdown triggers convert headings, task lists, bold, code and links as you type",
+      "ok": true,
+      "detail": {
+        "isH2": true,
+        "isTask": true,
+        "hasInline": true,
+        "inlineMd": "前缀 **加粗** 与 `代码` 及 [链接](https://example.com) 结尾"
+      }
+    },
+    {
+      "name": "Enter splits paragraphs cleanly and Backspace merges across blocks with Undo",
+      "ok": true,
+      "detail": {
+        "twoPara": true,
+        "merged": true,
+        "undone": true,
+        "now": "第一段内容\n\n第二段内容\n"
+      }
+    },
+    {
+      "name": "typing ```lang + Enter opens live syntax-highlighted code editor",
+      "ok": true,
+      "detail": {
+        "hasCodeWidget": true,
+        "langOk": true
+      }
+    },
+    {
+      "name": "typing $$ + Enter opens math block editor with live KaTeX preview",
+      "ok": true,
+      "detail": {
+        "hasMathWidget": true,
+        "previewVisible": true
+      }
+    },
+    {
+      "name": "interactive table toolbar aligns columns and inserts rows cleanly",
+      "ok": true,
+      "detail": {
+        "tableInteractive": {
+          "hasTools": true,
+          "floatHidden": true,
+          "rows": 3
+        },
+        "tableSerialized": "| 姓名 | 分数 |\n| :---: | --- |\n| 李四 |  |\n| 张三 | 95 |\n"
+      }
+    },
+    {
+      "name": "long table floats action bar at viewport top edge when scrolled and executes edits in place",
+      "ok": true,
+      "detail": {
+        "longTableSticky": {
+          "hiddenAtTop": true,
+          "floated": true,
+          "beforeRows": 46,
+          "afterRows": 47,
+          "dimText": "47 × 3",
+          "stillEditing": true,
+          "flTop": 6,
+          "flWidth": 860
+        },
+        "longTableBackTop": {
+          "hiddenBackTop": true,
+          "hiddenAfterCommit": true
+        }
+      }
+    },
+    {
+      "name": "table right-click menu exposes all 9 toolbar actions and runs them on the clicked cell",
+      "ok": true,
+      "detail": {
+        "tableCtxMenu": {
+          "menuShown": true,
+          "presentCount": 9,
+          "totalActs": 9
+        },
+        "tableCtxOps": {
+          "md1": "普通段落\n\n| 列A | 新列 | 列B |\n| --- | --- | ---: |\n| 一 |  | 10 |\n|  |  |  |\n| 二 |  | 20 |\n",
+          "md2": "普通段落\n\n| 列A | 列B |\n| --- | ---: |\n| 一 | 10 |\n| 二 | 20 |\n",
+          "hiddenOutside": true
+        }
+      }
+    },
+    {
+      "name": "newly added empty table rows keep identical height to populated rows before and after commit",
+      "ok": true,
+      "detail": {
+        "hText": 45.7,
+        "hEmptyEditing": 45.7,
+        "hEmptyBlurred": 45.7,
+        "hEmptyAfterCol": 45.7,
+        "hTextCommitted": 45.7,
+        "hEmptyCommitted": 45.7,
+        "zebraLight": true,
+        "zebraDark": true,
+        "lightRows": [
+          "color(srgb 0.105882 0.121569 0.152941 / 0.075)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.105882 0.121569 0.152941 / 0.055)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.105882 0.121569 0.152941 / 0.055)"
+        ],
+        "darkRows": [
+          "color(srgb 0.882353 0.898039 0.929412 / 0.075)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.882353 0.898039 0.929412 / 0.055)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.882353 0.898039 0.929412 / 0.055)"
+        ]
+      }
+    },
+    {
+      "name": "table renders Typora-style alternating zebra row colors in light and dark themes",
+      "ok": true,
+      "detail": {
+        "hText": 45.7,
+        "hEmptyEditing": 45.7,
+        "hEmptyBlurred": 45.7,
+        "hEmptyAfterCol": 45.7,
+        "hTextCommitted": 45.7,
+        "hEmptyCommitted": 45.7,
+        "zebraLight": true,
+        "zebraDark": true,
+        "lightRows": [
+          "color(srgb 0.105882 0.121569 0.152941 / 0.075)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.105882 0.121569 0.152941 / 0.055)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.105882 0.121569 0.152941 / 0.055)"
+        ],
+        "darkRows": [
+          "color(srgb 0.882353 0.898039 0.929412 / 0.075)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.882353 0.898039 0.929412 / 0.055)",
+          "rgba(0, 0, 0, 0)",
+          "color(srgb 0.882353 0.898039 0.929412 / 0.055)"
+        ]
+      }
+    },
+    {
+      "name": "find & replace opens from toolbar, replaces all matches and undoes atomically",
+      "ok": true,
+      "detail": {
+        "rowOpen": true,
+        "n": 2,
+        "afterRep": "橙子 香蕉\n\n再来一个橙子\n",
+        "afterUndo": "苹果 香蕉\n\n再来一个苹果\n"
+      }
+    },
+    {
+      "name": "whole-word single replace advances past replacement without looping",
+      "ok": true,
+      "detail": {
+        "wordMatches": 2,
+        "afterFirst": "result and result and res",
+        "remainingAfterFirst": 1,
+        "afterSecond": "result and result and result",
+        "remainingAfterSecond": 0
+      }
+    },
+    {
+      "name": "regex find & replace supports capture groups",
+      "ok": true,
+      "detail": {
+        "cnt": 2,
+        "n": 2,
+        "out": "版本1 和 版本2\n"
+      }
+    },
+    {
+      "name": "custom inline modal prompt works in Electron without window.prompt",
+      "ok": true,
+      "detail": {
+        "modalOpen": true,
+        "raw": "[点击这里](https://markflow.dev)\n",
+        "ok": true
+      }
+    },
+    {
+      "name": "CJK bracket selection wrap and Chinese dash horizontal rule trigger",
+      "ok": true,
+      "detail": {
+        "wrapped": true,
+        "hasHr": true
+      }
+    },
+    {
+      "name": "paste adds no stray spaces for Chinese while preserving Western word spacing",
+      "ok": true,
+      "detail": {
+        "zhHtml": "这是汉语表达测试",
+        "zhBold": "这是**汉语**测试",
+        "zhPlain": "这是纯文本测试",
+        "zhInEn": "hello中文world",
+        "enInEn": "hello world test",
+        "enBold": "hello **world** test"
+      }
+    },
+    {
+      "name": "in-app operations & shortcuts guide opens via F1, filters by tab and search",
+      "ok": true,
+      "detail": {
+        "opened": true,
+        "totalGroups": 8,
+        "totalRows": 71,
+        "syntaxGroups": 2,
+        "filteredRows": 1
+      }
+    },
+    {
+      "name": "dual-tab sidebar lists Markdown files with new-window buttons",
+      "ok": true,
+      "detail": {
+        "items": 1,
+        "newWinBtns": 1,
+        "folder": "samples"
+      }
+    },
+    {
+      "name": "CLI argument parser collects multiple Markdown files and deduplicates",
+      "ok": true,
+      "detail": [
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-at0KGK\\alpha.md",
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-at0KGK\\beta.md"
+      ]
+    },
+    {
+      "name": "multi-window opens multiple md files simultaneously with independent titles and cascaded bounds",
+      "ok": true,
+      "detail": {
+        "count": 2,
+        "titleA": "alpha.md — Timaeus",
+        "titleB": "beta.md — Timaeus",
+        "bA": {
+          "x": 148,
+          "y": 36
+        },
+        "bB": {
+          "x": 176,
+          "y": 24
+        },
+        "dedupFocused": true
+      }
+    },
+    {
+      "name": "Ctrl+O multi-select from an occupied window spawns new windows without replacing the current doc",
+      "ok": true,
+      "detail": {
+        "totalWindows": 3,
+        "aStill": "alpha.md",
+        "cLoaded": "gamma.md"
+      }
+    },
+    {
+      "name": "5MB stress test & demo spawn new windows without displacing open doc, and cross-window openPath deduplicates",
+      "ok": true,
+      "detail": {
+        "stressWindowNew": true,
+        "stressLen": 5243079,
+        "aStill": "alpha.md",
+        "demoNew": true,
+        "bStill": "beta.md"
+      }
+    },
+    {
+      "name": "dirty window close shows custom in-app modal (no native OS box) and supports Cancel, Save-and-Close & Discard",
+      "ok": true,
+      "detail": {
+        "nativeMsgBoxCalled": false,
+        "closeModalInfo": {
+          "title": "关闭前保存更改？",
+          "msg": "文档“alpha.md”有尚未保存的修改。",
+          "hasBadge": true,
+          "choices": [
+            "discard",
+            "cancel",
+            "save"
+          ]
+        },
+        "wAAliveAfterCancel": true,
+        "wAClosedSaved": true,
+        "wBClosedDiscarded": true
+      }
+    },
+    {
+      "name": "cross-paragraph mouse drag from active editing block selects across paragraphs (down, multi, up, dirty, link, fnref)",
+      "ok": true,
+      "detail": {
+        "down": 37,
+        "multi": 80,
+        "up": 44,
+        "dirty": 46,
+        "fromLink": 19,
+        "fromFn": 13
+      }
+    },
+    {
+      "name": "brackets stay unescaped, live [^6] renders & backspaces char-by-char, and toolbar inserts editable delimiters",
+      "ok": true,
+      "detail": {
+        "fnLiveTyped": {
+          "raw": "测试正文[说明]与[^6]",
+          "refs": 1,
+          "fnId": "6"
+        },
+        "fnAfterBs1": "测试正文[说明]与[^6",
+        "fnAfterBs4": {
+          "live": "测试正文[说明]与",
+          "refs": 0,
+          "raw": "测试正文[说明]与"
+        },
+        "fnBtnState": {
+          "open": "[^",
+          "close": "]",
+          "openCe": "true",
+          "closeCe": "true",
+          "inFn": true,
+          "active": true
+        },
+        "fnToolbarAfter": {
+          "delims": 0,
+          "raw": "测试正文[^6]后续"
+        },
+        "fnFromSel": "正文[^12]结束",
+        "fnSource": {
+          "val": "源码段落[^]",
+          "s": 6,
+          "e": 6
+        }
+      }
+    },
+    {
+      "name": "touching or clicking [6] reveals editable [^ / ] delimiters without jumping; Ctrl+click jumps to consecutive footnote defs and back",
+      "ok": true,
+      "detail": {
+        "fnPlainClick": {
+          "scrollTop": 0,
+          "inFn": true,
+          "open": "[^",
+          "close": "]"
+        },
+        "fnInlineEdited": "这是一段包含脚注引用的正文[^9]。",
+        "fnCtrlJump": {
+          "scrollTop": 1911,
+          "found": true,
+          "inView": true,
+          "defIds": [
+            "fn-6",
+            "fn-9",
+            "fn-10"
+          ],
+          "noStrayRef": true
+        },
+        "fnBackJump": {
+          "scrollTop": 0,
+          "refFound": true
+        },
+        "fnTouchReveal": {
+          "open": "[^",
+          "close": "]"
+        },
+        "fnCaretEditedOpen": "测试[6]结束",
+        "fnUnwrappedOpen": {
+          "refs": 0,
+          "text": "测试[6]结束",
+          "raw": "测试[6]结束"
+        },
+        "fnDeletedClose": "右界定符[^6结束",
+        "fnUnwrappedClose": {
+          "refs": 0,
+          "raw": "右界定符[^6结束"
+        }
+      }
+    },
+    {
+      "name": "empty document has comfortable top breathing margin, clean placeholder toggle & top-margin click focus",
+      "ok": true,
+      "detail": {
+        "emptyLayout": {
+          "deltaTop": 48,
+          "caretDelta": 52,
+          "b0H": 40,
+          "hasEmpty": true,
+          "hasPlaceholder": true,
+          "editing": 0,
+          "dirty": false
+        },
+        "bsOnUntouched": {
+          "dirty": false,
+          "editing": 0,
+          "hasEmpty": true
+        },
+        "imeEmpty": {
+          "hiddenDuring": true,
+          "restoredAfter": true
+        },
+        "emptyTyped": {
+          "hasEmpty": false,
+          "placeholderGone": true,
+          "text": "顶部首行内容"
+        },
+        "topMarginClick": {
+          "editing": 0,
+          "rich": true
+        }
+      }
+    },
+    {
+      "name": "top-line select-all (Ctrl+A, drag above/below/margin, blurred) and multi-block drag delete cleanly with Backspace",
+      "ok": true,
+      "detail": {
+        "delCtrlA": {
+          "text": "",
+          "hasEmpty": true,
+          "editing": 0
+        },
+        "delDragBelow": {
+          "text": "",
+          "hasEmpty": true,
+          "editing": 0
+        },
+        "delDragAbove": {
+          "text": "",
+          "hasEmpty": true,
+          "editing": 0
+        },
+        "delDragMargin": {
+          "text": "",
+          "hasEmpty": true,
+          "editing": 0
+        },
+        "delBlurred": {
+          "ed": 0,
+          "type": "paragraph",
+          "empty": true,
+          "raw": ""
+        },
+        "delMulti": {
+          "raw": "第一段前 保留尾巴\n",
+          "undone": "第一段前半 后半\n\n第二段中间\n\n第三段前半 保留尾巴\n"
+        }
+      }
+    },
+    {
+      "name": "empty lines created via Enter navigate all the way back to line 1 via ArrowUp and Backspace without trapping on line 2",
+      "ok": true,
+      "detail": {
+        "navInit": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 1,
+          "top": 96,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navDown": {
+          "editing": 6,
+          "rich": true,
+          "blocks": 7,
+          "top": 237,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navUp1": {
+          "editing": 4,
+          "rich": true,
+          "blocks": 7,
+          "top": 190,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navUp2": {
+          "editing": 2,
+          "rich": true,
+          "blocks": 7,
+          "top": 143,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navUp3": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 7,
+          "top": 96,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navUp4": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 7,
+          "top": 96,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navTyped": {
+          "raw": "顶行输入\n\n\n\n",
+          "b0H": 40
+        },
+        "bsInit": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 1,
+          "top": 96,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "bsStep1": {
+          "editing": 4,
+          "rich": true,
+          "blocks": 5,
+          "top": 190,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "bsStep2": {
+          "editing": 2,
+          "rich": true,
+          "blocks": 3,
+          "top": 143,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "bsStep3": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 1,
+          "top": 96,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "bsStep4": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 1,
+          "top": 96,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "bsTyped": "退格回顶行"
+      }
+    },
+    {
+      "name": "Enter inside blockquote keeps paragraphs connected via > lines, supports nested step-out, double-Enter exit & Backspace merge",
+      "ok": true,
+      "detail": {
+        "qNewDoc": {
+          "raw": "> abc\n>\n> d",
+          "bqCount": 1,
+          "pCount": 2
+        },
+        "qThreeP": "> abc\n>\n> d\n>\n> e\n",
+        "qNested": "> > abc\n> >\n> > d\n",
+        "qStepOut": "> > abc\n>\n> outer\n",
+        "qExit": "> abc\n\noutside\n",
+        "qMerge": "> abcd\n"
+      }
+    },
+    {
+      "name": "structural spacing hierarchy clearly separates chapters, headings, quotes, lists & paragraphs with zero overlap",
+      "ok": true,
+      "detail": {
+        "overlaps": 0,
+        "firstH1Mt": 0,
+        "tightLiPMargin": true,
+        "liGap": 4,
+        "h1ToUl": 20,
+        "ulToH1": 47,
+        "h1ToH2": 20,
+        "h2ToP": 17,
+        "pToP": 17,
+        "pToQuote": 22,
+        "quoteToP": 22,
+        "pToUl": 18,
+        "ulToH2": 39,
+        "h2ToP2": 17,
+        "pToH1": 46,
+        "h1ToP": 18
+      }
+    },
+    {
+      "name": "manually deleting ** around **XXX** immediately un-bolds from every entry point, supports re-closing, boundary prose & nested emphasis",
+      "ok": true,
+      "detail": {
+        "ub1After1": {
+          "strongs": 0,
+          "boldBtn": false,
+          "text": "前面 **加粗文字* 后面"
+        },
+        "ub1Done": {
+          "strongs": 0,
+          "raw": "前面 加粗文字 后面\n"
+        },
+        "ub2After1": {
+          "strongs": 0,
+          "text": "前缀 *XXX** 后缀"
+        },
+        "ub2Done": {
+          "strongs": 0,
+          "raw": "前缀 XXX 后缀\n"
+        },
+        "ub3After1": {
+          "strongs": 0,
+          "text": "前缀 **XXX* 后缀"
+        },
+        "ub3Done": {
+          "strongs": 0,
+          "raw": "前缀 XXX 后缀\n"
+        },
+        "ub4Standalone": {
+          "strongs": 0,
+          "raw": "独立加粗\n"
+        },
+        "ub5LiveBold": 1,
+        "ub5AfterBs": {
+          "strongs": 0,
+          "text": "**实时*"
+        },
+        "ub5Reclosed": {
+          "strongs": 1,
+          "raw": "**实时**"
+        },
+        "ub6Spill": {
+          "strongs": 1,
+          "raw": "前面 **加粗**继续 后面\n"
+        },
+        "ub7Nested": {
+          "strongs": 0,
+          "ems": 1,
+          "text": "*a b c**"
+        }
+      }
+    },
+    {
+      "name": "quoting a paragraph with leading bold text wraps in <p>, adds quote marker, and saves as one single quoted paragraph",
+      "ok": true,
+      "detail": {
+        "hasBqP": true,
+        "hasMarker": true,
+        "afterSave": "据说：\n\n> **“神主”从器物与制度的实质层面而言，是华夏宗庙及祠堂祭祀体系中用以栖息、代表先祖（及部分社稷山川神祇）魂灵的物质凭依物**，亦即后世通称的“木主”“牌位”“灵位”。它通过一块规制严整的木质（早期亦或兼有石质）方牌，使“无形影”的祖先鬼神获得可依凭的实体，从而实现礼仪上的“象神”“妥灵”与伦理上的“以主系心”。\n\n结尾\n",
+        "afterUnquote": "据说：\n\n**“神主”从器物与制度的实质层面而言，是华夏宗庙及祠堂祭祀体系中用以栖息、代表先祖（及部分社稷山川神祇）魂灵的物质凭依物**，亦即后世通称的“木主”“牌位”“灵位”。它通过一块规制严整的木质（早期亦或兼有石质）方牌，使“无形影”的祖先鬼神获得可依凭的实体，从而实现礼仪上的“象神”“妥灵”与伦理上的“以主系心”。\n\n结尾\n"
+      }
+    },
+    {
+      "name": "copy/cut/paste with visible bold delimiters never duplicates ** into **** while keeping delimiter URL copyable",
+      "ok": true,
+      "detail": {
+        "delimCountBeforeCopy": 2,
+        "copiedPlainClean": true,
+        "copiedHtmlClean": true,
+        "pastedExact": true,
+        "cutCleared": true,
+        "cutPastedExact": true,
+        "cleanedDirect": {
+          "delim": "<strong>加粗</strong>正文",
+          "nested": "<strong>双重</strong>",
+          "quote": "<blockquote><p>引用</p></blockquote>"
+        },
+        "copiedUrl": "https://example.com/ok"
+      }
+    },
+    {
+      "name": "blockquote preserves blank lines visually and in Markdown across open, Enter, blur/save, Backspace and typing",
+      "ok": true,
+      "detail": {
+        "qBlankOpen": {
+          "count": 4,
+          "heights": [
+            30,
+            30,
+            30,
+            30
+          ]
+        },
+        "qBlankAfterBlur": {
+          "raw": "> a\n>\n>\n>\n> b\n\noutside\n",
+          "count": 4,
+          "heights": [
+            30,
+            30,
+            30,
+            30
+          ]
+        },
+        "qBlankCreated": {
+          "raw": "> a\n>\n>\n>\n> b\n",
+          "count": 4
+        },
+        "qBlankAfterBs": {
+          "raw": "> a\n>\n>\n> b\n",
+          "count": 3
+        },
+        "qBlankTyped": "> a\n>\n> mid\n>\n> b\n"
+      }
+    },
+    {
+      "name": "exiting a tall blockquote via double-Enter opens a non-quoted paragraph without jumping the viewport",
+      "ok": true,
+      "detail": {
+        "qNoJumpInit": {
+          "qi": 18,
+          "st": 625,
+          "qTop": 442,
+          "qH": 333,
+          "max": 1312
+        },
+        "qNoJumpAfter": {
+          "st": 625,
+          "delta": 0,
+          "edIdx": 20,
+          "edType": "paragraph",
+          "inView": true
+        }
+      }
+    },
+    {
+      "name": "find/replace inputs and sidebar fonts follow the active theme prose font",
+      "ok": true,
+      "detail": {
+        "paper": {
+          "prose": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "find": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "replace": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "sidebar": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "olFilter": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "filesFilter": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif",
+          "olItem": "Georgia, \"Noto Serif SC\", \"Songti SC\", SimSun, serif"
+        },
+        "terminal": {
+          "prose": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "find": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "replace": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "sidebar": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "olFilter": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "filesFilter": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace",
+          "olItem": "\"Cascadia Code\", Consolas, \"Liberation Mono\", Menlo, monospace"
+        }
+      }
+    },
+    {
+      "name": "blank lines between headings persist across save and reopen visually, in Markdown, and in source mode",
+      "ok": true,
+      "detail": {
+        "hGapBefore": 28,
+        "hSavedMd": "### 神主不是什么\n\n\n\r\n### 神主是什么\r\n",
+        "hAfterReopen": {
+          "emptyCount": 2,
+          "emptyHeights": [
+            47,
+            47
+          ],
+          "gap": 122,
+          "srcVisibleLines": 6,
+          "roundTrip": true
+        },
+        "hAfterBs": 1,
+        "hAfterUndo": 2,
+        "hAfterDel": 1
+      }
+    },
+    {
+      "name": "5MB live Enter paragraph split stays < 80ms and keeps DOM tiny",
+      "ok": true,
+      "detail": {
+        "dt": 18.599999994039536,
+        "nodes": 26,
+        "blocks": 155873
+      }
+    }
+  ]
+}

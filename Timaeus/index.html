@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob: https: http:; font-src 'self' file: data:; connect-src 'self' file: https: http:;">
+<title>Timaeus</title>
+<link rel="stylesheet" href="node_modules/katex/dist/katex.min.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-open" viewBox="0 0 24 24"><path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.3a2 2 0 0 1 1.5.68l1.2 1.32H18a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z"/><path d="M3.8 10.5h16.4"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M5.5 3.5h10.4a2 2 0 0 1 1.4.58l2.62 2.62a2 2 0 0 1 .58 1.4V18.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M8 3.5v4.8a1 1 0 0 0 1 1h5.5a1 1 0 0 0 1-1V3.5"/><rect x="7.5" y="13" width="9" height="7.5" rx="1"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.5 14.5 4 10l4.5-4.5"/><path d="M4.5 10H14a5.5 5.5 0 0 1 0 11h-3"/></symbol>
+<symbol id="i-redo" viewBox="0 0 24 24"><path d="M15.5 14.5 20 10l-4.5-4.5"/><path d="M19.5 10H10a5.5 5.5 0 0 0 0 11h3"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.5 15.5 4.6 4.6"/></symbol>
+<symbol id="i-outline" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h7"/><rect x="3.5" y="4.7" width="2.6" height="2.6" rx=".8"/><rect x="3.5" y="10.7" width="2.6" height="2.6" rx=".8"/><rect x="3.5" y="16.7" width="2.6" height="2.6" rx=".8"/></symbol>
+<symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.2" y="4" width="17.6" height="16" rx="2.6"/><path d="M9 4.2v15.6"/><path d="M5.7 8.5h1.2M5.7 11.5h1.2"/></symbol>
+<symbol id="i-theme" viewBox="0 0 24 24"><path d="M12 3.2a8.8 8.8 0 1 0 0 17.6c1.45 0 2.3-.88 2.3-1.95 0-1.02-.52-1.85.92-1.85h1.68a3.9 3.9 0 0 0 3.9-3.9C20.8 7.45 16.85 3.2 12 3.2z"/><circle cx="7.8" cy="10.5" r="1.05" fill="currentColor"/><circle cx="11.4" cy="7.4" r="1.05" fill="currentColor"/><circle cx="15.6" cy="9.6" r="1.05" fill="currentColor"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7.5h8.2M16.8 7.5H20M4 16.5h3.2M11.8 16.5H20"/><circle cx="14.5" cy="7.5" r="2.3"/><circle cx="9.5" cy="16.5" r="2.3"/></symbol>
+<symbol id="i-export" viewBox="0 0 24 24"><path d="M12 14.5V3.8M7.8 8l4.2-4.2L16.2 8"/><path d="M4.5 13.5v4.3a2.2 2.2 0 0 0 2.2 2.2h10.6a2.2 2.2 0 0 0 2.2-2.2v-4.3"/></symbol>
+<symbol id="i-source" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="2.6"/><path d="m9.5 9.5-2.5 2.5 2.5 2.5M14.5 9.5l2.5 2.5-2.5 2.5M12.7 8.8l-1.4 6.4"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="2.6"/><circle cx="8.8" cy="9.2" r="1.6"/><path d="m20.3 15.8-4.4-4.4a1.4 1.4 0 0 0-2 0L6 19.5"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10.2 13.8a4.5 4.5 0 0 0 6.36 0l2.4-2.4a4.5 4.5 0 0 0-6.36-6.36l-1.35 1.35"/><path d="M13.8 10.2a4.5 4.5 0 0 0-6.36 0l-2.4 2.4a4.5 4.5 0 0 0 6.36 6.36l1.35-1.35"/></symbol>
+<symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="4.2" width="17" height="15.6" rx="2.4"/><path d="M3.5 9.5h17M3.5 14.6h17M9.2 4.2v15.6M14.8 4.2v15.6"/></symbol>
+<symbol id="i-codeblock" viewBox="0 0 24 24"><rect x="3.2" y="4" width="17.6" height="16" rx="2.6"/><path d="m8.8 9.6-2.4 2.4 2.4 2.4M12.2 14.8h4.6"/></symbol>
+<symbol id="i-quote" viewBox="0 0 24 24"><path d="M9.6 11.2H6.2a1.4 1.4 0 0 1-1.4-1.4V7.4A1.4 1.4 0 0 1 6.2 6h2A1.4 1.4 0 0 1 9.6 7.4v4.2c0 2.8-1.4 4.8-3.6 5.8"/><path d="M19.2 11.2h-3.4a1.4 1.4 0 0 1-1.4-1.4V7.4A1.4 1.4 0 0 1 15.8 6h2a1.4 1.4 0 0 1 1.4 1.4v4.2c0 2.8-1.4 4.8-3.6 5.8"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M9.5 6.5h10.5M9.5 12h10.5M9.5 17.5h10.5"/><circle cx="5" cy="6.5" r="1.25" fill="currentColor"/><circle cx="5" cy="12" r="1.25" fill="currentColor"/><circle cx="5" cy="17.5" r="1.25" fill="currentColor"/></symbol>
+<symbol id="i-olist" viewBox="0 0 24 24"><path d="M10.5 6.5h9.5M10.5 12h9.5M10.5 17.5h9.5"/><path d="M4.2 5.2 5.6 4.4v5.2M4 9.6h3"/><path d="M3.8 14.4a1.6 1.6 0 0 1 3.1.5c0 1.1-1.5 2-3.1 3.3h3.3"/></symbol>
+<symbol id="i-task" viewBox="0 0 24 24"><rect x="3.5" y="4.2" width="6.8" height="6.8" rx="1.7"/><path d="m5.3 7.6 1.3 1.3 2.3-2.4"/><rect x="3.5" y="13" width="6.8" height="6.8" rx="1.7"/><path d="M13.5 7.6h6.8M13.5 16.4h6.8"/></symbol>
+<symbol id="i-hr" viewBox="0 0 24 24"><path d="M3.5 12h17"/><path d="M8 8.5h8M8 15.5h8" opacity=".38"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="m6.2 14.5 5.8-5.8 5.8 5.8"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m6.2 9.5 5.8 5.8 5.8-5.8"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="M8.5 7.5 4 12l4.5 4.5M15.5 7.5 20 12l-4.5 4.5M13.4 6.2l-2.8 11.6"/></symbol>
+<symbol id="i-bold" viewBox="0 0 24 24"><path d="M7 4.5h5.6a3.6 3.6 0 0 1 0 7.2H7z"/><path d="M7 11.7h6.5a3.9 3.9 0 0 1 0 7.8H7z"/></symbol>
+<symbol id="i-italic" viewBox="0 0 24 24"><path d="M10.5 4.5h7M6.5 19.5h7M14.2 4.5 9.8 19.5"/></symbol>
+<symbol id="i-strike" viewBox="0 0 24 24"><path d="M4 12h16"/><path d="M16.4 7.2C15.8 5.4 14.1 4.5 12 4.5c-2.6 0-4.4 1.3-4.4 3.2 0 1.4.9 2.3 2.5 2.9"/><path d="M7.4 16.6c.7 1.8 2.4 2.9 4.8 2.9 2.8 0 4.6-1.3 4.6-3.3 0-1.1-.5-2-1.5-2.6"/></symbol>
+<symbol id="i-math" viewBox="0 0 24 24"><path d="M18.5 7.2V5H6l6.2 7L6 19h12.5v-2.2"/></symbol>
+<symbol id="i-mark" viewBox="0 0 24 24"><path d="m14.5 4.8 4.7 4.7-8.8 8.8H5.7v-4.7z"/><path d="m12.3 7 4.7 4.7"/><path d="M4 20.5h16"/></symbol>
+<symbol id="i-doc" viewBox="0 0 24 24"><path d="M6.5 3.5h7.3L18.5 8v11.5a1.8 1.8 0 0 1-1.8 1.8H6.5a1.8 1.8 0 0 1-1.8-1.8V5.3a1.8 1.8 0 0 1 1.8-1.8z"/><path d="M13.5 3.6V8a.8.8 0 0 0 .8.8h4.1"/><path d="M8.5 12.5h7M8.5 16h5"/></symbol>
+<symbol id="i-underline" viewBox="0 0 24 24"><path d="M7 4.5v5.8a5 5 0 0 0 10 0V4.5"/><path d="M5.5 19.5h13"/></symbol>
+<symbol id="i-heading" viewBox="0 0 24 24"><path d="M6 4.8v14.4M18 4.8v14.4M6 12h12"/><path d="M4.5 4.8h3M16.5 4.8h3M4.5 19.2h3M16.5 19.2h3" opacity=".45"/></symbol>
+<symbol id="i-paragraph" viewBox="0 0 24 24"><path d="M4.5 6.5h15M4.5 12h10.5M4.5 17.5h13"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" opacity=".32"/><path d="M12 8v8M8 12h8"/></symbol>
+<symbol id="i-new" viewBox="0 0 24 24"><path d="M6.5 3.5h7.3L18.5 8v11.5a1.8 1.8 0 0 1-1.8 1.8H6.5a1.8 1.8 0 0 1-1.8-1.8V5.3a1.8 1.8 0 0 1 1.8-1.8z"/><path d="M13.5 3.6V8a.8.8 0 0 0 .8.8h4.1"/><path d="M11.6 11.5v5.2M9 14.1h5.2"/></symbol>
+<symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M4 8V5.8A1.8 1.8 0 0 1 5.8 4H8M16 4h2.2A1.8 1.8 0 0 1 20 5.8V8M20 16v2.2a1.8 1.8 0 0 1-1.8 1.8H16M8 20H5.8A1.8 1.8 0 0 1 4 18.2V16"/></symbol>
+<symbol id="i-typewriter" viewBox="0 0 24 24"><path d="M3.5 12h17"/><path d="m8.8 7.2 3.2-3 3.2 3M8.8 16.8l3.2 3 3.2-3"/></symbol>
+<symbol id="i-replace" viewBox="0 0 24 24"><path d="M4.5 7.5h11.5l-3-3M16 7.5l-3 3"/><path d="M19.5 16.5H8l3 3M8 16.5l3-3"/></symbol>
+<symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.2-2.5 3.8"/><circle cx="12" cy="17.1" r=".85" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-footnote" viewBox="0 0 24 24"><path d="M7.5 5.8H4.8v12.4h2.7M16.5 5.8h2.7v12.4h-2.7M9.2 13.8 12 8.6l2.8 5.2"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.2 3.6 18.8a1.3 1.3 0 0 0 1.13 1.95h14.54a1.3 1.3 0 0 0 1.13-1.95L12 4.2z"/><path d="M12 9.8v4.3"/><circle cx="12" cy="17.2" r=".8" fill="currentColor" stroke="none"/></symbol>
+</defs></svg>
+
+<div id="app">
+  <header id="toolbar" role="toolbar" aria-label="文档工具">
+    <div class="tb-group tb-nav">
+      <button type="button" class="tb" id="btn-outline" data-act="outline" title="侧边栏：文件与大纲 (Ctrl+\)" aria-label="大纲" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-sidebar"/></svg></button>
+    </div>
+    <div class="tb-sep"></div>
+    <div class="tb-group tb-file">
+      <button type="button" class="tb" data-act="new" title="新建 (Ctrl+N)" aria-label="新建文档"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-new"/></svg></button>
+      <button type="button" class="tb" data-act="open" title="打开 (Ctrl+O)" aria-label="打开"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-open"/></svg></button>
+      <button type="button" class="tb" id="btn-save" data-act="save" title="保存 (Ctrl+S)" aria-label="保存"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-save"/></svg><span class="dot" id="dirty-dot" aria-hidden="true"></span></button>
+    </div>
+    <div class="tb-sep"></div>
+    <div class="tb-group tb-history">
+      <button type="button" class="tb" id="btn-undo" data-act="undo" title="撤销 (Ctrl+Z)" aria-label="撤销"><svg class="ic" viewBox="0 0 24 24"><use href="#i-undo"/></svg></button>
+      <button type="button" class="tb" id="btn-redo" data-act="redo" title="重做 (Ctrl+Shift+Z)" aria-label="重做"><svg class="ic" viewBox="0 0 24 24"><use href="#i-redo"/></svg></button>
+    </div>
+    <div class="tb-sep"></div>
+    <div class="tb-group tb-blocks">
+      <div class="menu-anchor">
+        <button type="button" class="tb tb-menu" id="btn-block-format" data-menu="block-menu" title="正文格式" aria-label="正文格式" aria-haspopup="true" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-heading"/></svg><span class="tb-label" id="block-format-label">正文</span><svg class="ic caret" viewBox="0 0 24 24"><use href="#i-down"/></svg></button>
+        <div id="block-menu" class="dropdown format-menu hidden" role="menu" aria-label="正文格式">
+          <div class="menu-caption">段落结构</div>
+          <button type="button" class="menu-item" data-act="paragraph" title="正文"><svg class="ic" viewBox="0 0 24 24"><use href="#i-paragraph"/></svg><span>正文</span></button>
+          <button type="button" class="menu-item" data-act="h1" title="标题一 (Ctrl+1)"><span class="menu-h">H1</span><span>标题一</span><kbd>Ctrl 1</kbd></button>
+          <button type="button" class="menu-item" data-act="h2" title="标题二 (Ctrl+2)"><span class="menu-h">H2</span><span>标题二</span><kbd>Ctrl 2</kbd></button>
+          <button type="button" class="menu-item" data-act="h3" title="标题三 (Ctrl+3)"><span class="menu-h">H3</span><span>标题三</span><kbd>Ctrl 3</kbd></button>
+          <button type="button" class="menu-item" data-act="h4" title="标题四 (Ctrl+4)"><span class="menu-h">H4</span><span>标题四</span><kbd>Ctrl 4</kbd></button>
+          <button type="button" class="menu-item" data-act="h5" title="标题五 (Ctrl+5)"><span class="menu-h">H5</span><span>标题五</span><kbd>Ctrl 5</kbd></button>
+          <button type="button" class="menu-item" data-act="h6" title="标题六 (Ctrl+6)"><span class="menu-h">H6</span><span>标题六</span><kbd>Ctrl 6</kbd></button>
+          <div class="menu-divider"></div>
+          <button type="button" class="menu-item" data-act="list" title="无序列表 (Ctrl+Shift+])"><svg class="ic" viewBox="0 0 24 24"><use href="#i-list"/></svg><span>无序列表</span></button>
+          <button type="button" class="menu-item" data-act="olist" title="有序列表 (Ctrl+Shift+[)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-olist"/></svg><span>有序列表</span></button>
+          <button type="button" class="menu-item" data-act="quote" title="引用 (Ctrl+Shift+Q)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-quote"/></svg><span>引用</span></button>
+          <button type="button" class="menu-item" data-act="codeblock" title="代码块 (Ctrl+Shift+K)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-codeblock"/></svg><span>代码块</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="tb-sep"></div>
+    <div class="tb-group tb-inline">
+      <button type="button" class="tb" data-act="bold" title="粗体 (Ctrl+B)" aria-label="粗体" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-bold"/></svg></button>
+      <button type="button" class="tb" data-act="italic" title="斜体 (Ctrl+I)" aria-label="斜体" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-italic"/></svg></button>
+      <button type="button" class="tb" data-act="underline" title="下划线 (Ctrl+U)" aria-label="下划线" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-underline"/></svg></button>
+      <button type="button" class="tb" data-act="strike" title="删除线 (Alt+Shift+5)" aria-label="删除线" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-strike"/></svg></button>
+      <button type="button" class="tb" data-act="code" title="行内代码 (Ctrl+Shift+`)" aria-label="行内代码" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-code"/></svg></button>
+      <button type="button" class="tb" data-act="mark" title="高亮 (Ctrl+Shift+H)" aria-label="高亮" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-mark"/></svg></button>
+      <button type="button" class="tb" data-act="link" title="链接 (Ctrl+K)" aria-label="链接" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-link"/></svg></button>
+      <button type="button" class="tb" data-act="footnote" title="脚注引用 [^] (Ctrl+Shift+F)" aria-label="脚注引用" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-footnote"/></svg></button>
+    </div>
+    <div class="tb-sep"></div>
+    <div class="tb-group tb-insert-wrap">
+      <div class="menu-anchor">
+        <button type="button" class="tb tb-menu" id="btn-insert" data-menu="insert-menu" title="插入内容" aria-label="插入内容" aria-haspopup="true" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-plus"/></svg><span class="tb-label">插入</span><svg class="ic caret" viewBox="0 0 24 24"><use href="#i-down"/></svg></button>
+        <div id="insert-menu" class="dropdown insert-menu hidden" role="menu" aria-label="插入内容">
+          <div class="menu-caption">插入元素</div>
+          <button type="button" class="menu-item" data-act="table" title="表格 (Ctrl+T)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-table"/></svg><span>表格</span><kbd>Ctrl T</kbd></button>
+          <button type="button" class="menu-item" data-act="mathblock" title="数学块 (Ctrl+Shift+M)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-math"/></svg><span>数学公式</span></button>
+          <button type="button" class="menu-item" data-act="image" title="图片 (Ctrl+Shift+I)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-image"/></svg><span>图片</span></button>
+          <button type="button" class="menu-item" data-act="footnote" title="脚注引用 (Ctrl+Shift+F)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-footnote"/></svg><span>脚注引用</span><kbd>Ctrl Shift F</kbd></button>
+          <button type="button" class="menu-item" data-act="hr" title="分隔线"><svg class="ic" viewBox="0 0 24 24"><use href="#i-hr"/></svg><span>分隔线</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="tb-spacer"></div>
+    <div class="tb-group tb-view">
+      <button type="button" class="tb" id="btn-find" data-act="find" title="查找 (Ctrl+F)" aria-label="查找" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-search"/></svg></button>
+      <button type="button" class="tb" id="btn-replace" data-act="replace" title="查找与替换 (Ctrl+H)" aria-label="替换" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-replace"/></svg></button>
+      <span class="tb-sep"></span>
+      <button type="button" class="tb" data-act="source" id="btn-source" title="源码/实时 (Ctrl+/)" aria-label="源码或实时模式" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-source"/></svg></button>
+      <div class="menu-anchor">
+        <button type="button" class="tb tb-menu" id="btn-theme" data-act="theme" title="选择主题 (Ctrl+Shift+L)" aria-label="选择主题" aria-haspopup="true" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-theme"/></svg><span class="tb-label" id="theme-current">浅色</span><svg class="ic caret" viewBox="0 0 24 24"><use href="#i-down"/></svg></button>
+        <div id="theme-menu" class="dropdown theme-menu hidden" role="menu" aria-label="选择主题">
+          <div class="menu-caption">外观主题</div>
+          <div id="theme-grid" class="theme-grid"></div>
+          <div id="typora-theme-section" class="hidden"><div class="menu-caption submenu-caption">Typora 导入</div><div id="typora-theme-grid" class="theme-grid"></div></div>
+        </div>
+      </div>
+      <div class="menu-anchor">
+        <button type="button" class="tb" id="btn-export" data-act="export" title="导出与打印" aria-label="导出与打印" aria-haspopup="true" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-export"/></svg></button>
+        <div id="export-menu" class="dropdown export-menu hidden" role="menu" aria-label="导出与打印">
+          <button type="button" class="menu-item" data-act="exportHtml"><svg class="ic" viewBox="0 0 24 24"><use href="#i-doc"/></svg><span>导出 HTML</span></button>
+          <button type="button" class="menu-item" data-act="exportPdf"><svg class="ic" viewBox="0 0 24 24"><use href="#i-doc"/></svg><span>导出 PDF</span></button>
+          <button type="button" class="menu-item" data-act="print" title="打印 (Ctrl+P)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-export"/></svg><span>打印</span><kbd>Ctrl P</kbd></button>
+        </div>
+      </div>
+      <button type="button" class="tb" id="btn-settings" data-act="settings" title="偏好设置 (Ctrl+,)" aria-label="设置" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-settings"/></svg></button>
+    </div>
+  </header>
+
+  <div id="main">
+    <aside id="outline" class="hidden" aria-label="侧边栏">
+      <div class="sb-tabs">
+        <div class="sb-seg" role="tablist" aria-label="侧边栏切换">
+          <button type="button" class="sb-tab active" id="tab-btn-outline" data-act="outlineTab" role="tab" aria-selected="true">大纲</button>
+          <button type="button" class="sb-tab" id="tab-btn-files" data-act="filesTab" role="tab" aria-selected="false">文件</button>
+        </div>
+        <button type="button" class="tb sb-close" data-act="outline" title="隐藏侧边栏 (Ctrl+\)" aria-label="关闭侧边栏"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+
+      <div id="pane-outline" class="sb-pane">
+        <div class="sb-search-wrap">
+          <svg class="ic sb-search-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="outline-filter" type="text" class="sb-search" placeholder="筛选大纲标题…" spellcheck="false" autocomplete="off" aria-label="筛选大纲标题">
+        </div>
+        <nav id="outline-list"></nav>
+      </div>
+
+      <div id="pane-files" class="sb-pane hidden">
+        <div class="sb-folder-bar">
+          <span id="folder-name" class="sb-folder-name" title="当前文件夹">未打开文件夹</span>
+          <button type="button" class="btn mini sb-folder-btn" data-act="openFolder" title="选择文件夹 (Ctrl+Shift+O)">打开目录</button>
+        </div>
+        <div class="sb-search-wrap">
+          <svg class="ic sb-search-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="files-filter" type="text" class="sb-search" placeholder="筛选文件名…" spellcheck="false" autocomplete="off" aria-label="筛选文件">
+        </div>
+        <div id="files-list" class="files-list"></div>
+      </div>
+    </aside>
+
+    <div id="editor-wrap">
+      <div id="scroller"><div id="write"></div></div>
+
+      <!-- Floating selection mini-bar (Typora quick formatting) -->
+      <div id="float-bar" class="float-bar hidden" role="toolbar" aria-label="选区快捷格式">
+        <button type="button" class="fb-btn" data-act="bold" title="粗体 (Ctrl+B)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-bold"/></svg></button>
+        <button type="button" class="fb-btn" data-act="italic" title="斜体 (Ctrl+I)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-italic"/></svg></button>
+        <button type="button" class="fb-btn" data-act="strike" title="删除线"><svg class="ic" viewBox="0 0 24 24"><use href="#i-strike"/></svg></button>
+        <button type="button" class="fb-btn" data-act="code" title="行内代码"><svg class="ic" viewBox="0 0 24 24"><use href="#i-code"/></svg></button>
+        <button type="button" class="fb-btn" data-act="mark" title="高亮"><svg class="ic" viewBox="0 0 24 24"><use href="#i-mark"/></svg></button>
+        <button type="button" class="fb-btn" data-act="link" title="链接 (Ctrl+K)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-link"/></svg></button>
+        <button type="button" class="fb-btn" data-act="footnote" title="脚注引用 (Ctrl+Shift+F)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-footnote"/></svg></button>
+        <span class="fb-sep"></span>
+        <button type="button" class="fb-btn fb-txt" data-act="h1" title="一级标题">H1</button>
+        <button type="button" class="fb-btn fb-txt" data-act="h2" title="二级标题">H2</button>
+        <button type="button" class="fb-btn fb-txt" data-act="quote" title="引用">”</button>
+      </div>
+
+      <!-- Sticky floating table toolbar when active table top scrolls out of viewport -->
+      <div id="table-tools-float" class="mf-table-tools mf-table-tools-float hidden" contenteditable="false" role="toolbar" aria-label="表格快捷工具栏"></div>
+
+      <div id="welcome">
+        <div class="welcome-card">
+          <div class="logo" aria-hidden="true">
+            <svg class="logo-svg" viewBox="0 0 88 88" fill="none">
+              <defs>
+                <linearGradient id="tm-logo-tile" x1="44" y1="4" x2="44" y2="84" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#fcfdff"/>
+                  <stop offset="100%" stop-color="#f4f7fc"/>
+                </linearGradient>
+              </defs>
+              <rect x="4" y="4" width="80" height="80" rx="21" fill="url(#tm-logo-tile)" stroke="#dae2ee" stroke-width="1.2"/>
+              <path d="M20.8 38.18 L38.54 43.44 Q41.8 44.4 41.8 47.8 L41.8 65.0 Q41.8 68.4 38.54 67.44 L20.8 62.18 Q17.5 61.2 17.5 57.8 L17.5 40.6 Q17.5 37.2 20.8 38.18 Z" fill="#c4dbfa"/>
+              <path d="M49.46 43.44 L67.2 38.18 Q70.5 37.2 70.5 40.6 L70.5 57.8 Q70.5 61.2 67.2 62.18 L49.46 67.44 Q46.2 68.4 46.2 65.0 L46.2 47.8 Q46.2 44.4 49.46 43.44 Z" fill="#5a8be4"/>
+              <path d="M42.44 19.76 Q44 18.2 45.56 19.76 L53.24 27.44 Q54.8 29 53.24 30.56 L45.56 38.24 Q44 39.8 42.44 38.24 L34.76 30.56 Q33.2 29 34.76 27.44 Z" fill="#324e78"/>
+            </svg>
+          </div>
+          <h1>Timaeus</h1>
+          <p class="tagline">静谧、克制的所见即所得 Markdown 阅读与写作空间</p>
+          <div class="welcome-pillars" aria-hidden="true">
+            <span>实时排版渲染</span>
+            <span>无体积上限</span>
+            <span>多窗口独立编辑</span>
+          </div>
+          <div class="welcome-actions">
+            <div class="welcome-actions-main">
+              <button type="button" class="btn primary" data-act="new"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-new"/></svg>新建文档</button>
+              <button type="button" class="btn" data-act="open"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-open"/></svg>打开文件…</button>
+              <button type="button" class="btn" data-act="openFolder"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sidebar"/></svg>打开文件夹…</button>
+            </div>
+            <div class="welcome-actions-sub">
+              <button type="button" class="btn ghost" data-act="demo"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-doc"/></svg>浏览演示文档</button>
+              <button type="button" class="btn ghost" data-act="help"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-help"/></svg>快捷键与操作指南</button>
+            </div>
+          </div>
+          <div id="recent-wrap" class="hidden"><div class="recent-head"><h3>最近打开</h3><button type="button" class="recent-clear" data-act="clearRecent">清空</button></div><ul id="recent-list"></ul></div>
+          <p class="hint">输入 <code># </code>、<code>- [ ] </code>、<code>```js</code>、<code>**粗体**</code> 实时渲染 · 拖放文件即开 · <code>Ctrl+/</code> 切换源码</p>
+        </div>
+      </div>
+
+      <div id="loading" class="hidden" role="status" aria-live="polite" aria-label="文档加载状态">
+        <div class="load-card">
+          <div class="spinner" aria-hidden="true"></div>
+          <div id="load-text">正在打开…</div>
+          <div class="progress" id="load-progress" role="progressbar" aria-label="解析进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="load-bar"></div></div>
+        </div>
+      </div>
+
+      <div id="findbar" class="hidden" role="search" aria-label="文档查找与替换">
+        <div class="find-row">
+          <button type="button" class="tb find-expand" id="btn-find-expand" data-act="toggleReplaceRow" title="展开/收起替换 (Ctrl+H)" aria-label="切换替换栏" aria-expanded="false" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-replace"/></svg></button>
+          <input id="find-input" type="text" placeholder="查找内容…" aria-label="查找内容" spellcheck="false" autocomplete="off">
+          <button type="button" class="tb find-opt" id="btn-find-case" data-act="toggleFindCase" title="区分大小写 (Alt+C)" aria-pressed="false">Aa</button>
+          <button type="button" class="tb find-opt" id="btn-find-word" data-act="toggleFindWord" title="全字匹配 (Alt+W)" aria-pressed="false">Ab</button>
+          <button type="button" class="tb find-opt" id="btn-find-regex" data-act="toggleFindRegex" title="正则表达式 (Alt+R)" aria-pressed="false">.*</button>
+          <span id="find-count" aria-live="polite">0 / 0</span>
+          <button type="button" class="tb" data-act="findPrev" title="上一个 (Shift+F3)" aria-label="上一个匹配"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-up"/></svg></button>
+          <button type="button" class="tb" data-act="findNext" title="下一个 (F3)" aria-label="下一个匹配"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-down"/></svg></button>
+          <button type="button" class="tb" data-act="findClose" title="关闭 (Esc)" aria-label="关闭查找"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+        <div class="find-row replace-row hidden" id="replace-row">
+          <span class="replace-spacer"></span>
+          <input id="replace-input" type="text" placeholder="替换为…" aria-label="替换为" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn mini find-act-btn" id="btn-replace-one" data-act="replaceOne" title="替换当前匹配 (Enter)">替换</button>
+          <button type="button" class="btn mini find-act-btn" id="btn-replace-all" data-act="replaceAll" title="替换全部匹配 (Ctrl+Enter)">全部替换</button>
+        </div>
+      </div>
+
+      <div id="settings" class="hidden" role="dialog" aria-label="设置">
+        <div class="panel-head"><span>偏好设置</span><button type="button" class="tb" data-act="settingsClose" title="关闭设置" aria-label="关闭设置"><svg class="ic" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div>
+        <div class="settings-body">
+          <section class="settings-section" aria-label="编辑与阅读体验">
+            <div class="settings-sub first">编辑与阅读体验</div>
+            <div class="setting-row">
+              <div class="setting-label"><label for="set-font">正文字号</label><output id="fs-val" for="set-font">16px</output></div>
+              <input id="set-font" type="range" min="12" max="32" step="1" aria-label="正文字号">
+            </div>
+            <div class="setting-row">
+              <div class="setting-label"><label for="set-width">内容最大宽度</label><output id="lw-val" for="set-width">860px</output></div>
+              <input id="set-width" type="range" min="560" max="1400" step="20" aria-label="内容宽度">
+            </div>
+            <div class="setting-row">
+              <label class="setting-name" for="set-click">进入编辑方式</label>
+              <select id="set-click"><option value="single">单击直接编辑（Typora 默认）</option><option value="double">双击进入编辑（阅读优先）</option></select>
+            </div>
+            <div class="settings-checks">
+              <label class="chk"><input id="set-autosave" type="checkbox"><span class="chk-label">自动保存（修改本地文档后自动写入磁盘）</span></label>
+              <label class="chk"><input id="set-focus" type="checkbox"><span class="chk-label">专注模式（F8 · 弱化非当前段落）</span></label>
+              <label class="chk"><input id="set-typewriter" type="checkbox"><span class="chk-label">打字机模式（F9 · 光标保持居中）</span></label>
+              <label class="chk"><input id="set-toolbar" type="checkbox"><span class="chk-label">显示顶部工具栏（隐藏时享纯净纸面）</span></label>
+            </div>
+          </section>
+          <section class="settings-section" aria-label="Markdown 扩展">
+            <div class="settings-sub">Markdown 扩展</div>
+            <div class="settings-presets" aria-label="扩展预设">
+              <button type="button" class="btn mini" data-act="extCM" aria-pressed="false">CommonMark</button>
+              <button type="button" class="btn mini" data-act="extGFM" aria-pressed="false">GFM</button>
+              <button type="button" class="btn mini" data-act="extAll" aria-pressed="false">全部</button>
+            </div>
+            <div class="settings-checks">
+              <label class="chk"><input id="set-tables" type="checkbox"><span class="chk-label">表格（GFM）</span></label>
+              <label class="chk"><input id="set-tasks" type="checkbox"><span class="chk-label">任务列表（GFM）</span></label>
+              <label class="chk"><input id="set-strike" type="checkbox"><span class="chk-label">删除线 ~~（GFM）</span></label>
+              <label class="chk"><input id="set-autolink" type="checkbox"><span class="chk-label">裸 URL 自动链接（GFM）</span></label>
+              <label class="chk"><input id="set-mark" type="checkbox"><span class="chk-label">==高亮==</span></label>
+              <label class="chk"><input id="set-footnotes" type="checkbox"><span class="chk-label">脚注 [^1]</span></label>
+              <label class="chk"><input id="set-math" type="checkbox"><span class="chk-label">数学公式（KaTeX）</span></label>
+              <label class="chk"><input id="set-frontmatter" type="checkbox"><span class="chk-label">Front matter（YAML）</span></label>
+              <label class="chk"><input id="set-html" type="checkbox"><span class="chk-label">渲染原始 HTML</span></label>
+            </div>
+          </section>
+          <section class="settings-section" aria-label="安全与主题">
+            <div class="settings-sub">安全与主题</div>
+            <label class="chk" id="sanitize-row"><input id="set-sanitize" type="checkbox"><span class="chk-label">净化原始 HTML</span></label>
+            <p class="settings-note" id="sanitize-note">仅在渲染原始 HTML 时生效，建议保持开启。</p>
+            <div class="setting-row theme-row">
+              <label class="setting-name" for="set-theme">主题</label>
+              <select id="set-theme"><option value="light">浅色</option><option value="dark">深色</option><option value="sepia">护眼</option><option value="paper">学术纸面</option><option value="terminal">终端</option><option value="newsprint">报纸</option><option value="pastel">柔彩</option><option value="nord">冷灰</option><option value="ink">高对比</option><optgroup label="Typora 导入" id="theme-optgroup-typora"></optgroup></select>
+            </div>
+          </section>
+          <div class="settings-foot"><button type="button" class="btn" data-act="help"><svg class="ic" viewBox="0 0 24 24"><use href="#i-help"/></svg>操作与快捷键</button><button type="button" class="btn" data-act="settingsReset"><svg class="ic" viewBox="0 0 24 24"><use href="#i-undo"/></svg>恢复默认</button></div>
+        </div>
+      </div>
+
+      <!-- Typora-style Word Count Popover -->
+      <div id="stats-popover" class="stats-popover hidden" role="dialog" aria-label="文档统计">
+        <div class="stats-head">文档统计</div>
+        <div class="stats-row"><span>预计阅读</span><strong id="pop-read">0 分钟</strong></div>
+        <div class="stats-row"><span>词数（中英混合）</span><strong id="pop-words">0</strong></div>
+        <div class="stats-row"><span>字符数</span><strong id="pop-chars">0</strong></div>
+        <div class="stats-row"><span>总行数</span><strong id="pop-lines">0</strong></div>
+        <div class="stats-row"><span>Markdown 区块</span><strong id="pop-blocks">0</strong></div>
+        <div class="stats-row stats-perf"><span>当前渲染节点</span><strong id="pop-dom">0</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <footer id="statusbar">
+    <button type="button" class="st-btn" id="st-btn-sidebar" data-act="outline" title="显示 / 隐藏侧边栏 (Ctrl+\)" aria-label="切换侧边栏"><svg class="ic" viewBox="0 0 24 24"><use href="#i-sidebar"/></svg></button>
+    <button type="button" class="st-btn" id="st-btn-source" data-act="source" title="启用 / 退出源代码模式 (Ctrl+/)" aria-label="切换源代码模式"><svg class="ic" viewBox="0 0 24 24"><use href="#i-source"/></svg></button>
+    <button type="button" class="st-btn" id="st-btn-focus" data-act="toggleFocus" title="专注模式 (F8)" aria-label="专注模式"><svg class="ic" viewBox="0 0 24 24"><use href="#i-focus"/></svg></button>
+    <button type="button" class="st-btn" id="st-btn-tw" data-act="toggleTypewriter" title="打字机模式 (F9)" aria-label="打字机模式"><svg class="ic" viewBox="0 0 24 24"><use href="#i-typewriter"/></svg></button>
+    <button type="button" class="st-btn st-txt-btn" id="st-btn-tb" data-act="toggleToolbar" title="显示 / 隐藏顶部工具栏">工具栏</button>
+    <button type="button" class="st-btn" id="st-btn-help" data-act="help" title="操作指南与快捷键 (F1 / Ctrl+?)" aria-label="操作指南与快捷键"><svg class="ic" viewBox="0 0 24 24"><use href="#i-help"/></svg></button>
+    <span class="st-divider"></span>
+    <span id="st-file" class="st-left">未命名.md</span>
+    <span id="st-path" class="st-path muted"></span>
+    <span class="tb-spacer"></span>
+    <span id="st-mode" class="st-item">实时</span>
+    <span id="st-blocks" class="st-item st-subtle">0 块</span>
+    <span id="st-chars" class="st-item st-subtle">0 字符</span>
+    <button type="button" class="st-stats-trigger" id="st-stats-btn" data-act="toggleStats" title="查看详细字数与性能统计">
+      <span id="st-words" class="st-item">0 词</span>
+      <span class="st-dot">·</span>
+      <span id="st-read" class="st-item">0 分钟</span>
+    </button>
+    <span id="st-scroll" class="st-item">0%</span>
+  </footer>
+</div>
+
+<!-- Typora-style Right-click Context Menu -->
+<div id="ctx-menu" class="ctx-menu hidden" role="menu" aria-label="编辑菜单">
+  <div class="ctx-inline-row">
+    <button type="button" class="ctx-icon-btn" data-act="bold" title="加粗 (Ctrl+B)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-bold"/></svg></button>
+    <button type="button" class="ctx-icon-btn" data-act="italic" title="斜体 (Ctrl+I)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-italic"/></svg></button>
+    <button type="button" class="ctx-icon-btn" data-act="underline" title="下划线 (Ctrl+U)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-underline"/></svg></button>
+    <button type="button" class="ctx-icon-btn" data-act="strike" title="删除线"><svg class="ic" viewBox="0 0 24 24"><use href="#i-strike"/></svg></button>
+    <button type="button" class="ctx-icon-btn" data-act="code" title="行内代码"><svg class="ic" viewBox="0 0 24 24"><use href="#i-code"/></svg></button>
+    <button type="button" class="ctx-icon-btn" data-act="mark" title="高亮"><svg class="ic" viewBox="0 0 24 24"><use href="#i-mark"/></svg></button>
+    <button type="button" class="ctx-icon-btn" data-act="link" title="超链接 (Ctrl+K)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-link"/></svg></button>
+    <button type="button" class="ctx-icon-btn" data-act="footnote" title="脚注引用 (Ctrl+Shift+F)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-footnote"/></svg></button>
+  </div>
+  <div id="ctx-table-section" class="ctx-table-section hidden">
+    <div class="menu-divider"></div>
+    <div class="menu-caption ctx-tbl-head"><span>表格编辑</span><span id="ctx-tbl-dim" class="ctx-tbl-dim"></span></div>
+    <div class="ctx-tbl-align-row" role="group" aria-label="列对齐方式">
+      <button type="button" class="ctx-tbl-chip" data-act="tbl:alignLeft" data-ctx-tbl="alignLeft" title="左对齐">居左</button>
+      <button type="button" class="ctx-tbl-chip" data-act="tbl:alignCenter" data-ctx-tbl="alignCenter" title="居中对齐">居中</button>
+      <button type="button" class="ctx-tbl-chip" data-act="tbl:alignRight" data-ctx-tbl="alignRight" title="右对齐">居右</button>
+    </div>
+    <button type="button" class="menu-item" data-act="tbl:rowAbove" data-ctx-tbl="rowAbove"><span>在上方插入行</span></button>
+    <button type="button" class="menu-item" data-act="tbl:rowBelow" data-ctx-tbl="rowBelow"><span>在下方插入行</span><kbd>Ctrl Enter</kbd></button>
+    <button type="button" class="menu-item" data-act="tbl:colLeft" data-ctx-tbl="colLeft"><span>在左侧插入列</span></button>
+    <button type="button" class="menu-item" data-act="tbl:colRight" data-ctx-tbl="colRight"><span>在右侧插入列</span></button>
+    <button type="button" class="menu-item ctx-danger" data-act="tbl:rowDel" data-ctx-tbl="rowDel"><span>删除当前行</span></button>
+    <button type="button" class="menu-item ctx-danger" data-act="tbl:colDel" data-ctx-tbl="colDel"><span>删除当前列</span></button>
+  </div>
+  <div class="menu-divider"></div>
+  <button type="button" class="menu-item" data-act="ctxCut"><span>剪切</span><kbd>Ctrl X</kbd></button>
+  <button type="button" class="menu-item" data-act="ctxCopy"><span>复制</span><kbd>Ctrl C</kbd></button>
+  <button type="button" class="menu-item" data-act="copyMarkdown"><span>复制为 Markdown</span><kbd>Ctrl Shift C</kbd></button>
+  <button type="button" class="menu-item" data-act="ctxPaste"><span>粘贴</span><kbd>Ctrl V</kbd></button>
+  <button type="button" class="menu-item" data-act="pastePlain"><span>粘贴为纯文本</span><kbd>Ctrl Shift V</kbd></button>
+  <div id="ctx-block-section">
+    <div class="menu-divider"></div>
+    <button type="button" class="menu-item" data-act="h1"><span class="menu-h">H1</span><span>一级标题</span><kbd>Ctrl 1</kbd></button>
+    <button type="button" class="menu-item" data-act="h2"><span class="menu-h">H2</span><span>二级标题</span><kbd>Ctrl 2</kbd></button>
+    <button type="button" class="menu-item" data-act="h3"><span class="menu-h">H3</span><span>三级标题</span><kbd>Ctrl 3</kbd></button>
+    <button type="button" class="menu-item" data-act="paragraph"><span>普通段落</span></button>
+    <div class="menu-divider"></div>
+    <button type="button" class="menu-item" data-act="tasklist"><span>任务列表</span></button>
+    <button type="button" class="menu-item" data-act="table"><span>插入表格</span><kbd>Ctrl T</kbd></button>
+    <button type="button" class="menu-item" data-act="codeblock"><span>插入代码块</span><kbd>Ctrl Shift K</kbd></button>
+    <button type="button" class="menu-item" data-act="mathblock"><span>插入数学公式块</span><kbd>Ctrl Shift M</kbd></button>
+  </div>
+  <button type="button" class="menu-item" data-act="insertLocalImage"><span>插入本地图片…</span></button>
+  <div class="menu-divider"></div>
+  <button type="button" class="menu-item" data-act="revealInFolder"><span>在文件夹中显示</span></button>
+  <button type="button" class="menu-item" data-act="help"><span>操作指南与快捷键…</span><kbd>F1</kbd></button>
+</div>
+
+<!-- In-app Operations & Keyboard Shortcuts Reference Modal -->
+<div id="help-modal" class="modal-layer help-layer hidden">
+  <section class="help-card" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="help-head">
+      <div class="help-title-wrap">
+        <svg class="ic help-title-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-help"/></svg>
+        <div>
+          <h2 id="help-title">操作指南与快捷键</h2>
+          <p class="help-sub">支持关键词实时检索 · 按 <kbd>F1</kbd> 或 <kbd>Ctrl</kbd>+<kbd>?</kbd> 随时唤出，<kbd>Esc</kbd> 关闭</p>
+        </div>
+      </div>
+      <div class="help-head-right">
+        <div class="help-search-box">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="help-filter" type="text" placeholder="搜索快捷键、语法或操作…" spellcheck="false" autocomplete="off" aria-label="搜索操作指南与快捷键">
+        </div>
+        <button type="button" class="tb help-close" data-act="helpClose" title="关闭 (Esc)" aria-label="关闭操作指南"><svg class="ic" viewBox="0 0 24 24"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="help-tabs" role="tablist" aria-label="指南分类">
+      <button type="button" class="help-tab active" data-help-cat="all" role="tab" aria-selected="true">全部一览</button>
+      <button type="button" class="help-tab" data-help-cat="shortcuts" role="tab" aria-selected="false">键盘快捷键</button>
+      <button type="button" class="help-tab" data-help-cat="syntax" role="tab" aria-selected="false">实时语法触发</button>
+      <button type="button" class="help-tab" data-help-cat="tips" role="tab" aria-selected="false">交互与鼠标技巧</button>
+    </div>
+    <div id="help-body" class="help-body"></div>
+  </section>
+</div>
+
+<div id="modal" class="modal-layer hidden">
+  <section class="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-message" data-tone="neutral">
+    <div class="modal-body">
+      <div class="modal-head">
+        <div id="modal-badge" class="modal-badge" aria-hidden="true"></div>
+        <div class="modal-copy">
+          <h2 id="modal-title"></h2>
+          <p id="modal-message"></p>
+          <p id="modal-detail" class="modal-detail"></p>
+        </div>
+      </div>
+      <input id="modal-input" type="text" class="modal-input hidden" spellcheck="false" autocomplete="off">
+    </div>
+    <div id="modal-actions" class="modal-actions"></div>
+  </section>
+</div>
+<div id="toast" class="hidden" role="status" aria-live="polite"></div>
+
+<script src="node_modules/katex/dist/katex.min.js"></script>
+<script src="js/lexer.js"></script>
+<script src="js/inline.js"></script>
+<script src="js/highlighter.js"></script>
+<script src="js/render.js"></script>
+<script src="js/virtualizer.js"></script>
+<script src="js/serializer.js"></script>
+<script src="js/editor.js"></script>
+<script src="js/platform.js"></script>
+<script src="js/typora-themes.js"></script>
+<script src="node_modules/mermaid/dist/mermaid.min.js"></script>
+<script src="js/find-replace.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

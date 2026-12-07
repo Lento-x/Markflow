@@ -5,7 +5,7 @@ node_modules/
 release/
 
 # Generated stress fixtures (recreate with: npm run bench)
-markflow/test/fixtures/stress-*.md
+Timaeus/test/fixtures/stress-*.md
 
 # Logs
 *.log

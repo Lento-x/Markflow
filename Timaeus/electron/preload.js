@@ -1,0 +1,36 @@
+/* Timaeus - preload: the only bridge between renderer and Node/Electron. */
+'use strict';
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('markflow', {
+  isElectron: true,
+  open: (defaultPath, opts) => ipcRenderer.invoke('doc:open', opts ? Object.assign({ defaultPath }, opts) : defaultPath),
+  read: (p) => ipcRenderer.invoke('doc:read', p),
+  save: (p, text, expectedMtime, force) => ipcRenderer.invoke('doc:save', { path: p, text, expectedMtime, force }),
+  saveAs: (defaultName, text, defaultPath) => ipcRenderer.invoke('doc:saveAs', { defaultName, text, defaultPath }),
+  export: (defaultName, text, filters) => ipcRenderer.invoke('doc:export', { defaultName, text, filters }),
+  print: (html, title) => ipcRenderer.invoke('doc:print', { html, title }),
+  pdf: (html, title, defaultName) => ipcRenderer.invoke('doc:pdf', { html, title, defaultName }),
+  stat: (p) => ipcRenderer.invoke('doc:stat', p),
+  recent: () => ipcRenderer.invoke('recent:get'),
+  clearRecent: () => ipcRenderer.invoke('recent:clear'),
+  setTitle: (t) => ipcRenderer.invoke('win:title', t),
+  setWindowFile: (info) => ipcRenderer.invoke('win:setFile', info),
+  setThemeBg: (color) => ipcRenderer.invoke('win:themeBg', color),
+  focusWindowByFile: (p) => ipcRenderer.invoke('win:focusFile', p),
+  newWindow: (opts) => ipcRenderer.invoke('win:new', opts),
+  openInWindows: (paths, forceNewWindow) => ipcRenderer.invoke('win:openPaths', { paths, forceNewWindow: !!forceNewWindow }),
+  closeWindow: () => ipcRenderer.invoke('win:close'),
+  windowCount: () => ipcRenderer.invoke('win:count'),
+  info: () => ipcRenderer.invoke('app:info'),
+  openExternal: (u) => ipcRenderer.invoke('shell:open', u),
+  revealInFolder: (p) => ipcRenderer.invoke('shell:reveal', p),
+  typoraRaw: () => ipcRenderer.invoke('typora:raw'),
+  openFolder: (defaultPath) => ipcRenderer.invoke('folder:open', defaultPath),
+  listFolder: (dirPath) => ipcRenderer.invoke('folder:list', dirPath),
+  saveImage: (docPath, dataBase64, ext) => ipcRenderer.invoke('doc:saveImage', { docPath, dataBase64, ext }),
+  pickImage: (docPath) => ipcRenderer.invoke('doc:pickImage', docPath),
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (_) { return ''; } },
+  onMenu: (cb) => { const h = (e, a) => cb(a); ipcRenderer.on('menu:action', h); return () => ipcRenderer.removeListener('menu:action', h); },
+  onOpenPath: (cb) => { const h = (e, p) => cb(p); ipcRenderer.on('open-path', h); return () => ipcRenderer.removeListener('open-path', h); }
+});
