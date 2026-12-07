@@ -601,6 +601,217 @@ async function runSmoke() {
     crossFromFn.text.indexOf('第二段') >= 0,
     { down: crossDown.text.length, multi: crossMulti.text.length, up: crossUp.text.length, dirty: crossDirty.text.length, fromLink: crossFromLink.text.length, fromFn: crossFromFn.text.length });
 
+  async function paragraphPoint(label, edge) {
+    return run(`(() => {
+      const p = Array.from(document.querySelectorAll('#write .mf-p')).find(p => p.textContent.startsWith(${JSON.stringify(label)}));
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      const edge = ${JSON.stringify(edge)};
+      const node = edge === 'end' ? nodes[nodes.length - 1] : nodes[0];
+      const offset = edge === 'end' ? node.length : edge;
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.collapse(true);
+      const rect = range.getBoundingClientRect();
+      const adjust = edge === 'end' ? 2 : (offset === 0 ? -1 : 0);
+      return { x: Math.round(rect.left + adjust), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+  }
+  async function clickParagraph(label, edge, modifiers) {
+    const pt = await paragraphPoint(label, edge);
+    await sendMouseClick(pt.x, pt.y, modifiers);
+  }
+  const docSelectionState = () => run(`(() => {
+    const a = window.__app, e = a.editor, s = getSelection();
+    return { bounds: e.getDocSelectionBounds(), anchor: e._selAnchor, editing: e.editing,
+      collapsed: s.isCollapsed, text: s.toString().slice(0, 90), nodes: a.virt.nodes.size };
+  })()`);
+  const readClipboardText = () => clipboard.readText().replace(/\r\n/g, '\n');
+  const previousClipboardText = clipboard.readText(), previousClipboardHtml = clipboard.readHTML();
+  try {
+    const shiftMd = 'Alpha start\n\nBravo anchor\n\nCharlie middle\n\nDelta final\n';
+    await run(`window.__app.settings.clickMode = "single"; window.__app.openText(${JSON.stringify(shiftMd)}, "shift-click.md", null)`);
+    await clickParagraph('Bravo', 6);
+    const originalAnchor = await docSelectionState();
+    await clickParagraph('Bravo', 'end', ['shift']);
+    const withinBlock = await docSelectionState();
+    await clickParagraph('Charlie', 'end', ['shift']);
+    const forward = await docSelectionState();
+    win.webContents.copy();
+    await wait(60);
+    const forwardCopy = readClipboardText();
+    await clickParagraph('Delta', 'end', ['shift']);
+    const expanded = await docSelectionState();
+    await clickParagraph('Charlie', 'end', ['shift']);
+    const shrunk = await docSelectionState();
+    await clickParagraph('Alpha', 0, ['shift']);
+    const reversed = await docSelectionState();
+    win.webContents.copy();
+    await wait(60);
+    const reverseCopy = readClipboardText();
+    rec('real Shift+Click preserves rich single-block selection and extends, shrinks and reverses a cross-block selection',
+      originalAnchor.editing >= 0 && withinBlock.editing === originalAnchor.editing && withinBlock.text === 'anchor' &&
+      !forward.collapsed && forward.editing === -1 && forwardCopy === 'anchor\n\nCharlie middle' &&
+      expanded.bounds?.end.blockIdx > forward.bounds?.end.blockIdx &&
+      shrunk.bounds?.end.blockIdx === forward.bounds?.end.blockIdx &&
+      !reversed.collapsed && reversed.editing === -1 && reversed.bounds?.reversed &&
+      reverseCopy === 'Alpha start\n\nBravo ',
+      { originalAnchor, withinBlock, forward, expanded, shrunk, reversed, forwardCopy, reverseCopy });
+
+    const filler = ' A belief asks for reasons, and our reasons in turn invite new questions about what we know.'.repeat(6);
+    const book = [];
+    const paragraphIndex = [];
+    const label = n => 'P' + String(n).padStart(4, '0') + ':';
+    for (let n = 1; n <= 660; n++) {
+      if (n % 25 === 0) {
+        book.push(
+          { md: '## Chapter ' + n, plain: 'Chapter ' + n },
+          { md: '> **Question:** What makes a belief justified?', plain: 'Question: What makes a belief justified?' },
+          { md: '- **Testimony**\n- [x] Evidence', plain: 'Testimony\nEvidence' },
+          { md: '```js\nconst evidence = true;\n```', plain: 'const evidence = true;' },
+          { md: '| Claim | Reason |\n|---|---|\n| true | _test_ |', plain: 'Claim\tReason\ntrue\ttest' },
+          { md: '$$\nx^2 + y^2\n$$', plain: 'x^2 + y^2' }
+        );
+      }
+      paragraphIndex[n] = book.length;
+      book.push({
+        md: label(n) + ' The **argument** and its *premises*.' + filler,
+        plain: label(n) + ' The argument and its premises.' + filler
+      });
+    }
+    const markdownThrough = n => book.slice(0, paragraphIndex[n] + 1).map(({ md }) => md + '\n').join('\n\n');
+    const plainThrough = n => book.slice(0, paragraphIndex[n] + 1).map(({ plain }) => plain).join('\n\n');
+    const bookMd = markdownThrough(660);
+    const bookBlocks = await run(`(async () => {
+      const a = window.__app;
+      await a.openText(${JSON.stringify(bookMd)}, 'long-selection.md', null);
+      return { total: a.blocks.length, mounted: a.virt.nodes.size };
+    })()`);
+    async function scrollToParagraph(n) {
+      await run(`(() => {
+        const a = window.__app;
+        const idx = a.blocks.findIndex(b => b.type === 'paragraph' && MF.blockText(a.li, b).startsWith(${JSON.stringify(label(n))}));
+        a.virt.scrollToIndex(idx, 'start');
+      })()`);
+      await wait(70);
+    }
+    await clickParagraph(label(1), 7);
+    const bookAnchor = await docSelectionState();
+    const bar = await run(`(() => {
+      const el = window.__app.dom.scroller, r = el.getBoundingClientRect();
+      return { x: Math.floor(r.right - 3), y: Math.round(r.top + 7),
+        farY: Math.round(r.top + r.height * 0.62), width: el.offsetWidth - el.clientWidth };
+    })()`);
+    await sendMouseDrag(bar.x, bar.y, bar.x, bar.farY, false);
+    const scrollbarMoved = await run('window.__app.dom.scroller.scrollTop > 10000 && !window.__app.editor.mouseSelecting');
+    await scrollToParagraph(400);
+    const anchorRecycled = await run('!window.__app.virt.nodes.has(0)');
+    await clickParagraph(label(400), 'end', ['shift']);
+    const bookSelected = await docSelectionState();
+    await scrollToParagraph(200);
+    const bookMiddle = await docSelectionState();
+    const expectedBookText = plainThrough(400).slice(7);
+    const expectedBookMd = markdownThrough(400).slice(7);
+    clipboard.clear();
+    win.webContents.copy();
+    await wait(100);
+    const copiedBook = readClipboardText();
+    const copiedBookHtml = clipboard.readHTML();
+    rec('scrollbar drag preserves the anchor and Shift+Click selects 400 paragraphs across recycled blocks',
+      Buffer.byteLength(bookMd) > 300000 && bookBlocks.total > 600 && bookBlocks.mounted < 80 &&
+      bar.width > 0 && scrollbarMoved && bookAnchor.anchor?.charOffset === 7 && anchorRecycled &&
+      !bookSelected.collapsed && bookSelected.editing === -1 && bookSelected.nodes < 80 &&
+      !bookMiddle.collapsed && bookMiddle.nodes < 80 && copiedBook === expectedBookText &&
+      copiedBookHtml.includes('<pre><code>const evidence = true;') && !copiedBookHtml.includes('mf-code-bar'),
+      { bookBlocks, bar, scrollbarMoved, bookAnchor, anchorRecycled, bookSelected, bookMiddle,
+        plainLen: copiedBook.length, expectedLen: expectedBookText.length, firstDifference: [...expectedBookText].findIndex((c, i) => c !== copiedBook[i]) });
+
+    await scrollToParagraph(640);
+    const bookOffscreen = await docSelectionState();
+    clipboard.clear();
+    await sendKey('C', ['control']);
+    await wait(100);
+    const copiedOffscreen = readClipboardText();
+    await sendKey('X', ['control']);
+    await wait(100);
+    const cutOffscreen = await run('window.__app.serialize()');
+    rec('offscreen Ctrl+X deletes across recycled blocks and keeps the unselected prefix and suffix',
+      cutOffscreen === 'P0001: \n' + bookMd.slice(expectedBookMd.length + 7) && readClipboardText() === expectedBookText,
+      { remainingLength: cutOffscreen.length, prefix: cutOffscreen.slice(0, 80) });
+    await run('window.__app.newFile()');
+    await wait(75);
+    win.webContents.paste();
+    await wait(160);
+    const pastedBook = await run('window.__app.serialize()');
+    rec('offscreen Ctrl+C preserves the entire clipboard payload and native Paste restores Markdown in a new file',
+      bookOffscreen.collapsed && bookOffscreen.bounds?.start.blockIdx === 0 &&
+      copiedOffscreen === expectedBookText && pastedBook === expectedBookMd,
+      { bookOffscreen, copiedLength: copiedOffscreen.length, pastedLength: pastedBook.length,
+        expectedLength: expectedBookMd.length, firstDifference: [...expectedBookMd].findIndex((c, i) => c !== pastedBook[i]) });
+
+    await run(`window.__app.openText(${JSON.stringify(bookMd)}, 'long-drag.md', null)`);
+    const dragStart = await paragraphPoint(label(1), 0);
+    win.webContents.sendInputEvent({ type: 'mouseDown', ...dragStart, button: 'left', clickCount: 1 });
+    await wait(25);
+    win.webContents.sendInputEvent({ type: 'mouseWheel', ...dragStart, deltaY: -41000, deltaX: 0, modifiers: ['leftButtonDown'] });
+    await wait(180);
+    const wheelDrag = await docSelectionState();
+    await scrollToParagraph(300);
+    const dragTail = await paragraphPoint(label(300), 'end');
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...dragTail, modifiers: ['leftButtonDown'] });
+    await wait(30);
+    win.webContents.sendInputEvent({ type: 'mouseUp', ...dragTail, button: 'left', clickCount: 1 });
+    await wait(60);
+    const dragSelection = await docSelectionState();
+    clipboard.clear();
+    win.webContents.copy();
+    await wait(80);
+    const dragCopy = readClipboardText();
+    win.focus();
+    win.webContents.focus();
+    await sendKey('C', ['control', 'shift']);
+    await wait(80);
+    const dragMarkdown = readClipboardText();
+    rec('held left-button wheel drag crosses virtual windows and copies complete text and Markdown',
+      wheelDrag.bounds?.end.blockIdx > 120 && dragSelection.bounds?.end.blockIdx > 120 &&
+      !dragSelection.collapsed && dragSelection.editing === -1 && dragSelection.nodes < 80 &&
+      dragCopy === plainThrough(300) && dragMarkdown === markdownThrough(300),
+      { wheelDrag, dragSelection, plainLength: dragCopy.length, markdownLength: dragMarkdown.length });
+
+    await run('window.__app.setMode("source")');
+    await sendKey('A', ['control']);
+    const sourceSelection = await docSelectionState();
+    clipboard.clear();
+    win.webContents.cut();
+    await wait(100);
+    const sourceCut = readClipboardText();
+    const sourceAfterCut = await run('window.__app.serialize()');
+    await run('window.__app.editor.commit(false); window.__app.undo()');
+    const sourceAfterUndo = await run('window.__app.serialize()');
+    rec('source-mode Ctrl+A cuts the full virtual document and document undo restores the exact source',
+      sourceSelection.bounds?.start.blockIdx === 0 && sourceSelection.nodes < 80 &&
+      sourceCut === bookMd && sourceAfterCut === '' && sourceAfterUndo === bookMd,
+      { sourceSelection, cutLength: sourceCut.length, restoredLength: sourceAfterUndo.length });
+    await run('window.__app.setMode("live")');
+
+    const replaceMd = 'beforeLEFT\n\ncenter\n\nRIGHTafter\n';
+    const pasteMd = '## Pasted\n\n\n\n**body**\n\n> End';
+    await run(`window.__app.openText(${JSON.stringify(replaceMd)}, 'replace-selection.md', null)`);
+    await clickParagraph('beforeLEFT', 6);
+    await clickParagraph('RIGHTafter', 5, ['shift']);
+    clipboard.writeText(pasteMd);
+    win.webContents.paste();
+    await wait(75);
+    const replaced = await run('window.__app.serialize()');
+    rec('native Paste replaces a cross-block selection and preserves internal blank lines',
+      replaced === 'before\n\n' + pasteMd + '\n\nafter\n', replaced);
+  } finally {
+    if (previousClipboardHtml) clipboard.write({ text: previousClipboardText, html: previousClipboardHtml });
+    else if (previousClipboardText) clipboard.writeText(previousClipboardText);
+    else clipboard.clear();
+  }
+
   // Footnote reference: unescaped [] typing, live [^6], editable [^ / ] delimiters, toolbar button & Ctrl+Click jump
   const liveMdExpr = '(window.__app.editor.syncMarkerState(), MF.viewToMarkdown(window.__app.editor.activeView(), {hadNewline:true}).trim())';
   await run('window.__app.openText("测试正文"+String.fromCharCode(10),"fn-literal.md",null)');
@@ -1398,6 +1609,24 @@ async function runSmoke() {
 
   const largeSplit = await run('(async()=>{var a=window.__app;await a.openText(' + JSON.stringify(makeDoc(5 * 1048576)) + ',"big5m.md",null);var pIdx=a.blocks.findIndex(b=>b.type==="paragraph");a.editor.enter(pIdx,{atStart:false});var t0=performance.now();a.editor.activeView().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));var dt=performance.now()-t0;var nodes=a.virt.domNodes();a.editor.commit(false);return {dt,nodes,blocks:a.blocks.length};})()');
   rec('5MB live Enter paragraph split stays < 80ms and keeps DOM tiny', largeSplit.dt < 80 && largeSplit.nodes < 80, largeSplit);
+  const largeClipboard = await run(`(async () => {
+    const a = window.__app, editor = a.editor;
+    editor.selectDocument();
+    const payload = editor.extractDocSelectionPayload();
+    const exact = payload.markdown === a.serialize();
+    const beforeNodes = a.virt.nodes.size;
+    await a.openText('', 'large-clipboard-target.md', null);
+    a.editor.enter(0, { atStart: true });
+    a.editor.pasteMarkdownBlocks(payload.markdown);
+    return { exact, textLength: payload.text.length, mdLength: payload.markdown.length,
+      htmlLength: payload.html.length, beforeNodes, pastedNodes: a.virt.nodes.size,
+      pastedExact: a.serialize() === payload.markdown };
+  })()`);
+  rec('5MB selection omits HTML but retains complete Markdown and can be inserted as virtual blocks',
+    largeClipboard.exact && largeClipboard.textLength > 3 * 1048576 &&
+    largeClipboard.mdLength >= 5 * 1048576 && largeClipboard.htmlLength === 0 &&
+    largeClipboard.beforeNodes < 80 && largeClipboard.pastedNodes < 80 && largeClipboard.pastedExact,
+    largeClipboard);
   await run('window.__app.openDemo()'); await wait(200);
 
   const failed = results.filter(r => !r.ok);

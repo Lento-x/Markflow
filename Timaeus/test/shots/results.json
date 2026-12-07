@@ -1,5 +1,5 @@
 {
-  "pass": 128,
+  "pass": 136,
   "fail": 0,
   "results": [
     {
@@ -98,7 +98,7 @@
         "blocks": 31175,
         "nodes": 28,
         "roundTrip": true,
-        "openMs": 34
+        "openMs": 36
       }
     },
     {
@@ -113,7 +113,7 @@
       "name": "1MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 34
+        "openMs": 36
       }
     },
     {
@@ -122,7 +122,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 31,
+        "scrollMs": 36,
         "pct": 100
       }
     },
@@ -134,7 +134,7 @@
         "blocks": 155871,
         "nodes": 28,
         "roundTrip": true,
-        "openMs": 130
+        "openMs": 119
       }
     },
     {
@@ -149,7 +149,7 @@
       "name": "5MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 130
+        "openMs": 119
       }
     },
     {
@@ -158,7 +158,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 34,
+        "scrollMs": 32,
         "pct": 100
       }
     },
@@ -170,7 +170,7 @@
         "blocks": 311741,
         "nodes": 28,
         "roundTrip": true,
-        "openMs": 259
+        "openMs": 249
       }
     },
     {
@@ -185,7 +185,7 @@
       "name": "10MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 259
+        "openMs": 249
       }
     },
     {
@@ -194,7 +194,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 35,
+        "scrollMs": 39,
         "pct": 100
       }
     },
@@ -1366,8 +1366,8 @@
       "name": "CLI argument parser collects multiple Markdown files and deduplicates",
       "ok": true,
       "detail": [
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-at0KGK\\alpha.md",
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-at0KGK\\beta.md"
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-i5pYXY\\alpha.md",
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-i5pYXY\\beta.md"
       ]
     },
     {
@@ -1439,6 +1439,350 @@
         "fromLink": 19,
         "fromFn": 13
       }
+    },
+    {
+      "name": "real Shift+Click preserves rich single-block selection and extends, shrinks and reverses a cross-block selection",
+      "ok": true,
+      "detail": {
+        "originalAnchor": {
+          "bounds": null,
+          "anchor": {
+            "blockIdx": 2,
+            "blockId": 500619,
+            "charOffset": 6
+          },
+          "editing": 2,
+          "collapsed": true,
+          "text": "",
+          "nodes": 8
+        },
+        "withinBlock": {
+          "bounds": null,
+          "anchor": {
+            "blockIdx": 2,
+            "blockId": 500619,
+            "charOffset": 6
+          },
+          "editing": 2,
+          "collapsed": false,
+          "text": "anchor",
+          "nodes": 8
+        },
+        "forward": {
+          "bounds": {
+            "start": {
+              "blockIdx": 2,
+              "blockId": 500619,
+              "charOffset": 6
+            },
+            "end": {
+              "blockIdx": 4,
+              "blockId": 500621,
+              "charOffset": 14
+            },
+            "reversed": false
+          },
+          "anchor": {
+            "blockIdx": 2,
+            "blockId": 500619,
+            "charOffset": 6
+          },
+          "editing": -1,
+          "collapsed": false,
+          "text": "anchor\n\nCharlie middle",
+          "nodes": 8
+        },
+        "expanded": {
+          "bounds": {
+            "start": {
+              "blockIdx": 2,
+              "blockId": 500619,
+              "charOffset": 6
+            },
+            "end": {
+              "blockIdx": 6,
+              "blockId": 500623,
+              "charOffset": 11
+            },
+            "reversed": false
+          },
+          "anchor": {
+            "blockIdx": 2,
+            "blockId": 500619,
+            "charOffset": 6
+          },
+          "editing": -1,
+          "collapsed": false,
+          "text": "anchor\n\nCharlie middle\n\nDelta final",
+          "nodes": 8
+        },
+        "shrunk": {
+          "bounds": {
+            "start": {
+              "blockIdx": 2,
+              "blockId": 500619,
+              "charOffset": 6
+            },
+            "end": {
+              "blockIdx": 4,
+              "blockId": 500621,
+              "charOffset": 14
+            },
+            "reversed": false
+          },
+          "anchor": {
+            "blockIdx": 2,
+            "blockId": 500619,
+            "charOffset": 6
+          },
+          "editing": -1,
+          "collapsed": false,
+          "text": "anchor\n\nCharlie middle",
+          "nodes": 8
+        },
+        "reversed": {
+          "bounds": {
+            "start": {
+              "blockIdx": 0,
+              "blockId": 500617,
+              "charOffset": 0
+            },
+            "end": {
+              "blockIdx": 2,
+              "blockId": 500619,
+              "charOffset": 6
+            },
+            "reversed": true
+          },
+          "anchor": {
+            "blockIdx": 2,
+            "blockId": 500619,
+            "charOffset": 6
+          },
+          "editing": -1,
+          "collapsed": false,
+          "text": "Alpha start\n\nBravo ",
+          "nodes": 8
+        },
+        "forwardCopy": "anchor\n\nCharlie middle",
+        "reverseCopy": "Alpha start\n\nBravo "
+      }
+    },
+    {
+      "name": "scrollbar drag preserves the anchor and Shift+Click selects 400 paragraphs across recycled blocks",
+      "ok": true,
+      "detail": {
+        "bookBlocks": {
+          "total": 3262,
+          "mounted": 21
+        },
+        "bar": {
+          "x": 1184,
+          "y": 51,
+          "farY": 469,
+          "width": 9
+        },
+        "scrollbarMoved": true,
+        "bookAnchor": {
+          "bounds": null,
+          "anchor": {
+            "blockIdx": 0,
+            "blockId": 500625,
+            "charOffset": 7
+          },
+          "editing": 0,
+          "collapsed": true,
+          "text": "",
+          "nodes": 21
+        },
+        "anchorRecycled": true,
+        "bookSelected": {
+          "bounds": {
+            "start": {
+              "blockIdx": 0,
+              "blockId": 500625,
+              "charOffset": 7
+            },
+            "end": {
+              "blockIdx": 1980,
+              "blockId": 501615,
+              "charOffset": 589
+            },
+            "reversed": false
+          },
+          "anchor": {
+            "blockIdx": 0,
+            "blockId": 500625,
+            "charOffset": 7
+          },
+          "editing": -1,
+          "collapsed": false,
+          "text": "\nClaim\tReason\ntrue\ttest\n\n\n𝑥\n2\n+\n𝑦\n2\nx \n2\n +y \n2\n \n\n\nP0400: The argument and its premises",
+          "nodes": 31
+        },
+        "bookMiddle": {
+          "bounds": {
+            "start": {
+              "blockIdx": 0,
+              "blockId": 500625,
+              "charOffset": 7
+            },
+            "end": {
+              "blockIdx": 1980,
+              "blockId": 501615,
+              "charOffset": 589
+            },
+            "reversed": false
+          },
+          "anchor": {
+            "blockIdx": 0,
+            "blockId": 500625,
+            "charOffset": 7
+          },
+          "editing": -1,
+          "collapsed": false,
+          "text": "\nClaim\tReason\ntrue\ttest\n\n\n𝑥\n2\n+\n𝑦\n2\nx \n2\n +y \n2\n \n\n\nP0200: The argument and its premises",
+          "nodes": 31
+        },
+        "plainLen": 238532,
+        "expectedLen": 238532,
+        "firstDifference": -1
+      }
+    },
+    {
+      "name": "offscreen Ctrl+X deletes across recycled blocks and keeps the unselected prefix and suffix",
+      "ok": true,
+      "detail": {
+        "remainingLength": 157498,
+        "prefix": "P0001: \n\n\nP0401: The **argument** and its *premises*. A belief asks for reasons,"
+      }
+    },
+    {
+      "name": "offscreen Ctrl+C preserves the entire clipboard payload and native Paste restores Markdown in a new file",
+      "ok": true,
+      "detail": {
+        "bookOffscreen": {
+          "bounds": {
+            "start": {
+              "blockIdx": 0,
+              "blockId": 500625,
+              "charOffset": 7
+            },
+            "end": {
+              "blockIdx": 1980,
+              "blockId": 501615,
+              "charOffset": 589
+            },
+            "reversed": false
+          },
+          "anchor": {
+            "blockIdx": 0,
+            "blockId": 500625,
+            "charOffset": 7
+          },
+          "editing": -1,
+          "collapsed": true,
+          "text": "",
+          "nodes": 31
+        },
+        "copiedLength": 238532,
+        "pastedLength": 242404,
+        "expectedLength": 242404,
+        "firstDifference": -1
+      }
+    },
+    {
+      "name": "held left-button wheel drag crosses virtual windows and copies complete text and Markdown",
+      "ok": true,
+      "detail": {
+        "wheelDrag": {
+          "bounds": {
+            "start": {
+              "blockIdx": 0,
+              "blockId": 507468,
+              "charOffset": 0
+            },
+            "end": {
+              "blockIdx": 676,
+              "blockId": 507806,
+              "charOffset": 556
+            },
+            "reversed": false
+          },
+          "anchor": {
+            "blockIdx": 0,
+            "blockId": 507468,
+            "charOffset": 0
+          },
+          "editing": -1,
+          "collapsed": false,
+          "text": "P0138: The argument and its premises. A belief asks for reasons, and our reasons in turn i",
+          "nodes": 33
+        },
+        "dragSelection": {
+          "bounds": {
+            "start": {
+              "blockIdx": 0,
+              "blockId": 507468,
+              "charOffset": 0
+            },
+            "end": {
+              "blockIdx": 1484,
+              "blockId": 508210,
+              "charOffset": 589
+            },
+            "reversed": false
+          },
+          "anchor": {
+            "blockIdx": 0,
+            "blockId": 507468,
+            "charOffset": 0
+          },
+          "editing": -1,
+          "collapsed": false,
+          "text": "\nClaim\tReason\ntrue\ttest\n\n\n𝑥\n2\n+\n𝑦\n2\nx \n2\n +y \n2\n \n\n\nP0300: The argument and its premises",
+          "nodes": 31
+        },
+        "plainLength": 178903,
+        "markdownLength": 181807
+      }
+    },
+    {
+      "name": "source-mode Ctrl+A cuts the full virtual document and document undo restores the exact source",
+      "ok": true,
+      "detail": {
+        "sourceSelection": {
+          "bounds": {
+            "start": {
+              "blockIdx": 0,
+              "blockId": 507468,
+              "charOffset": 0
+            },
+            "end": {
+              "blockIdx": 3260,
+              "blockId": 509098,
+              "charOffset": null
+            },
+            "reversed": false
+          },
+          "anchor": {
+            "blockIdx": 0,
+            "blockId": 507468,
+            "charOffset": 0
+          },
+          "editing": -1,
+          "collapsed": false,
+          "text": "```js\nconst evidence = true;\n```\n1186\n1187\n1188\n1189\n1190\n| Claim | Reason |\n|---|---|\n| t",
+          "nodes": 36
+        },
+        "cutLength": 399901,
+        "restoredLength": 399901
+      }
+    },
+    {
+      "name": "native Paste replaces a cross-block selection and preserves internal blank lines",
+      "ok": true,
+      "detail": "before\n\n## Pasted\n\n\n\n**body**\n\n> End\n\nafter\n"
     },
     {
       "name": "brackets stay unescaped, live [^6] renders & backspaces char-by-char, and toolbar inserts editable delimiters",
@@ -1908,9 +2252,22 @@
       "name": "5MB live Enter paragraph split stays < 80ms and keeps DOM tiny",
       "ok": true,
       "detail": {
-        "dt": 18.599999994039536,
+        "dt": 32.10000002384186,
         "nodes": 26,
         "blocks": 155873
+      }
+    },
+    {
+      "name": "5MB selection omits HTML but retains complete Markdown and can be inserted as virtual blocks",
+      "ok": true,
+      "detail": {
+        "exact": true,
+        "textLength": 4293508,
+        "mdLength": 5242901,
+        "htmlLength": 0,
+        "beforeNodes": 26,
+        "pastedNodes": 26,
+        "pastedExact": true
       }
     }
   ]

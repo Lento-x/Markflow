@@ -110,11 +110,25 @@
   /* ------------------------------- quotes ------------------------------- */
 
   function renderQuote(li, b, opts, depth) {
-    var lines = MF.blockLinesT(li, b).map(function (l) { return l.replace(/^ {0,3}>[ \t]?/, ''); });
+    var lines = quoteLines(li, b);
     return '<blockquote class="mf-quote">' + renderLines(lines, opts, depth, true) + '</blockquote>';
   }
 
+  function quoteLines(li, b) {
+    return MF.blockLinesT(li, b).map(function (l) { return l.replace(/^ {0,3}>[ \t]?/, ''); });
+  }
+
   /* -------------------------------- lists ------------------------------- */
+
+  function listItemLines(sourceLines, b, item) {
+    var lines = sourceLines.slice(item.start - b.start, item.end - b.start);
+    if (!lines.length) return lines;
+    lines[0] = lines[0].replace(/^ {0,3}(?:[-*+]|\d{1,9}[.)])([ \t]+|$)/, '');
+    for (var k = 1; k < lines.length; k++) lines[k] = dedent(lines[k], b.contentIndent);
+    return lines;
+  }
+
+  var TASK_MARKER = /^(\[[ xX]\])([ \t]+|$)/;
 
   function renderList(li, b, opts, depth) {
     var tag = b.ordered ? 'ol' : 'ul';
@@ -123,19 +137,16 @@
     var sourceLines = MF.blockLinesT(li, b);
 
     for (var n = 0; n < b.items.length; n++) {
-      var it = b.items[n];
-      var lines = [];
-      for (var q = it.start; q < it.end; q++) lines.push(sourceLines[q - b.start] || '');
+      var lines = listItemLines(sourceLines, b, b.items[n]);
       if (!lines.length) continue;
 
-      lines[0] = lines[0].replace(/^ {0,3}(?:[-*+]|\d{1,9}[.)])([ \t]+|$)/, '');
-      for (var k = 1; k < lines.length; k++) lines[k] = dedent(lines[k], b.contentIndent);
-
       var task = '';
-      var tm = (opts && opts.tasks === false) ? null : /^(\[[ xX]\])([ \t]+|$)/.exec(lines[0]);
+      var tm = (opts && opts.tasks === false) ? null : TASK_MARKER.exec(lines[0]);
       if (tm) {
         var done = tm[1].charAt(1).toLowerCase() === 'x';
-        task = '<input type="checkbox" class="mf-task" data-task="1"' + (done ? ' checked' : '') + '>';
+        task = opts && opts.forClipboard
+          ? '<input type="checkbox" disabled' + (done ? ' checked' : '') + '>'
+          : '<input type="checkbox" class="mf-task" data-task="1"' + (done ? ' checked' : '') + '>';
         lines[0] = lines[0].slice(tm[0].length);
       }
       out.push('<li class="mf-li' + (task ? ' mf-li-task' : '') + '">' + task +
@@ -149,19 +160,22 @@
 
   var FENCE_HEAD = /^ {0,3}(?:\x60{3,}|~{3,})/;
 
-  function renderCode(li, b) {
+  function codeBody(li, b) {
     var lines = MF.blockLinesT(li, b);
-    var body;
     if (b.indented) {
-      body = lines.map(function (l) { return dedent(l, 4); }).join('\n');
-    } else {
-      var end = lines.length;
-      if (b.closed && end > 1 && FENCE_HEAD.test(lines[end - 1])) end = end - 1;
-      var fenceIndent = MF.indentOf(lines[0] || '');
-      var bodyLines = lines.slice(1, end);
-      if (fenceIndent > 0) bodyLines = bodyLines.map(function (l) { return dedent(l, fenceIndent); });
-      body = bodyLines.join('\n');
+      return lines.map(function (l) { return dedent(l, 4); }).join('\n');
     }
+    var end = lines.length;
+    if (b.closed && end > 1 && FENCE_HEAD.test(lines[end - 1])) end--;
+    var fenceIndent = MF.indentOf(lines[0] || '');
+    var bodyLines = lines.slice(1, end);
+    if (fenceIndent > 0) bodyLines = bodyLines.map(function (l) { return dedent(l, fenceIndent); });
+    return bodyLines.join('\n');
+  }
+
+  function renderCode(li, b, opts) {
+    var body = codeBody(li, b);
+    if (opts && opts.forClipboard) return '<pre><code>' + esc(body) + '</code></pre>';
     var lang = b.lang || '';
     if (lang === 'mermaid') {
       return '<div class="mf-mermaid" lang="mermaid"><pre class="mf-pre cm-s-inner">' + esc(body) + '</pre></div>';
@@ -175,7 +189,7 @@
   /* -------------------------------- math -------------------------------- */
 
   function renderMath(li, b, opts) {
-    var raw = MF.blockText(li, b).replace(/^\s*\$\$|\$\$\s*$/g, '').trim();
+    var raw = mathBody(li, b);
     if (opts && opts.katex && global.katex) {
       try {
         return '<div class="mf-math-block" data-mf-tex="' + esc(raw) + '">' +
@@ -210,7 +224,16 @@
 
   /* ----------------------------- frontmatter ---------------------------- */
 
-  function renderFrontmatter(li, b) {
+  function frontmatterBody(li, b) {
+    return MF.blockText(li, b).replace(/^---[ \t]*\r?\n?/, '').replace(/\r?\n?---[ \t]*(?:\r?\n)?$/, '');
+  }
+
+  function mathBody(li, b) {
+    return MF.blockText(li, b).replace(/^\s*\$\$|\$\$\s*$/g, '').trim();
+  }
+
+  function renderFrontmatter(li, b, opts) {
+    if (opts && opts.forClipboard) return '<pre>' + esc(frontmatterBody(li, b)) + '</pre>';
     var raw = MF.blockText(li, b);
     return '<details class="mf-frontmatter"><summary>前置元数据</summary><pre>' +
            esc(raw.replace(/^---\s*\n?/, '').replace(/\n?---\s*$/, '')) + '</pre></details>';
@@ -218,15 +241,21 @@
 
   /* ------------------------------- headings ----------------------------- */
 
-  function headingInline(li, b, opts) {
+  function headingText(li, b) {
     if (b.setext) {
       var lines = MF.blockLinesT(li, b);
       lines.pop();                                    // drop the === / --- underline
-      return inline.render(lines.map(function (l) { return l.replace(/^ +/, ''); }).join('\n'), opts);
+      return lines.map(function (l) { return l.replace(/^ +/, ''); }).join('\n');
     }
     var l = MF.blockLinesT(li, b)[0] || '';
-    return inline.render(l.replace(/^ {0,3}#{1,6}[ \t]*/, '').replace(/[ \t]+#+[ \t]*$/, ''), opts);
+    return l.replace(/^ {0,3}#{1,6}[ \t]*/, '').replace(/[ \t]+#+[ \t]*$/, '');
   }
+
+  function paragraphText(li, b) {
+    return MF.blockLinesT(li, b).map(function (l) { return l.replace(/^ +/, ''); }).join('\n');
+  }
+
+  var FOOTNOTE_DEF = /^\[\^([^\]\s]+)\]:[ \t]*([\s\S]*)$/;
 
   /* ---------------------------------------------------------------------- */
 
@@ -236,31 +265,114 @@
       case 'heading': {
         var lvl = Math.min(6, Math.max(1, b.level || 1));
         return '<h' + lvl + ' class="mf-h mf-h' + lvl + '" id="h-' + b.id + '">' +
-               headingInline(li, b, opts) + '</h' + lvl + '>';
+               inline.render(headingText(li, b), opts) + '</h' + lvl + '>';
       }
       case 'paragraph': {
         if (b.empty) return '<p class="mf-p"><br></p>';
-        var pLines = MF.blockLinesT(li, b).map(function (l) { return l.replace(/^ +/, ''); });
+        var text = paragraphText(li, b);
         if (!opts || opts.footnotes !== false) {
-          var fnm = /^\[\^([^\]\s]+)\]:[ \t]*([\s\S]*)$/.exec(pLines.join('\n'));
+          var fnm = FOOTNOTE_DEF.exec(text);
           if (fnm) {
             var fnId = esc(fnm[1]);
-            return '<p class="mf-p mf-footnote-def" id="fn-' + fnId + '" data-fn-id="' + fnId + '"><span class="mf-fn-label" contenteditable="false">[^' + fnId + ']:</span> ' +
-                   inline.render(fnm[2], opts) + ' <a class="mf-fn-back" href="#fnref-' + fnId + '" contenteditable="false" title="返回引用处">↩</a></p>';
+            var open = '<p class="mf-p mf-footnote-def" id="fn-' + fnId + '" data-fn-id="' + fnId + '">';
+            var body = inline.render(fnm[2], opts);
+            if (opts && opts.forClipboard) return open + body + '</p>';
+            return open + '<span class="mf-fn-label" contenteditable="false">[^' + fnId + ']:</span> ' +
+                   body + ' <a class="mf-fn-back" href="#fnref-' + fnId + '" contenteditable="false" title="返回引用处">↩</a></p>';
           }
         }
-        return '<p class="mf-p">' + inline.render(pLines.join('\n'), opts) + '</p>';
+        return '<p class="mf-p">' + inline.render(text, opts) + '</p>';
       }
-      case 'code':        return renderCode(li, b);
+      case 'code':        return renderCode(li, b, opts);
       case 'quote':       return renderQuote(li, b, opts, depth);
       case 'list':        return renderList(li, b, opts, depth);
       case 'table':       return renderTable(li, b, opts);
       case 'math':        return (opts && opts.math === false) ? '<p class="mf-p">' + inline.render(MF.blockText(li, b), opts) + '</p>' : renderMath(li, b, opts);
       case 'html':        return renderHtml(li, b, opts);
-      case 'frontmatter': return (opts && opts.frontmatter === false) ? '<pre class="mf-frontmatter-raw">' + MF.escapeHtml(MF.blockText(li, b)) + '</pre>' : renderFrontmatter(li, b);
+      case 'frontmatter': return (opts && opts.frontmatter === false) ? '<pre class="mf-frontmatter-raw">' + MF.escapeHtml(MF.blockText(li, b)) + '</pre>' : renderFrontmatter(li, b, opts);
       case 'hr':          return '<hr class="mf-hr">';
       default:            return '';
     }
+  }
+
+  var ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+  var HTML_TAG = /<!--[\s\S]*?-->|<\/?[a-z][\w-]*(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
+
+  function decodeEntities(text) {
+    return text.replace(/&(#(?:x[\da-f]+|\d+)|amp|lt|gt|quot|apos|nbsp);/gi, function (whole, value) {
+      value = value.toLowerCase();
+      if (value.charAt(0) !== '#') return ENTITIES[value];
+      var cp = value.charAt(1) === 'x' ? parseInt(value.slice(2), 16) : Number(value.slice(1));
+      return cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : '\ufffd';
+    });
+  }
+
+  function htmlToText(html) {
+    return decodeEntities(html.replace(HTML_TAG, function (tag) {
+      if (/^<br[\s/>]/i.test(tag)) return '\n';
+      if (/^<img[\s/>]/i.test(tag)) {
+        var alt = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+        return alt ? (alt[1] || alt[2] || alt[3] || '') : '';
+      }
+      return '';
+    })).replace(/\u200b/g, '');
+  }
+
+  function inlineText(src, opts) {
+    if (!/[\x60\\!\[<~*_=$&\n\u200b]/.test(src)) return src;
+    // Use the rendering grammar with literal math, then decode the output once.
+    return htmlToText(inline.render(src, opts));
+  }
+
+  function plainLines(lines, opts, depth, separator) {
+    if (depth > MAX_DEPTH) return lines.join('\n');
+    var sub = new MF.LineIndex(lines.join('\n'));
+    return MF.scan(sub, 0, sub.count).filter(function (b) { return b.type !== 'blank'; })
+      .map(function (b) { return plainBlock(sub, b, opts, depth); }).join(separator);
+  }
+
+  function plainBlock(li, b, opts, depth) {
+    switch (b.type) {
+      case 'blank': return '';
+      case 'hr': return '---';
+      case 'code': return codeBody(li, b);
+      case 'math': return mathBody(li, b);
+      case 'frontmatter': return frontmatterBody(li, b);
+      case 'heading': return inlineText(headingText(li, b), opts);
+      case 'paragraph': {
+        if (b.empty) return '';
+        var text = paragraphText(li, b);
+        var def = opts.footnotes === false ? null : FOOTNOTE_DEF.exec(text);
+        return inlineText(def ? def[2] : text, opts);
+      }
+      case 'quote': return plainLines(quoteLines(li, b), opts, depth + 1, '\n\n');
+      case 'list': {
+        var source = MF.blockLinesT(li, b);
+        return b.items.filter(function (item) { return item.end > item.start; }).map(function (item) {
+          var lines = listItemLines(source, b, item);
+          if (lines.length && opts.tasks !== false) lines[0] = lines[0].replace(TASK_MARKER, '');
+          return plainLines(lines, opts, depth + 1, '\n');
+        }).join('\n');
+      }
+      case 'table': {
+        var lines = MF.blockLinesT(li, b);
+        if (opts.tables === false) return inlineText(lines.join('\n'), opts);
+        var cols = splitRow(lines[0]).length;
+        return lines.filter(function (_, i) { return i !== 1; }).map(function (row) {
+          var cells = splitRow(row);
+          while (cells.length < cols) cells.push('');
+          return cells.map(function (cell) { return inlineText(cell, opts).trim(); }).join('\t');
+        }).join('\n');
+      }
+      case 'html': {
+        return opts.html === false ? MF.blockText(li, b) : htmlToText(MF.blockLinesT(li, b).join('\n'));
+      }
+      default: return '';
+    }
+  }
+
+  function blockToPlainText(li, b, opts) {
+    return plainBlock(li, b, opts && opts.katex ? Object.assign({}, opts, { katex: false }) : (opts || {}), 0);
   }
 
   /** Render a whole document - used only for export/print, never for the live view. */
@@ -274,6 +386,7 @@
   }
 
   MF.renderBlock = renderBlock;
+  MF.blockToPlainText = blockToPlainText;
   MF.renderDocument = renderDocument;
   MF.renderLines = renderLines;
   MF.sanitizeFragment = sanitizeFragment;

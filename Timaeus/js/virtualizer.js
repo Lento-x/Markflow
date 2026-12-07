@@ -157,6 +157,8 @@
     this.scheduled = false;
     this.onRange = o.onRange || null;
     this.onRender = o.onRender || null;
+    this.hasDocSelection = o.hasDocSelection || null;
+    this._rendering = false;
     this._onScroll = this.requestRender.bind(this);
     this.scroller.addEventListener('scroll', this._onScroll, { passive: true });
     this._ro = null;
@@ -311,8 +313,18 @@
   };
 
   Virtualizer.prototype.render = function (force, skipReanchor) {
+    this._rendering = true;
+    try {
+      this.renderWindow(force, skipReanchor);
+    } finally {
+      this._rendering = false;
+    }
+    if (this.onRender) this.onRender(this.first, this.last);
+  };
+
+  Virtualizer.prototype.renderWindow = function (force, skipReanchor) {
     var n = this.blocks.length;
-    if (!n) { this.releaseAll(); this.applyTotal(); if (this.onRender) this.onRender(0, -1); return; }
+    if (!n) { this.releaseAll(); this.applyTotal(); this.first = 0; this.last = -1; return; }
 
     var off = this.topOffset();
     var st = this.scroller.scrollTop;
@@ -331,7 +343,7 @@
     // during cross-paragraph drag never recycles the selection anchor.
     var selAnchorIdx = -1, selFocusIdx = -1, selKeepMin = -1, selKeepMax = -1;
     var sel = global.getSelection && global.getSelection();
-    if (sel && sel.rangeCount && !sel.isCollapsed) {
+    if (sel && sel.rangeCount && !sel.isCollapsed && !(this.hasDocSelection && this.hasDocSelection())) {
       var aEl = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
       var fEl = sel.focusNode && (sel.focusNode.nodeType === 1 ? sel.focusNode : sel.focusNode.parentElement);
       var aBlk = aEl && aEl.closest && this.content.contains(aEl) ? aEl.closest('.mf-block') : null;
@@ -340,7 +352,7 @@
       if (fBlk) selFocusIdx = parseInt(fBlk.getAttribute('data-idx'), 10);
       if (isNaN(selAnchorIdx)) selAnchorIdx = -1;
       if (isNaN(selFocusIdx)) selFocusIdx = -1;
-      if (selAnchorIdx >= 0 && selFocusIdx >= 0 && Math.abs(selFocusIdx - selAnchorIdx) <= 120) {
+      if (selAnchorIdx >= 0 && selFocusIdx >= 0 && Math.abs(selFocusIdx - selAnchorIdx) <= 48) {
         selKeepMin = Math.min(selAnchorIdx, selFocusIdx);
         selKeepMax = Math.max(selAnchorIdx, selFocusIdx);
       }
@@ -424,7 +436,6 @@
       this.first = first; this.last = last;
       if (this.onRange) this.onRange(first, last, this.domNodes());
     }
-    if (this.onRender) this.onRender(first, last);
   };
 
   /** Blank blocks carry no box in live view; in source mode they hold empty lines. */

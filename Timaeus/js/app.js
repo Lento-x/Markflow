@@ -248,9 +248,13 @@
       estimate: function (b, k) { return self.estimate(b, k); },
       create: function (b, i, el) { self.createBlock(b, i, el); },
       onRange: function (first) { self.updateScrollStatus(); self.updateOutlineActive(first); },
+      hasDocSelection: function () { return self.editor && self.editor.hasDocSelection(); },
       onRender: function () {
         if (self.finder && self.finder.isOpen()) self.finder.paintHighlights();
-        if (self.editor) self.editor.updateFloatingTableTools();
+        if (self.editor) {
+          self.editor.syncSelectionAfterRender();
+          self.editor.updateFloatingTableTools();
+        }
       },
       overscanTop: 8, overscanBottom: 12
     });
@@ -309,7 +313,7 @@
     el.classList.toggle('mf-empty-block', !!b.empty);
     if (this.mode === 'source') {
       if (b.empty && !b.raw && this.blocks.length > 1) { el.innerHTML = ''; return; }
-      var srcText = b.empty ? '' : MF.blockText(this.li, b).replace(/\n$/, '');
+      var srcText = b.empty ? '' : MF.blockText(this.li, b).replace(/\r?\n$/, '');
       var srcLines = srcText.split('\n');
       var baseLn = (b.start || 0) + 1;
       var lnHtml = [];
@@ -434,6 +438,7 @@
         res = MF.lex(text);
       }
       if (ticket !== this._openToken) return false;
+      this.editor.clearDocSelection(false);
       if (!text && res.blocks.length) {
         res.blocks[0].type = 'paragraph'; res.blocks[0].raw = ''; res.blocks[0].empty = true;
       } else if (MF.expandBlankBlocks) {
@@ -780,6 +785,7 @@
   App.prototype._replaceBlocks = function (idx, count, insertedBlocks, silent) {
     var oldFirst = this.blocks[idx];
     if (!oldFirst || count < 1) return null;
+    if (this.editor && this.editor.hasDocSelection()) this.editor.clearDocSelection(false);
     var nb = insertedBlocks.slice();
     if (!nb.length) nb = [this._makeBlankBlock(oldFirst.start)];
     nb[0].id = oldFirst.id;
@@ -794,8 +800,17 @@
     var beforeStats = this._countsReady ? this._measureDeltaStats(removedSlice) : null;
     var afterStats = this._countsReady ? this._measureDeltaStats(nb) : null;
 
-    this.blocks.splice(idx, count, ...nb);
     var delta = nb.length - count;
+    if (nb.length < 16384) {
+      this.blocks.splice(idx, count, ...nb);
+    } else {
+      // Large block pastes can exceed the JavaScript function argument limit.
+      var oldLength = this.blocks.length;
+      this.blocks.length = Math.max(oldLength, oldLength + delta);
+      this.blocks.copyWithin(idx + nb.length, idx + count, oldLength);
+      for (var insert = 0; insert < nb.length; insert++) this.blocks[idx + insert] = nb[insert];
+      this.blocks.length = oldLength + delta;
+    }
     if (delta === 0) {
       for (var k = 0; k < nb.length; k++) this.idIndex.set(nb[k].id, idx + k);
     } else {
@@ -990,6 +1005,7 @@
   };
 
   App.prototype.undo = function () {
+    this.editor.clearDocSelection(false);
     if (this.editor.isEditing()) return this.editor.nativeHistory('undo');
     var op = this.undoStack.pop(); if (!op) return false;
     if (op.batch) {
@@ -1016,6 +1032,7 @@
   };
 
   App.prototype.redo = function () {
+    this.editor.clearDocSelection(false);
     if (this.editor.isEditing()) return this.editor.nativeHistory('redo');
     var op = this.redoStack.pop(); if (!op) return false;
     if (op.batch) {
@@ -1081,6 +1098,7 @@
   /* ---------------- modes / theme / sidebar (Outline + Files) ---------------- */
   App.prototype.refreshView = function () {
     if (this.editor && this.editor.isEditing() && !this.editor.commit(false)) return false;
+    if (this.editor) this.editor.clearDocSelection(false);
     this.virt.setDocument(this.li, this.blocks);
     return true;
   };
@@ -1089,6 +1107,7 @@
     if (this.mode === m) return;
     var anchorBlock = this.editor.isEditing() ? this.editor.editing : (this.virt && this.blocks.length ? this.virt.visibleRange().first : 0);
     if (this.editor.isEditing() && !this.editor.commit(false)) return;
+    this.editor.clearDocSelection(false);
     this.mode = m;
     document.body.classList.toggle('source-mode', m === 'source');
     this.dom.stMode.textContent = m === 'source' ? '源码' : '实时';
@@ -1120,6 +1139,7 @@
   App.prototype.setTheme = function (t) {
     if (!THEME_NAMES[t] && !(t && t.indexOf('typora:') === 0 && this.typoraThemes && this.typoraThemes[t.slice(7)])) t = 'light';
     if (this.editor.isEditing() && !this.editor.commit(false)) return;
+    this.editor.clearDocSelection(false);
     this.settings.theme = t; this.applyTheme(t); this.saveSettings(); this.syncSettingsUI(); this.virt.setDocument(this.li, this.blocks);
   };
   App.prototype.applyTheme = function (t) {
@@ -1643,6 +1663,17 @@
   };
 
   App.prototype.copySelectionAsMarkdown = function () {
+    var bounds = this.editor.activeDocSelectionBounds();
+    if (bounds) {
+      if (this.editor.copyDocSelectionDirect(false, true)) {
+        this.toast('已复制为 Markdown');
+        return true;
+      }
+      if (!navigator.clipboard || !navigator.clipboard.writeText) return false;
+      var self = this;
+      return navigator.clipboard.writeText(this.editor.extractDocSelectionPayload(bounds, true).markdown)
+        .then(function () { self.toast('已复制为 Markdown'); return true; });
+    }
     var sel = global.getSelection();
     if (!sel || !sel.rangeCount || sel.isCollapsed) {
       if (this.editor.lastIndex >= 0 && this.blocks[this.editor.lastIndex]) {
@@ -2090,8 +2121,12 @@
       case 'pastePlain': return this.pasteAsPlainText();
       case 'insertLocalImage': return this.insertLocalImage();
       case 'revealInFolder': return this.revealInFolder();
-      case 'ctxCut': document.execCommand('cut'); return true;
-      case 'ctxCopy': document.execCommand('copy'); return true;
+      case 'ctxCut':
+      case 'ctxCopy':
+        var cut = act === 'ctxCut';
+        if (this.editor.activeDocSelectionBounds() && global.getSelection().isCollapsed) return this.editor.copyDocSelectionDirect(cut);
+        document.execCommand(cut ? 'cut' : 'copy');
+        return true;
       case 'ctxPaste': return this.pasteAsPlainText();
       case 'extCM': return this.setExtensions({ tables: false, tasks: false, strike: false, autolink: false, mark: false, footnotes: false, math: false, frontmatter: false, html: true });
       case 'extGFM': return this.setExtensions({ tables: true, tasks: true, strike: true, autolink: true, mark: false, footnotes: false, math: false, frontmatter: false, html: true });

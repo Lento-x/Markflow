@@ -78,6 +78,73 @@ eq('fenced lang', code && code.lang, 'js');
 ok('fence closed', code && code.closed === true);
 ok('indented code detected', r.blocks.some(b => b.type === 'code' && b.indented));
 
+/* ============ Clipboard rendering without a DOM ============ */
+function plainBlock(text, opts) {
+  const parsed = MF.lex(text);
+  const block = parsed.blocks.find(b => b.type !== 'blank') || parsed.blocks[0];
+  return MF.blockToPlainText(parsed.li, block, opts);
+}
+eq('clipboard ATX heading', plainBlock('## **Bold** and *italic* ##\n'), 'Bold and italic');
+eq('clipboard setext heading', plainBlock('A [link](https://example.org)\n======\n'), 'A link');
+eq('clipboard inline formatting and literals', plainBlock(
+  ['**bold** __bold__ *em* _em_ ~~del~~ ==mark== <u>line</u>',
+    BT + '*literal* &amp; <br>' + BT, '\\*escaped\\*',
+    '![caption](pic.png) [**link**](file.md) [^note] $x^2$', '<br>next'].join(' ')),
+  'bold bold em em del mark line *literal* &amp; <br> *escaped* caption link note x^2 \nnext');
+eq('clipboard HTML entities decoded once', plainBlock(
+  '&amp; &lt; &gt; &quot; &#39; &apos; &nbsp; &#65; &#x1f600; &amp;lt;'),
+  '& < > " \' \' \u00a0 A 😀 &lt;');
+eq('clipboard hard breaks', plainBlock('first  \nsecond\\\nthird'), 'first\nsecond\nthird');
+eq('clipboard footnote definition', plainBlock('[^note]: **body** [^other]\n'), 'body other');
+eq('clipboard disabled footnotes', plainBlock('[^note]: **body** [^other]\n', { footnotes: false }),
+  '[^note]: body [^other]');
+eq('clipboard nested quote', plainBlock('> **first**\n>\n> > second\n> > third\n'), 'first\n\nsecond\nthird');
+eq('clipboard unordered and task list', plainBlock('- **a**\n  - nested\n- [x] done\n- [ ] open\n'),
+  'a\nnested\ndone\nopen');
+eq('clipboard ordered list', plainBlock('3. first\n4. _second_\n'), 'first\nsecond');
+eq('clipboard table', plainBlock('| *a* | b |\n|---|---|\n| x\\|y | [z](file.md) |\n'), 'a\tb\nx|y\tz');
+eq('clipboard fenced code dedent', plainBlock('  ' + F + 'js\n  const a = "<b>";\n    // **literal**\n  ' + F + '\n'),
+  'const a = "<b>";\n  // **literal**');
+eq('clipboard indented code dedent', plainBlock('    first\n      second\n'), 'first\n  second');
+eq('clipboard unclosed fence', plainBlock(F + 'js\nconst a = 1;'), 'const a = 1;');
+eq('clipboard math block', plainBlock('$$\n\\frac{1}{2}\n$$\n'), '\\frac{1}{2}');
+eq('clipboard frontmatter', plainBlock('---\nname: demo\n---\n'), 'name: demo');
+eq('clipboard horizontal rule', plainBlock('* * *\n'), '---');
+eq('clipboard blank', plainBlock('\n\n'), '');
+const htmlBlock = '<div>Hi &amp; <b>there</b><br>next</div>\n';
+eq('clipboard HTML block', plainBlock(htmlBlock), 'Hi & there\nnext');
+eq('clipboard disabled HTML retains source', plainBlock(htmlBlock, { html: false }), htmlBlock);
+const clipOpts = { forClipboard: true, katex: false };
+eq('clipboard code HTML excludes editor controls', MF.renderBlock(r.li, code, clipOpts),
+  '<pre><code>' + MF.escapeHtml(MF.blockToPlainText(r.li, code)) + '</code></pre>');
+const footnoteClip = MF.lex('[^id]: **body**\n');
+const footnoteHTML = MF.renderBlock(footnoteClip.li, footnoteClip.blocks[0], clipOpts);
+ok('clipboard footnote HTML excludes editor controls',
+  footnoteHTML.includes('<strong>body</strong>') && !/mf-fn-label|mf-fn-back|contenteditable/.test(footnoteHTML), footnoteHTML);
+
+const clipboardFiller = ' A philosophical paragraph asks how a belief and its justification relate to each other.'.repeat(6);
+const clipboardUnit = '## Section **title**\n\nText *example*' + clipboardFiller +
+  '\n\n' + F + 'js\nconst n = 1;\n' + F + '\n\n';
+const clipboardDoc = MF.lex(clipboardUnit.repeat(2500));
+const clipboardBlocks = clipboardDoc.blocks.filter(b => b.type !== 'blank');
+const clipboardStart = performance.now();
+const clipboardText = clipboardBlocks.map(b => MF.blockToPlainText(clipboardDoc.li, b));
+const clipboardTextMs = performance.now() - clipboardStart;
+const clipboardHtmlStart = performance.now();
+const clipboardHtml = clipboardBlocks.map(b => MF.renderBlock(clipboardDoc.li, b, clipOpts));
+const clipboardHtmlMs = performance.now() - clipboardHtmlStart;
+const expectedClipboardText = ['Section title', 'Text example' + clipboardFiller, 'const n = 1;'];
+ok('over 1 MB and 7500 blocks convert to complete clipboard text',
+  clipboardBlocks.length === 7500 && clipboardDoc.li.text.length > 1048576 &&
+  clipboardText.every((text, i) => text === expectedClipboardText[i % 3]));
+ok('over 1 MB converts to complete clipboard HTML',
+  clipboardHtml.every((html, i) => i % 3 === 0 ? html.includes('Section <strong>title</strong>') :
+    i % 3 === 1 ? html.includes('Text <em>example</em>' + clipboardFiller) : html === '<pre><code>const n = 1;</code></pre>'));
+ok('clipboard text rendering budget', clipboardTextMs < 250, clipboardTextMs.toFixed(1) + 'ms');
+ok('clipboard HTML rendering budget', clipboardHtmlMs < 350, clipboardHtmlMs.toFixed(1) + 'ms');
+console.log('  [clipboard perf] ' + clipboardBlocks.length + ' blocks -> ' +
+  clipboardTextMs.toFixed(1) + 'ms text, ' + clipboardHtmlMs.toFixed(1) + 'ms HTML');
+
 /* ============ 2. Unclosed fence at EOF ============ */
 const trunc = '# t\n\n' + F + 'py\nprint(1)\nprint(2)\n';
 const rt = MF.lex(trunc);

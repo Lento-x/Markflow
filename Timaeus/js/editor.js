@@ -39,6 +39,11 @@
     this._floatingTableBar = null;
     this._floatingTableWrap = null;
     this._mermaidTimer = null;
+    this._selAnchor = null;
+    this._docSel = null;
+    this._syncingDocSel = false;
+    this._shiftClicked = false;
+    this._shiftSelecting = false;
     this._dragOrigin = null;
     this._dragLastPoint = null;
     this._dragScrollRaf = 0;
@@ -52,73 +57,53 @@
     var scroller = this.app.dom.scroller;
 
     scroller.addEventListener('mousedown', function (e) {
+      if (self.isScrollbarEvent(e) || e.button !== 0) return;
       self.downX = e.clientX; self.downY = e.clientY; self.dragged = false;
       self.suppressMarkers = false;
       self._dragOrigin = null;
       self._dragLastPoint = null;
       self._deferFocusOutCommit = false;
       self.stopDragScroll();
-      if (e.target && e.target.closest && e.target.closest('.mf-table-tools')) {
-        e.preventDefault();
+      var target = e.target;
+      if (target.closest('.mf-table-tools')) { e.preventDefault(); return; }
+      if (target.closest('[data-copy], .mf-task, .mf-fn-back, button, input, textarea, select')) return;
+      if (self.app.hideFloatingBar) self.app.hideFloatingBar();
+
+      self.mouseSelecting = true;
+      self._dragScrollTop = scroller.scrollTop;
+      self._dragLastPoint = { x: e.clientX, y: e.clientY };
+      if (isShiftSelection(e)) {
+        self.startShiftSelection(e);
         return;
       }
-      self.mouseSelecting = e.button === 0;
-      if (e.button !== 0) return;
-      if (self.app.hideFloatingBar) self.app.hideFloatingBar();
-      if (e.target && e.target.closest && e.target.closest('[data-copy], .mf-task, .mf-fn-back, button, input, textarea, select')) return;
+      if (e.shiftKey) return;
 
-      if (self.editing >= 0 && self.rich) {
-        var editEl = self.app.virt.nodes.get(self.editing);
-        var editView = editEl && editEl.querySelector('.mf-view');
-        if (editView) {
-          if (editView.contains(e.target)) {
-            var initRange = self.caretRangeAtPoint(e.clientX, e.clientY);
-            var initInView = !!(initRange && editView.contains(initRange.startContainer));
-            self._dragOrigin = {
-              idx: self.editing,
-              blockId: self.app.blocks[self.editing] ? self.app.blocks[self.editing].id : null,
-              x: e.clientX,
-              y: e.clientY,
-              fallbackNode: initInView ? initRange.startContainer : null,
-              fallbackOffset: initInView ? initRange.startOffset : 0,
-              anchorNode: null,
-              anchorOffset: 0,
-              crossed: false
-            };
-          } else {
-            if (!self.changed) self.exitRichInPlace(editEl, editView);
-            else self.commit(false);
-          }
-        }
-      }
-      if (!self._dragOrigin && e.target && e.target.closest) {
-        var dragLink = e.target.closest('.mf-view a, .mf-fnref');
-        if (dragLink && !dragLink.classList.contains('mf-fn-back')) {
-          var linkRange = self.caretRangeAtPoint(e.clientX, e.clientY);
-          var linkAnchor = (linkRange && c.contains(linkRange.startContainer))
-            ? { node: linkRange.startContainer, offset: linkRange.startOffset }
-            : self.edgeTextPoint(dragLink, true);
-          if (linkAnchor) {
-            e.preventDefault();
-            self._dragOrigin = {
-              idx: self.blockIndexFrom(dragLink),
-              blockId: null,
-              x: e.clientX,
-              y: e.clientY,
-              fallbackNode: linkAnchor.node,
-              fallbackOffset: linkAnchor.offset,
-              anchorNode: linkAnchor.node,
-              anchorOffset: linkAnchor.offset,
-              crossed: false,
-              fromLink: true
-            };
-          }
-        }
-      }
+      self.clearDocSelection(false);
+      var anchor = e.detail === 1 ? self.resolveDocPoint(e.clientX, e.clientY) : null;
+      var editView = self.rich && self.activeView();
+      var fromEditing = !!(editView && editView.contains(target));
+      if (self.editing >= 0 && !fromEditing && (editView || self.blockIndexFrom(target) !== self.editing) &&
+          !self.closeSelectionEditor()) return;
+      if (!anchor) return;
+
+      var fromLink = !!target.closest('.mf-view a, .mf-fnref');
+      if (fromLink && !fromEditing) e.preventDefault();
+      self._selAnchor = anchor;
+      self._dragOrigin = {
+        anchorDocPoint: anchor,
+        idx: self.resolveBlockIdx(anchor),
+        blockId: anchor.blockId,
+        x: e.clientX,
+        y: e.clientY,
+        fromEditing: fromEditing,
+        fromLink: fromLink && !fromEditing,
+        crossed: false
+      };
     });
     c.addEventListener('dragstart', function (e) {
       var el = e.target && (e.target.nodeType === 1 ? e.target : e.target.parentElement);
-      if (el && el.closest && el.closest('.mf-view a, .mf-fnref')) {
+      if (self._shiftSelecting || (self._dragOrigin && self._dragOrigin.crossed) ||
+          (el && el.closest && el.closest('.mf-view a, .mf-fnref'))) {
         e.preventDefault();
       }
     });
@@ -126,35 +111,15 @@
       if (!self.mouseSelecting) return;
       if (!(e.buttons & 1)) { self.finishMouseSelection(); return; }
       if (Math.abs(e.clientX - self.downX) > 4 || Math.abs(e.clientY - self.downY) > 4) self.dragged = true;
-      if (!self._dragOrigin) return;
       self._dragLastPoint = { x: e.clientX, y: e.clientY };
-
-      if (!self._dragOrigin.crossed) {
-        if (self._dragOrigin.fromLink) {
-          if (!self.dragged) return;
-          self._dragOrigin.crossed = true;
-        } else {
-          if (self.editing !== self._dragOrigin.idx || !self.rich) { self._dragOrigin = null; return; }
-          var activeEl = self.app.virt.nodes.get(self.editing);
-          var activeView = activeEl && activeEl.querySelector('.mf-view');
-          if (!activeView) { self._dragOrigin = null; return; }
-          var viewRect = activeView.getBoundingClientRect();
-          var hitEl = document.elementFromPoint(e.clientX, e.clientY);
-          var hitIdx = hitEl ? self.blockIndexFrom(hitEl) : -1;
-          var aboveOut = self.dragged && e.clientY < viewRect.top - 2 && self.hasAdjacentEditableBlock(self.editing, -1);
-          var belowOut = self.dragged && e.clientY > viewRect.bottom + 2 && self.hasAdjacentEditableBlock(self.editing, 1);
-          var crossedBlock = (hitIdx >= 0 && hitIdx !== self.editing) || aboveOut || belowOut;
-          if (!crossedBlock) return;
-          if (!self.beginCrossBlockDrag(activeEl, activeView)) { self._dragOrigin = null; return; }
-        }
+      if (self.updateDragSelection(e.clientX, e.clientY)) {
+        e.preventDefault();
+        self.updateDragScroll();
       }
-
-      e.preventDefault();
-      self.extendCrossBlockSelection(e.clientX, e.clientY);
-      self.updateDragScroll();
     });
     c.addEventListener('click', function (e) { self.onClick(e); });
     c.addEventListener('dblclick', function (e) {
+      if (isShiftSelection(e) || self._shiftClicked) return;
       var mathInline = e.target && e.target.closest ? e.target.closest('.mf-view .katex, .mf-view .mf-math-inline') : null;
       if (mathInline && !e.target.closest('.mf-math-block')) {
         e.preventDefault();
@@ -169,7 +134,7 @@
 
     // Clicking empty area below the last block in #scroller / #write
     this.app.dom.scroller.addEventListener('click', function (e) {
-      if (self.dragged) return;
+      if (self.dragged || isShiftSelection(e) || self._shiftClicked || self.isScrollbarEvent(e)) return;
       if (e.target === self.app.dom.scroller || e.target === c) {
         self.clickPaperBottom(e);
       }
@@ -241,7 +206,9 @@
     });
 
     c.addEventListener('keydown', function (e) { self.onKey(e); });
-    c.addEventListener('paste', function (e) { self.onPaste(e); });
+    document.addEventListener('paste', function (e) {
+      if (c.contains(e.target) || self.activeDocSelectionBounds()) self.onPaste(e);
+    });
 
     c.addEventListener('focusin', function (e) {
       var t = e.target;
@@ -289,7 +256,13 @@
     });
 
     document.addEventListener('selectionchange', function () {
+      self.scheduleContext();
+      if (self._syncingDocSel || self.app.virt._rendering) return;
       var sel = global.getSelection();
+      if (!self._docSel && sel && sel.anchorNode && c.contains(sel.anchorNode)) {
+        var anchor = self.docPointFromDom(sel.anchorNode, sel.anchorOffset);
+        if (anchor) self._selAnchor = anchor;
+      }
       if (sel && sel.anchorNode) {
         var el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
         var cell = el && el.closest ? el.closest('td,th') : null;
@@ -299,7 +272,6 @@
           if (wrap) self.syncTableToolState(wrap);
         }
       }
-      self.scheduleContext();
       self.updateFloatingTableTools();
     });
     document.addEventListener('mouseup', function (e) {
@@ -309,14 +281,22 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Control' || e.key === 'Meta') document.body.classList.add('mf-mod-key');
       if (e.defaultPrevented || e.isComposing || self.composing) return;
-      if (self.editing >= 0 || self.app.mode === 'source' || self.app._modalResolve) return;
-      if (self.app.dom && self.app.dom.welcome && !self.app.dom.welcome.classList.contains('hidden')) return;
+      if (self.editing >= 0 || !self.canUseDocSelection()) return;
       var active = document.activeElement;
-      if (active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable)) return;
+      if (active && active.isContentEditable) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+        var key = (e.key || '').toLowerCase();
+        if (key === 'a' && self.selectDocument()) e.preventDefault();
+        if ((key === 'c' || key === 'x') && self.hasDocSelection() && global.getSelection().isCollapsed) {
+          e.preventDefault();
+          self.copyDocSelectionDirect(key === 'x');
+        }
+        return;
+      }
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.key === 'Backspace' || e.key === 'Delete') {
-          if (self.deleteContentSelection()) e.preventDefault();
-        } else if (e.key && e.key.length === 1) {
+          if ((self.app.mode !== 'source' || self.hasDocSelection()) && self.deleteContentSelection()) e.preventDefault();
+        } else if (self.app.mode !== 'source' && e.key && e.key.length === 1) {
           if (self.deleteContentSelection()) {
             e.preventDefault();
             self.exec('insertText', e.key);
@@ -1240,6 +1220,11 @@
       return;
     }
 
+    if (isShiftSelection(e) || this._shiftClicked) {
+      if (e.target.closest('a')) e.preventDefault();
+      return;
+    }
+
     var fnBack = e.target.closest('a.mf-fn-back');
     if (fnBack) {
       var backHash = fnBack.getAttribute('href') || '';
@@ -1313,7 +1298,7 @@
     var idx = this.blockIndexFrom(e.target);
     if (idx < 0) return;
     this.lastIndex = idx;
-    if (this.dragged) return;
+    if (this.dragged || this.hasDocSelection()) return;
 
     var specialRange = null;
     var math = e.target.closest('.mf-view .katex, .mf-view .mf-math');
@@ -1333,6 +1318,11 @@
       if (!range && document.caretRangeFromPoint) range = document.caretRangeFromPoint(e.clientX, e.clientY);
       if (!range) range = this.currentRange();
       this.enter(idx, { range: range });
+    }
+    var sel = global.getSelection();
+    if (sel && sel.anchorNode) {
+      var anchor = this.docPointFromDom(sel.anchorNode, sel.anchorOffset);
+      if (anchor && anchor.blockIdx === idx) this._selAnchor = anchor;
     }
   };
 
@@ -2582,6 +2572,7 @@
    * Enter & Commit Block Lifecycle
    * ====================================================================== */
   Editor.prototype.enter = function (idx, opts) {
+    this.clearDocSelection(false);
     opts = opts || {};
     if (idx === this.editing) {
       if (opts.range && this.rich) {
@@ -2648,7 +2639,7 @@
         this.autoGrow(ta);
         try {
           if (opts.focus !== false) ta.focus({ preventScroll: true });
-          var caret = opts.atStart ? 0 : ta.value.length;
+          var caret = opts.caretOffset != null ? opts.caretOffset : (opts.atStart ? 0 : ta.value.length);
           ta.setSelectionRange(caret, caret);
         } catch (e2) { if (opts.focus !== false) ta.focus(); }
       }
@@ -2690,6 +2681,7 @@
   Editor.prototype.commit = function (cancel) {
     var idx = this.editing;
     if (idx < 0) return true;
+    this.clearDocSelection(true);
     var app = this.app;
     var el = app.virt.nodes.get(idx);
     var b = app.blocks[idx];
@@ -3120,9 +3112,11 @@
   };
 
   Editor.prototype.onPaste = function (e) {
-    if (this.editing < 0) return;
     var cd = e.clipboardData;
     if (!cd) return;
+    var replacingDocSelection = this.editing < 0 && this.activeDocSelectionBounds();
+    if (replacingDocSelection && !this.deleteContentSelection()) return;
+    if (this.editing < 0) return;
 
     // 1. Clipboard image paste -> save to <doc>.assets/ (Typora convention)
     var items = cd.items || [];
@@ -3137,9 +3131,24 @@
       }
     }
 
-    if (!this.rich) return; // Let native textarea paste work in code/math/source mode
-
+    var mfMd = cd.getData(TIMAEUS_MARKDOWN) || '';
     var plain = (cd.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+    if (!this.rich) {
+      if (replacingDocSelection) {
+        var el = this.app.virt.nodes.get(this.editing);
+        var ta = el && (el.querySelector('.mf-code-area, .mf-math-area') || el.querySelector('.mf-src'));
+        if (ta) {
+          e.preventDefault();
+          this.replaceRawSelection(ta, mfMd || plain, ta.selectionStart, ta.selectionEnd);
+        }
+      }
+      return;
+    }
+    if (mfMd) {
+      e.preventDefault();
+      this.pasteMarkdownBlocks(mfMd);
+      return;
+    }
     var html = cd.getData('text/html') || '';
     var view = this.activeView();
     if (!view) return;
@@ -3158,7 +3167,8 @@
     }
 
     // 3. Multi-line Markdown block paste in a paragraph (fences, headings, tables, lists)
-    if (!html && /\n/.test(plain) && /(?:^|\n)(?:#{1,6} |\x60{3}|[-*+] |\d+\. |> |\|.+\|)/.test(plain)) {
+    if (!html && (/\n[ \t]*\n/.test(plain) ||
+        (/\n/.test(plain) && /(?:^|\n)(?:#{1,6} |\x60{3}|[-*+] |\d+\. |> |\|.+\|)/.test(plain)))) {
       e.preventDefault();
       this.pasteMarkdownBlocks(plain);
       return;
@@ -3169,7 +3179,14 @@
     // 4. Sanitize rich HTML paste so external font/background styles and CF_HTML wrapper newlines never pollute prose
     if (html) {
       e.preventDefault();
-      var cleanFrag = this.cleanPastedHtml(html, plain, adj.hasInlineText);
+      var largeBlockHtml = html.length > 65536 && /<(?:p|div|h[1-6]|ul|ol|blockquote|table|pre|hr)\b/i.test(html);
+      var cleanFrag = this.cleanPastedHtml(html, plain, !largeBlockHtml && adj.hasInlineText);
+      if (largeBlockHtml) {
+        var blocks = document.createElement('div');
+        blocks.innerHTML = cleanFrag;
+        this.pasteMarkdownBlocks(MF.viewToMarkdown(blocks, Object.assign(this.app.renderOpts(), { hadNewline: false })) || plain);
+        return;
+      }
       if (cleanFrag) {
         if (!/<[a-z!/]/i.test(cleanFrag)) {
           // Pure text after stripping <span>/styles -> insert via insertText to avoid Blink HTML SmartReplace quirks
@@ -3201,8 +3218,11 @@
     }
   };
 
-  var EDITOR_CHROME_CLASSES = ['mf-delimiter', 'mf-quote-marker', 'mf-table-tools', 'mf-code-bar', 'mf-fn-label', 'mf-fn-back', 'mf-hash'];
-  var EDITOR_CHROME_SELECTOR = '.mf-delimiter, .mf-quote-marker, .mf-table-tools, .mf-code-bar, .mf-fn-label, .mf-fn-back, .mf-hash';
+  var EDITOR_CHROME_CLASSES = ['mf-delimiter', 'mf-quote-marker', 'mf-table-tools', 'mf-code-bar', 'mf-fn-label', 'mf-fn-back', 'mf-hash', 'mf-src-gutter'];
+  var EDITOR_CHROME_SELECTOR = '.' + EDITOR_CHROME_CLASSES.join(', .');
+  var DOC_SELECTION_SKIP = EDITOR_CHROME_SELECTOR + ', .mf-frontmatter > summary, script, style';
+  var SELECTION_ATOM = '.mf-math-block, .mf-math-inline, .katex, img, hr, br';
+  var TIMAEUS_MARKDOWN = 'application/x-timaeus-markdown';
   var RICH_BLOCK_TAG_RE = /^(P|DIV|H[1-6]|BLOCKQUOTE|UL|OL|PRE|TABLE|HR|DETAILS)$/;
 
   function isEditorChromeElement(el) {
@@ -3381,12 +3401,12 @@
     return out;
   };
 
-  Editor.prototype.extractCleanSelection = function (range) {
+  Editor.prototype.extractCleanSelection = function (range, withHtml) {
     var div = document.createElement('div');
     var stop = this.app && this.app.content ? this.app.content : null;
     div.appendChild(this.cloneRangeWithInlineAncestors(range, stop));
 
-    var drop = div.querySelectorAll(EDITOR_CHROME_SELECTOR + ', .mf-block-blank');
+    var drop = div.querySelectorAll(DOC_SELECTION_SKIP + ', .mf-block-blank');
     for (var i = 0; i < drop.length; i++) drop[i].remove();
 
     var wrappers = div.querySelectorAll('.mf-block, .mf-view');
@@ -3423,7 +3443,7 @@
       if (cellAlign) el.style.textAlign = cellAlign;
     }
 
-    return { html: div.innerHTML, text: fragmentToPlainText(div) };
+    return { html: withHtml === false ? '' : div.innerHTML, text: fragmentToPlainText(div) };
   };
 
   Editor.prototype.activeClipboardRange = function () {
@@ -3448,12 +3468,158 @@
     return true;
   };
 
+  Editor.prototype.docBlockRoot = function (idx, opts) {
+    var el = this.app.virt.nodes.get(idx);
+    if (el) return this.blockSelectionRoot(el);
+    var root = document.createElement('div');
+    root.innerHTML = MF.renderBlock(this.app.li, this.app.blocks[idx], opts, 0);
+    return root;
+  };
+
+  Editor.prototype.docBlockRange = function (root, start, end) {
+    var range = document.createRange();
+    range.selectNodeContents(root);
+    if (start > 0) {
+      var a = this.pointAtCharOffset(root, start);
+      range.setStart(a.node, a.offset);
+    }
+    if (end !== Infinity) {
+      var f = this.pointAtCharOffset(root, end);
+      range.setEnd(f.node, f.offset);
+    }
+    return range;
+  };
+
+  Editor.prototype.markdownFromSelectionRange = function (range, opts) {
+    if (range.collapsed) return '';
+    var root = document.createElement('div');
+    root.appendChild(this.cloneRangeWithInlineAncestors(range, this.app.content));
+    root.querySelectorAll(DOC_SELECTION_SKIP).forEach(function (el) { el.remove(); });
+    if (!root.textContent.replace(/\u200b/g, '') && !root.querySelector('img,hr,.mf-math-block')) return '';
+    return MF.viewToMarkdown(root, opts);
+  };
+
+  function sourceSliceOffset(raw, offset) {
+    if (offset === Infinity) return raw.length;
+    // DOM text uses LF even for a block read from a CRLF document.
+    for (var i = raw.indexOf('\r\n'); i >= 0 && i < offset; i = raw.indexOf('\r\n', i + 2)) offset++;
+    return Math.min(offset, raw.length);
+  }
+
+  Editor.prototype.extractDocSelectionPayload = function (bounds, markdownOnly) {
+    bounds = bounds || this.getDocSelectionBounds();
+    if (!bounds) return null;
+    var app = this.app, blocks = app.blocks, li = app.li;
+    var first = bounds.start.blockIdx, last = bounds.end.blockIdx;
+    var md = [], text = [], html = [];
+    if (app.mode === 'source') {
+      for (var i = first; i <= last; i++) {
+        var raw = MF.blockRaw(li, blocks[i]);
+        md.push(raw.slice(i === first ? sourceSliceOffset(raw, bounds.start.charOffset) : 0,
+          i === last ? sourceSliceOffset(raw, bounds.end.charOffset) : raw.length));
+      }
+      var source = md.join('');
+      return { text: source, html: '', markdown: source };
+    }
+
+    var total = 0;
+    for (var j = first; !markdownOnly && j <= last && total <= 4 * 1024 * 1024; j++) total += MF.blockCharLen(li, blocks[j]);
+    var withHtml = !markdownOnly && total <= 4 * 1024 * 1024;
+    var opts = app.renderOpts();
+    var textOpts = Object.assign({}, opts, { katex: false });
+    var clipOpts = Object.assign({}, opts, { forClipboard: true, katex: last - first < 100 && opts.katex });
+    var sliceOpts = Object.assign({}, opts, { hadNewline: false });
+    for (var idx = first; idx <= last; idx++) {
+      var b = blocks[idx];
+      var bRaw = MF.blockRaw(li, b);
+      var start = idx === first ? bounds.start.charOffset : 0;
+      var end = idx === last ? bounds.end.charOffset : Infinity;
+      var root = null;
+      if ((start > 0 || (end !== Infinity && end > 0)) && b.type !== 'blank') {
+        root = this.docBlockRoot(idx, opts);
+        var length = this.charOffsetAtPoint(root, root, root.childNodes.length);
+        if (end >= length) end = Infinity;
+        if (start > 0 && start >= length) start = Infinity;
+      }
+      if (start === 0 && end === Infinity) {
+        md.push(bRaw);
+        if (!markdownOnly && b.type !== 'blank' && !b.empty) {
+          text.push(MF.blockToPlainText(li, b, textOpts));
+          if (withHtml) html.push(MF.renderBlock(li, b, clipOpts, 0));
+        }
+      } else if (b.type !== 'blank' && end > 0 && start !== Infinity) {
+        root = root || this.docBlockRoot(idx, opts);
+        var range = this.docBlockRange(root, start, end);
+        md.push(this.markdownFromSelectionRange(range, sliceOpts));
+        if (!markdownOnly && !range.collapsed) {
+          var payload = this.extractCleanSelection(range, withHtml);
+          if (payload.text || payload.html) text.push(payload.text);
+          if (withHtml && payload.html) html.push(payload.html);
+        }
+        if (idx < last && /\n$/.test(bRaw)) md.push(/\r\n$/.test(bRaw) ? '\r\n' : '\n');
+      } else if (idx < last && /\n$/.test(bRaw)) {
+        md.push(/\r\n$/.test(bRaw) ? '\r\n' : '\n');
+      }
+    }
+    return { text: text.join('\n\n'), html: html.join('\n'), markdown: md.join('') };
+  };
+
+  Editor.prototype.writeDocClipboard = function (e, bounds, markdownOnly) {
+    if (!e.clipboardData || !bounds) return false;
+    var payload = this.extractDocSelectionPayload(bounds, markdownOnly);
+    e.clipboardData.setData('text/plain', markdownOnly ? payload.markdown : payload.text);
+    if (payload.html) e.clipboardData.setData('text/html', payload.html);
+    if (!markdownOnly && payload.markdown && bounds.start.blockIdx !== bounds.end.blockIdx) {
+      e.clipboardData.setData(TIMAEUS_MARKDOWN, payload.markdown);
+    }
+    e.preventDefault();
+    return true;
+  };
+
+  Editor.prototype.copyDocSelectionDirect = function (cut, markdownOnly) {
+    var bounds = this.activeDocSelectionBounds();
+    if (!bounds) return false;
+    var self = this;
+    var sel = global.getSelection();
+    var probe = null;
+    // Chromium may skip native Copy when the visible part of the range is
+    // empty. Dispatch a real clipboard event with a temporary selection.
+    if (sel.isCollapsed) {
+      probe = document.createElement('span');
+      probe.textContent = ' ';
+      probe.style.cssText = 'position:fixed;left:-10000px;white-space:pre;user-select:text';
+      document.body.appendChild(probe);
+      sel.selectAllChildren(probe);
+    }
+    var copied = false;
+    function copy(e) {
+      copied = self.writeDocClipboard(e, bounds, markdownOnly);
+      if (copied) e.stopImmediatePropagation();
+    }
+    document.addEventListener('copy', copy, true);
+    try {
+      document.execCommand('copy');
+    } finally {
+      document.removeEventListener('copy', copy, true);
+      if (probe) {
+        probe.remove();
+        this.syncDocSelectionVisual();
+      }
+    }
+    return copied && (!cut || this.deleteContentSelection());
+  };
+
   Editor.prototype.onCopy = function (e) {
+    if (this.writeDocClipboard(e, this.activeDocSelectionBounds())) return;
     var range = this.activeClipboardRange();
     if (range) this.writeCleanClipboard(e, range);
   };
 
   Editor.prototype.onCut = function (e) {
+    if (this.writeDocClipboard(e, this.activeDocSelectionBounds())) {
+      this.deleteContentSelection();
+      return;
+    }
     var range = this.activeClipboardRange();
     if (!range) return;
     this.writeCleanClipboard(e, range);
@@ -3559,22 +3725,35 @@
     var view = this.activeView();
     if (!view) return;
     var sel = global.getSelection();
-    if (sel && sel.rangeCount) {
-      var r = sel.getRangeAt(0);
-      r.deleteContents();
-      var marker = document.createTextNode('@@MF_PASTE_SPLIT@@');
-      r.insertNode(marker);
-    }
     this.syncMarkerState();
-    var currentMd = MF.viewToMarkdown(view, Object.assign(this.app.renderOpts(), { hadNewline: true }));
-    var parts = currentMd.split('@@MF_PASTE_SPLIT@@');
-    var combined = parts.length === 2
-      ? (parts[0] + '\n\n' + mdText.trim() + '\n\n' + parts[1]).replace(/\n{3,}/g, '\n\n')
-      : (currentMd + '\n' + mdText.trim() + '\n');
+    var opts = Object.assign(this.app.renderOpts(), { hadNewline: false });
+    var range = sel && sel.rangeCount && sel.getRangeAt(0);
+    var before = '', after = '';
+    if (range && view.contains(range.commonAncestorContainer)) {
+      var left = document.createRange(), right = document.createRange();
+      left.selectNodeContents(view);
+      right.selectNodeContents(view);
+      left.setEnd(range.startContainer, range.startOffset);
+      right.setStart(range.endContainer, range.endOffset);
+      before = this.markdownFromSelectionRange(left, opts);
+      after = this.markdownFromSelectionRange(right, opts);
+    } else {
+      before = MF.viewToMarkdown(view, opts);
+    }
+    var combined = mdText;
+    if (before) combined = before.replace(/\n+$/, '') + '\n\n' + combined.replace(/^\n+/, '');
+    if (after) combined = combined.replace(/\n+$/, '') + '\n\n' + after.replace(/^\n+/, '');
+    var app = this.app;
+    if (combined && !/\n$/.test(combined) && (after || idx + 1 < app.blocks.length)) combined += '\n';
+    if (combined === MF.blockText(app.li, app.blocks[idx])) {
+      this.commit(true);
+      return;
+    }
+    this.clearDocSelection(false);
     this.editing = -1; this.rich = false; this.changed = false;
-    var el = this.app.virt.nodes.get(idx);
+    var el = app.virt.nodes.get(idx);
     this.cleanupWidgets(el);
-    this.app.applyEdit(idx, combined);
+    app.applyEdit(idx, combined);
   };
 
   Editor.prototype.pasteImageFile = function (file) {
@@ -3620,6 +3799,7 @@
    * Selection & Formatting Toolbar Actions
    * ====================================================================== */
   Editor.prototype.selectionIndex = function () {
+    if (this.hasMultiBlockDocSelection()) return -2;
     var sel = global.getSelection();
     if (!sel || !sel.rangeCount) return -1;
     var anchor = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
@@ -4096,57 +4276,243 @@
     return null;
   };
 
+  function isShiftSelection(e) {
+    return e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+  }
+
+  Editor.prototype.isScrollbarEvent = function (e) {
+    var scroller = this.app.dom.scroller;
+    if (e.target !== scroller) return false;
+    var rect = scroller.getBoundingClientRect();
+    return e.clientX >= rect.left + scroller.clientWidth || e.clientY >= rect.top + scroller.clientHeight;
+  };
+
+  Editor.prototype.blockSelectionRoot = function (el) {
+    return el.querySelector('.mf-view') || el.querySelector('.mf-source') || el;
+  };
+
+  function atomText(node) {
+    if (node.tagName === 'IMG') return node.getAttribute('alt') || '';
+    if (node.tagName === 'HR') return '---';
+    if (node.tagName === 'BR') return '\n';
+    return extractMathTex(node);
+  }
+
+  function visibleTextLength(text) {
+    return text.indexOf('\u200b') < 0 ? text.length : text.replace(/\u200b/g, '').length;
+  }
+
+  // Walk both directions over the same units. Math and images have visible
+  // text but can only be addressed before or after the element by a DOM Range.
+  function walkSelectionText(parent, visit) {
+    for (var node = parent.firstChild, i = 0; node; node = node.nextSibling, i++) {
+      if (node.nodeType === 3) {
+        if (visit(node, node.nodeValue, i, false)) return true;
+      } else if (node.nodeType === 1 && !node.matches(DOC_SELECTION_SKIP)) {
+        if (node.matches(SELECTION_ATOM)) {
+          if (visit(node, atomText(node), i, true)) return true;
+        } else if (walkSelectionText(node, visit)) return true;
+      }
+    }
+    return false;
+  }
+
   Editor.prototype.charOffsetAtPoint = function (view, node, offset) {
     if (!view || !node || !view.contains(node)) return 0;
-    try {
-      var r = document.createRange();
-      r.selectNodeContents(view);
-      r.setEnd(node, offset);
-      var frag = r.cloneContents();
-      var ignore = frag.querySelectorAll('.mf-quote-marker, .mf-delimiter, .mf-table-tools, .mf-fn-label, .mf-fn-back');
-      for (var i = 0; i < ignore.length; i++) ignore[i].remove();
-      return frag.textContent.replace(/\u200b/g, '').length;
-    } catch (_) {
-      return 0;
-    }
+    var prefix = document.createRange();
+    prefix.setStart(view, 0);
+    prefix.setEnd(node, offset);
+    var length = 0;
+    walkSelectionText(view, function (leaf, value, index, atom) {
+      if (!atom && leaf === node) {
+        length += visibleTextLength(value.slice(0, offset));
+        return true;
+      }
+      if (atom && leaf.contains(node)) {
+        if (offset > 0) length += Math.max(1, visibleTextLength(value));
+        return true;
+      }
+      var end = atom ? prefix.comparePoint(leaf.parentNode, index + 1) : prefix.comparePoint(leaf, value.length);
+      if (end > 0) return true;
+      length += atom ? Math.max(1, visibleTextLength(value)) : visibleTextLength(value);
+      return false;
+    });
+    return length;
   };
 
   Editor.prototype.pointAtCharOffset = function (view, targetOffset) {
     if (!view) return null;
-    var walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
+    if (targetOffset === Infinity) return { node: view, offset: view.childNodes.length };
     var remaining = Math.max(0, targetOffset);
-    var node, lastNode = null;
-    while ((node = walker.nextNode())) {
-      var p = node.parentElement;
-      if (p && p.closest('.mf-quote-marker, .mf-delimiter, .mf-table-tools, .katex, .mf-fn-label, .mf-fn-back')) continue;
-      lastNode = node;
-      var rawVal = node.nodeValue;
-      var count = 0;
-      for (var i = 0; i < rawVal.length; i++) {
-        if (rawVal.charCodeAt(i) === 0x200b) continue;
-        if (count === remaining) return { node: node, offset: i };
-        count++;
+    var point = { node: view, offset: 0 };
+    walkSelectionText(view, function (leaf, value, index, atom) {
+      var length = visibleTextLength(value);
+      if (atom) {
+        length = Math.max(1, length);
+        point = { node: leaf.parentNode, offset: index + (remaining > length / 2 ? 1 : 0) };
+      } else {
+        var offset = Math.min(remaining, length);
+        if (value.length !== length) {
+          offset = 0;
+          var count = 0;
+          while (offset < value.length && count < remaining) {
+            if (value.charCodeAt(offset++) !== 0x200b) count++;
+          }
+        }
+        point = { node: leaf, offset: offset };
       }
-      remaining -= count;
-    }
-    if (lastNode) return { node: lastNode, offset: lastNode.nodeValue.length };
-    return { node: view, offset: 0 };
+      if (remaining <= length) return true;
+      remaining -= length;
+      return false;
+    });
+    return point;
   };
 
-  Editor.prototype.edgeTextPoint = function (container, atStart) {
-    if (!container) return null;
-    var walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-    var first = null, last = null, n;
-    while ((n = walker.nextNode())) {
-      var p = n.parentElement;
-      if (p && p.closest('.mf-code-bar, .mf-table-tools, .mf-delimiter, .mf-quote-marker, .mf-fn-label, .mf-fn-back, script, style')) continue;
-      if (!n.nodeValue) continue;
-      if (!first) first = n;
-      last = n;
+  Editor.prototype.edgeTextPoint = function (view, atStart) {
+    return this.pointAtCharOffset(view, atStart ? 0 : Infinity);
+  };
+
+  Editor.prototype.docPointFromDom = function (node, offset) {
+    var idx = this.blockIndexFrom(node && (node.nodeType === 1 ? node : node.parentElement));
+    var el = this.app.virt.nodes.get(idx);
+    var b = this.app.blocks[idx];
+    if (!el || !b) return null;
+    var root = this.blockSelectionRoot(el);
+    if (!root.contains(node)) return null;
+    return { blockIdx: idx, blockId: b.id, charOffset: this.charOffsetAtPoint(root, node, offset) };
+  };
+
+  Editor.prototype.resolveDocPoint = function (x, y) {
+    var pt = this.resolveSelectionPoint(x, y);
+    return pt && this.docPointFromDom(pt.node, pt.offset);
+  };
+
+  Editor.prototype.resolveBlockIdx = function (pt) {
+    var idx = pt.blockId == null ? -1 : this.app.indexOfId(pt.blockId);
+    return idx >= 0 ? idx : Math.min(this.app.blocks.length - 1, Math.max(0, pt.blockIdx));
+  };
+
+  Editor.prototype.getDocSelectionBounds = function () {
+    if (!this._docSel || !this.app.blocks.length) return null;
+    var anchor = Object.assign({}, this._docSel.anchor, { blockIdx: this.resolveBlockIdx(this._docSel.anchor) });
+    var focus = Object.assign({}, this._docSel.focus, { blockIdx: this.resolveBlockIdx(this._docSel.focus) });
+    if (anchor.blockIdx === focus.blockIdx && anchor.charOffset === focus.charOffset) return null;
+    var reversed = anchor.blockIdx > focus.blockIdx ||
+      (anchor.blockIdx === focus.blockIdx && anchor.charOffset > focus.charOffset);
+    return { start: reversed ? focus : anchor, end: reversed ? anchor : focus, reversed: reversed };
+  };
+
+  Editor.prototype.hasDocSelection = function () {
+    return !!this.getDocSelectionBounds();
+  };
+
+  Editor.prototype.hasMultiBlockDocSelection = function () {
+    var bounds = this.getDocSelectionBounds();
+    return !!(bounds && bounds.start.blockIdx !== bounds.end.blockIdx);
+  };
+
+  Editor.prototype.clearDocSelection = function (keepAnchor) {
+    if (this._docSel) global.getSelection().removeAllRanges();
+    this._docSel = null;
+    if (!keepAnchor) this._selAnchor = null;
+  };
+
+  Editor.prototype.canUseDocSelection = function () {
+    var app = this.app;
+    var active = document.activeElement;
+    return !!(app.mode && !app._modalResolve && app.dom.welcome.classList.contains('hidden') &&
+      !(active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)));
+  };
+
+  Editor.prototype.activeDocSelectionBounds = function () {
+    return this._docSel && this.canUseDocSelection() ? this.getDocSelectionBounds() : null;
+  };
+
+  Editor.prototype.selectDocument = function () {
+    var blocks = this.app.blocks;
+    var first = 0, last = blocks.length - 1;
+    while (first <= last && (blocks[first].type === 'blank' || blocks[first].empty)) first++;
+    while (first <= last && (blocks[last].type === 'blank' || blocks[last].empty)) last--;
+    if (first > last) return false;
+    this._selAnchor = { blockIdx: first, blockId: blocks[first].id, charOffset: 0 };
+    this._docSel = { anchor: this._selAnchor, focus: { blockIdx: last, blockId: blocks[last].id, charOffset: Infinity } };
+    this.syncDocSelectionVisual();
+    return true;
+  };
+
+  Editor.prototype.closeSelectionEditor = function () {
+    var el = this.app.virt.nodes.get(this.editing);
+    var view = this.rich && el && el.querySelector('.mf-view');
+    if (!view || this.changed) return this.commit(false);
+    this.exitRichInPlace(el, view);
+    return true;
+  };
+
+  Editor.prototype.startShiftSelection = function (e) {
+    var sel = global.getSelection();
+    var view = this.rich && this.activeView();
+    var nativeAnchor = sel && this.docPointFromDom(sel.anchorNode, sel.anchorOffset);
+    var anchor = (view && view.contains(sel.anchorNode) && nativeAnchor) ||
+      (this._docSel && this._docSel.anchor) || nativeAnchor || this._selAnchor;
+    var focus = this.resolveDocPoint(e.clientX, e.clientY);
+    if (!anchor || !focus) return;
+
+    var sameEditingBlock = view && this.editing === this.resolveBlockIdx(anchor) &&
+      this.editing === this.resolveBlockIdx(focus);
+    e.preventDefault();
+    if (!sameEditingBlock && this.editing >= 0 && !this.closeSelectionEditor()) return;
+    this._shiftClicked = true;
+    this._selAnchor = anchor;
+    var idx = this.resolveBlockIdx(anchor);
+    if (idx === this.resolveBlockIdx(focus)) {
+      this.clearDocSelection(true);
+      var el = this.app.virt.nodes.get(idx);
+      if (el) {
+        var root = this.blockSelectionRoot(el);
+        var a = this.pointAtCharOffset(root, anchor.charOffset);
+        var f = this.pointAtCharOffset(root, focus.charOffset);
+        restoreSelectionPoints(sel, a.node, a.offset, f.node, f.offset);
+      }
+      this.scheduleContext();
+      return;
     }
-    if (atStart && first) return { node: first, offset: 0 };
-    if (!atStart && last) return { node: last, offset: last.nodeValue.length };
-    return { node: container, offset: atStart ? 0 : container.childNodes.length };
+
+    this._shiftSelecting = true;
+    this._docSel = { anchor: anchor, focus: focus };
+    this.syncDocSelectionVisual();
+  };
+
+  Editor.prototype.syncDocSelectionVisual = function () {
+    if (!this._docSel || this._syncingDocSel) return;
+    var bounds = this.getDocSelectionBounds();
+    var first = null, last = null, firstIdx = Infinity, lastIdx = -1;
+    if (bounds) {
+      this.app.virt.nodes.forEach(function (el, idx) {
+        if (idx < bounds.start.blockIdx || idx > bounds.end.blockIdx || el.classList.contains('mf-block-blank')) return;
+        if (idx < firstIdx) { first = el; firstIdx = idx; }
+        if (idx > lastIdx) { last = el; lastIdx = idx; }
+      });
+    }
+    var sel = global.getSelection();
+    this._syncingDocSel = true;
+    try {
+      if (!first || !last) {
+        if (sel.rangeCount) sel.removeAllRanges();
+      } else {
+        var firstRoot = this.blockSelectionRoot(first);
+        var lastRoot = this.blockSelectionRoot(last);
+        var start = this.pointAtCharOffset(firstRoot, firstIdx === bounds.start.blockIdx ? bounds.start.charOffset : 0);
+        var end = this.pointAtCharOffset(lastRoot, lastIdx === bounds.end.blockIdx ? bounds.end.charOffset : Infinity);
+        var a = bounds.reversed ? end : start;
+        var f = bounds.reversed ? start : end;
+        if (sel.anchorNode !== a.node || sel.anchorOffset !== a.offset || sel.focusNode !== f.node || sel.focusOffset !== f.offset) {
+          restoreSelectionPoints(sel, a.node, a.offset, f.node, f.offset);
+        }
+      }
+    } finally {
+      this._syncingDocSel = false;
+    }
+    this.scheduleContext();
   };
 
   Editor.prototype.exitRichInPlace = function (el, view) {
@@ -4172,52 +4538,9 @@
     this.scheduleContext();
   };
 
-  Editor.prototype.beginCrossBlockDrag = function (activeEl, activeView) {
-    var origin = this._dragOrigin;
-    if (!origin || !activeEl || !activeView) return false;
-    var sel = global.getSelection();
-    var anchorNode = null, anchorOffset = 0;
-    if (sel && sel.anchorNode && activeView.contains(sel.anchorNode)) {
-      anchorNode = sel.anchorNode;
-      anchorOffset = sel.anchorOffset;
-    } else if (origin.fallbackNode && activeView.contains(origin.fallbackNode)) {
-      anchorNode = origin.fallbackNode;
-      anchorOffset = origin.fallbackOffset;
-    } else {
-      var rStart = this.caretRangeAtPoint(origin.x, origin.y);
-      if (rStart && activeView.contains(rStart.startContainer)) {
-        anchorNode = rStart.startContainer;
-        anchorOffset = rStart.startOffset;
-      }
-    }
-    if (!anchorNode) return false;
-
-    var anchorCharOff = this.charOffsetAtPoint(activeView, anchorNode, anchorOffset);
-    origin.crossed = true;
-    this.dragged = true;
-
-    if (!this.changed) {
-      this.exitRichInPlace(activeEl, activeView);
-      if (anchorNode.isConnected && activeView.contains(anchorNode)) {
-        origin.anchorNode = anchorNode;
-        origin.anchorOffset = anchorOffset;
-      } else {
-        var pt = this.pointAtCharOffset(activeView, anchorCharOff);
-        if (!pt) return false;
-        origin.anchorNode = pt.node;
-        origin.anchorOffset = pt.offset;
-      }
-    } else {
-      if (!this.commit(false)) return false;
-      var newIdx = (origin.blockId !== null && this.app.indexOfId) ? this.app.indexOfId(origin.blockId) : origin.idx;
-      var newEl = newIdx >= 0 ? this.app.virt.nodes.get(newIdx) : null;
-      var newView = newEl && newEl.querySelector('.mf-view');
-      if (!newView) return false;
-      var pt2 = this.pointAtCharOffset(newView, anchorCharOff);
-      if (!pt2) return false;
-      origin.anchorNode = pt2.node;
-      origin.anchorOffset = pt2.offset;
-    }
+  Editor.prototype.beginCrossBlockDrag = function (origin) {
+    if (!this.closeSelectionEditor()) return false;
+    origin.idx = this.resolveBlockIdx(origin.anchorDocPoint);
     return true;
   };
 
@@ -4226,14 +4549,25 @@
     var scroller = this.app.dom && this.app.dom.scroller;
     if (!content || !scroller) return null;
     var sRect = scroller.getBoundingClientRect();
-    var cx = Math.max(sRect.left + 2, Math.min(sRect.right - 2, clientX));
-    var cy = Math.max(sRect.top + 2, Math.min(sRect.bottom - 2, clientY));
+    var cx = Math.max(sRect.left + 2, Math.min(sRect.left + scroller.clientWidth - 2, clientX));
+    var cy = Math.max(sRect.top + 2, Math.min(sRect.top + scroller.clientHeight - 2, clientY));
+
+    var hit = document.elementFromPoint(cx, cy);
+    var hitBlock = hit && hit.closest('.mf-block:not(.mf-block-blank)');
+    var atom = hitBlock && hit.closest(SELECTION_ATOM);
+    if (atom && content.contains(atom)) {
+      atom = atom.closest('.mf-math-block') || atom;
+      var rect = atom.getBoundingClientRect();
+      var index = Array.prototype.indexOf.call(atom.parentNode.childNodes, atom);
+      return { node: atom.parentNode, offset: index + (cx >= rect.left + rect.width / 2 ? 1 : 0) };
+    }
 
     var r = this.caretRangeAtPoint(cx, cy);
     if (r && r.startContainer && content.contains(r.startContainer) && r.startContainer !== content) {
       var el = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
       var blk = el && el.closest ? el.closest('.mf-block') : null;
-      if (blk && !blk.classList.contains('mf-block-blank')) {
+      if (blk && (!hitBlock || blk === hitBlock) && !blk.classList.contains('mf-block-blank') &&
+          this.blockSelectionRoot(blk).contains(r.startContainer)) {
         return { node: r.startContainer, offset: r.startOffset };
       }
     }
@@ -4257,7 +4591,7 @@
       }
     }
     if (!targetBlock) return null;
-    var view = targetBlock.querySelector('.mf-view') || targetBlock;
+    var view = this.blockSelectionRoot(targetBlock);
     var vr = view.getBoundingClientRect();
     if (position === 'inside' && vr.width > 0) {
       var clampedX = Math.max(vr.left + 2, Math.min(vr.right - 2, cx));
@@ -4270,28 +4604,46 @@
     return this.edgeTextPoint(view, position === 'above');
   };
 
-  Editor.prototype.extendCrossBlockSelection = function (clientX, clientY) {
+  Editor.prototype.updateDragSelection = function (x, y) {
     var origin = this._dragOrigin;
-    if (!origin || !origin.crossed || !origin.anchorNode || !origin.anchorNode.isConnected) return false;
-    var focus = this.resolveSelectionPoint(clientX, clientY);
-    if (!focus || !focus.node || !focus.node.isConnected) return false;
-    var sel = global.getSelection();
-    if (!sel) return false;
-    try {
-      if (sel.setBaseAndExtent) {
-        sel.setBaseAndExtent(origin.anchorNode, origin.anchorOffset, focus.node, focus.offset);
-      } else {
-        var r = document.createRange();
-        r.setStart(origin.anchorNode, origin.anchorOffset);
-        r.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(r);
-        sel.extend(focus.node, focus.offset);
+    if (!this._shiftSelecting && !origin) return false;
+    var focus = this.resolveDocPoint(x, y);
+    if (!focus) return false;
+    if (this._shiftSelecting && this._docSel) {
+      this._docSel.focus = focus;
+    } else if (origin) {
+      if (!origin.crossed && origin.idx !== focus.blockIdx) {
+        if (origin.fromEditing && this.editing >= 0 && !this.beginCrossBlockDrag(origin)) return false;
+        origin.crossed = true;
+        this.dragged = true;
       }
-      return true;
-    } catch (_) {
-      return false;
+      if (!origin.crossed && !(origin.fromLink && this.dragged)) return false;
+      this._docSel = { anchor: origin.anchorDocPoint, focus: focus };
+      this._selAnchor = origin.anchorDocPoint;
     }
+    this.syncDocSelectionVisual();
+    return true;
+  };
+
+  Editor.prototype.syncSelectionAfterRender = function () {
+    var scrollTop = this.app.dom.scroller.scrollTop;
+    if (this.mouseSelecting && this._dragLastPoint && scrollTop !== this._dragScrollTop) {
+      this._dragScrollTop = scrollTop;
+      if (this.updateDragSelection(this._dragLastPoint.x, this._dragLastPoint.y)) return;
+    }
+    var virt = this.app.virt;
+    // A clean caret can be remembered after its editing block leaves the
+    // overscan window. Keep nearby edits and unsaved changes mounted.
+    if (!this.mouseSelecting && this.rich && !this.changed && !this.composing && this._selAnchor &&
+        (this.editing < virt.first - 80 || this.editing > virt.last + 80)) {
+      var el = virt.nodes.get(this.editing);
+      var view = el && el.querySelector('.mf-view');
+      if (view && global.getSelection().isCollapsed) {
+        this.exitRichInPlace(el, view);
+        virt.requestRender();
+      }
+    }
+    this.syncDocSelectionVisual();
   };
 
   Editor.prototype.stopDragScroll = function () {
@@ -4304,7 +4656,7 @@
   Editor.prototype.updateDragScroll = function () {
     var self = this;
     var scroller = this.app.dom && this.app.dom.scroller;
-    if (!scroller || !this._dragOrigin || !this._dragOrigin.crossed || !this._dragLastPoint) {
+    if (!scroller || !(this._shiftSelecting || (this._dragOrigin && this._dragOrigin.crossed)) || !this._dragLastPoint) {
       this.stopDragScroll();
       return;
     }
@@ -4318,24 +4670,14 @@
     if (this._dragScrollRaf) return;
     this._dragScrollRaf = requestAnimationFrame(function () {
       self._dragScrollRaf = 0;
-      if (!self.mouseSelecting || !self._dragOrigin || !self._dragOrigin.crossed || !self._dragLastPoint) return;
+      if (!self.mouseSelecting || !(self._shiftSelecting || (self._dragOrigin && self._dragOrigin.crossed)) || !self._dragLastPoint) return;
       var before = scroller.scrollTop;
       scroller.scrollTop += delta;
       if (scroller.scrollTop !== before) {
         self.app.virt.render(false);
-        self.extendCrossBlockSelection(self._dragLastPoint.x, self._dragLastPoint.y);
       }
       self.updateDragScroll();
     });
-  };
-
-  Editor.prototype.hasAdjacentEditableBlock = function (idx, dir) {
-    var blocks = this.app.blocks;
-    var isSource = this.app.mode === 'source';
-    for (var i = idx + dir; i >= 0 && i < blocks.length; i += dir) {
-      if (isSource || blocks[i].type !== 'blank') return true;
-    }
-    return false;
   };
 
   Editor.prototype.isViewVisuallyEmpty = function (view) {
@@ -4468,6 +4810,8 @@
   };
 
   Editor.prototype.deleteContentSelection = function () {
+    var bounds = this.getDocSelectionBounds();
+    if (bounds) return this.deleteDocSelection(bounds);
     var sel = global.getSelection();
     if (!sel || !sel.rangeCount || sel.isCollapsed) return false;
     var range = sel.getRangeAt(0);
@@ -4529,6 +4873,40 @@
       } catch (_) {}
     }
 
+    return this.mergeSelectionBlocks(startIdx, endIdx, prefixMd, suffixMd, seamOffset);
+  };
+
+  Editor.prototype.deleteDocSelection = function (bounds) {
+    var app = this.app, start = bounds.start, end = bounds.end;
+    var i = start.blockIdx, j = end.blockIdx;
+    var first = app.blocks[i], last = app.blocks[j];
+    if (app.mode === 'source') {
+      var rawFirst = MF.blockRaw(app.li, first), rawLast = MF.blockRaw(app.li, last);
+      var prefix = rawFirst.slice(0, sourceSliceOffset(rawFirst, start.charOffset));
+      var suffix = rawLast.slice(sourceSliceOffset(rawLast, end.charOffset));
+      return this.applySelectionDeletion(i, j, prefix + suffix, prefix.replace(/\r\n/g, '\n').length);
+    }
+
+    var opts = Object.assign(app.renderOpts(), { hadNewline: false });
+    var prefixMd = '', suffixMd = '', seamOffset = start.charOffset;
+    if (start.charOffset > 0) {
+      var firstRoot = this.docBlockRoot(i, opts);
+      seamOffset = Math.min(start.charOffset, this.charOffsetAtPoint(firstRoot, firstRoot, firstRoot.childNodes.length));
+      prefixMd = this.markdownFromSelectionRange(this.docBlockRange(firstRoot, 0, seamOffset), opts);
+    }
+    if (end.charOffset === 0) {
+      suffixMd = MF.blockRaw(app.li, last).replace(/\r?\n$/, '');
+    } else if (end.charOffset !== Infinity) {
+      var lastRoot = i === j && firstRoot ? firstRoot : this.docBlockRoot(j, opts);
+      if (end.charOffset < this.charOffsetAtPoint(lastRoot, lastRoot, lastRoot.childNodes.length)) {
+        suffixMd = this.markdownFromSelectionRange(this.docBlockRange(lastRoot, end.charOffset, Infinity), opts);
+      }
+    }
+    if (prefixMd && last.type === 'heading') suffixMd = suffixMd.replace(/^#{1,6}[ \t]+/, '');
+    return this.mergeSelectionBlocks(i, j, prefixMd, suffixMd, seamOffset);
+  };
+
+  Editor.prototype.mergeSelectionBlocks = function (startIdx, endIdx, prefixMd, suffixMd, seamOffset) {
     var mergedRaw = '';
     if (prefixMd || suffixMd) {
       if (prefixMd && suffixMd && (/\n/.test(prefixMd) || /^(?:[-*+] |\d+[.)] |> |```|\$\$|\|)/.test(prefixMd))) {
@@ -4538,6 +4916,12 @@
       }
     }
 
+    return this.applySelectionDeletion(startIdx, endIdx, mergedRaw, seamOffset);
+  };
+
+  Editor.prototype.applySelectionDeletion = function (startIdx, endIdx, mergedRaw, seamOffset) {
+    var app = this.app;
+    this.clearDocSelection(false);
     var targetIdx = app.mergeBlocks(startIdx, endIdx, mergedRaw);
     if (targetIdx >= 0) {
       app.virt.scrollToIndex(targetIdx, 'nearest');
@@ -4551,6 +4935,11 @@
   Editor.prototype.finishMouseSelection = function (fromBlur) {
     var wasDragged = this.dragged;
     this.mouseSelecting = false;
+    this._shiftSelecting = false;
+    if (this._shiftClicked) {
+      var self = this;
+      setTimeout(function () { self._shiftClicked = false; }, 0);
+    }
     this.suppressMarkers = false;
     this._dragOrigin = null;
     this._dragLastPoint = null;
@@ -4571,7 +4960,7 @@
         }
       }
     }
-    if (!fromBlur && wasDragged && this.editing < 0 && this.app.mode !== 'source' && this.app.settings.clickMode === 'single') {
+    if (!fromBlur && wasDragged && !this.hasDocSelection() && this.editing < 0 && this.app.mode !== 'source' && this.app.settings.clickMode === 'single') {
       var sel = global.getSelection();
       if (sel && sel.rangeCount && !sel.isCollapsed) {
         var hits = this.contentSelectionBlocks(sel.getRangeAt(0));
