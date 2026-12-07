@@ -601,6 +601,359 @@ async function runSmoke() {
     fnUnwrappedClose.refs === 0 && fnUnwrappedClose.raw === '右界定符[^6结束',
     { fnPlainClick, fnInlineEdited, fnCtrlJump, fnBackJump, fnTouchReveal, fnCaretEditedOpen, fnUnwrappedOpen, fnDeletedClose, fnUnwrappedClose });
 
+  /* ============ Empty-doc top breathing margin, select-all Backspace & empty-line navigation (v2.1.4) ============ */
+  await run('window.__app.newFile()');
+  await wait(120);
+  await shot('29-empty-doc');
+  const emptyLayout = await run('(function(){ var a=window.__app,sc=a.dom.scroller.getBoundingClientRect(),b0=a.virt.nodes.get(0),b0r=b0.getBoundingClientRect(),v0=b0.querySelector(".mf-view"),sel=getSelection(),rr=sel.rangeCount?sel.getRangeAt(0).getBoundingClientRect():null; return { deltaTop:Math.round(b0r.top-sc.top), caretDelta:rr?Math.round(rr.top-sc.top):0, b0H:Math.round(b0r.height), hasEmpty:b0.classList.contains("mf-empty-block"), hasPlaceholder:getComputedStyle(v0,"::before").content!=="none", editing:a.editor.editing, dirty:a.dirty }; })()');
+  // Pressing Backspace on untouched empty doc stays clean and does not mark dirty
+  await sendKey('Backspace');
+  const bsOnUntouched = await run('({ dirty: window.__app.dirty, editing: window.__app.editor.editing, hasEmpty: window.__app.virt.nodes.get(0).classList.contains("mf-empty-block") })');
+  // IME compositionstart immediately hides placeholder; cancelled composition restores it
+  const imeEmpty = await run('(function(){ var a=window.__app,b0=a.virt.nodes.get(0),v0=b0.querySelector(".mf-view"); v0.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true})); var hiddenDuring=!b0.classList.contains("mf-empty-block"); v0.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true,data:""})); a.editor.syncEmptyBlockState(0,v0); var restoredAfter=b0.classList.contains("mf-empty-block"); return { hiddenDuring:hiddenDuring, restoredAfter:restoredAfter }; })()');
+  // Typing immediately hides placeholder
+  await sendChars('顶部首行内容');
+  const emptyTyped = await run('(function(){ var a=window.__app,b0=a.virt.nodes.get(0),v0=b0.querySelector(".mf-view"); return { hasEmpty:b0.classList.contains("mf-empty-block"), placeholderGone:getComputedStyle(v0,"::before").content==="none", text:v0.textContent.replace(/\\u200b/g,"") }; })()');
+  // Clicking in the 48px top margin after blur re-enters block 0
+  await run('window.__app.editor.commit(false)');
+  await wait(30);
+  const topMarginPt = await run('(function(){ var sc=window.__app.dom.scroller.getBoundingClientRect(); return { x:Math.round(sc.left+260), y:Math.round(sc.top+16) }; })()');
+  await sendMouseClick(topMarginPt.x, topMarginPt.y);
+  const topMarginClick = await run('({ editing: window.__app.editor.editing, rich: window.__app.editor.rich })');
+  rec('empty document has comfortable top breathing margin, clean placeholder toggle & top-margin click focus',
+    emptyLayout.deltaTop >= 40 && emptyLayout.caretDelta >= 40 && emptyLayout.b0H <= 48 &&
+    emptyLayout.hasEmpty && emptyLayout.hasPlaceholder && emptyLayout.editing === 0 && !emptyLayout.dirty &&
+    !bsOnUntouched.dirty && bsOnUntouched.editing === 0 && bsOnUntouched.hasEmpty &&
+    imeEmpty.hiddenDuring && imeEmpty.restoredAfter &&
+    !emptyTyped.hasEmpty && emptyTyped.placeholderGone && emptyTyped.text === '顶部首行内容' &&
+    topMarginClick.editing === 0 && topMarginClick.rich,
+    { emptyLayout, bsOnUntouched, imeEmpty, emptyTyped, topMarginClick });
+
+  // Bug 2: Select-all + Backspace via Ctrl+A, footnote-bearing line, drag-below, drag-above, drag-from-margin, blurred selectAll, and cross-paragraph drag
+  await run('window.__app.newFile()');
+  await wait(80);
+  await sendChars('全选删除测试[^1]');
+  win.webContents.selectAll();
+  await wait(30);
+  await sendKey('Backspace');
+  const delCtrlA = await run('(function(){ var a=window.__app,b0=a.virt.nodes.get(0),v0=b0.querySelector(".mf-view"); return { text:v0.textContent.replace(/\\u200b/g,""), hasEmpty:b0.classList.contains("mf-empty-block"), editing:a.editor.editing }; })()');
+
+  await sendChars('向下微偏拖选删除');
+  const topBox = await run('(function(){ var r=window.__app.virt.nodes.get(0).querySelector(".mf-view").getBoundingClientRect(); return { left:Math.round(r.left), top:Math.round(r.top), bottom:Math.round(r.bottom) }; })()');
+  await sendMouseDrag(topBox.left + 200, topBox.top + 14, topBox.left - 10, topBox.bottom + 14, false);
+  await sendKey('Backspace');
+  const delDragBelow = await run('(function(){ var a=window.__app,b0=a.virt.nodes.get(0),v0=b0.querySelector(".mf-view"); return { text:v0.textContent.replace(/\\u200b/g,""), hasEmpty:b0.classList.contains("mf-empty-block"), editing:a.editor.editing }; })()');
+
+  await sendChars('向上微偏拖选删除');
+  await sendMouseDrag(topBox.left + 200, topBox.top + 14, topBox.left - 10, topBox.top - 14, false);
+  await sendKey('Backspace');
+  const delDragAbove = await run('(function(){ var a=window.__app,b0=a.virt.nodes.get(0),v0=b0.querySelector(".mf-view"); return { text:v0.textContent.replace(/\\u200b/g,""), hasEmpty:b0.classList.contains("mf-empty-block"), editing:a.editor.editing }; })()');
+
+  await sendChars('从留白起手拖选删除');
+  await sendMouseDrag(topBox.left - 32, topBox.top + 14, topBox.left + 220, topBox.top + 14, false);
+  await sendKey('Backspace');
+  const delDragMargin = await run('(function(){ var a=window.__app,b0=a.virt.nodes.get(0),v0=b0.querySelector(".mf-view"); return { text:v0.textContent.replace(/\\u200b/g,""), hasEmpty:b0.classList.contains("mf-empty-block"), editing:a.editor.editing }; })()');
+
+  await sendChars('失焦全选后删除');
+  await run('window.__app.editor.commit(false)');
+  await wait(25);
+  win.webContents.selectAll();
+  await wait(30);
+  await sendKey('Backspace');
+  const delBlurred = await run('(function(){ var a=window.__app; var ed=a.editor.editing; a.editor.commit(false); return { ed:ed, type:a.blocks[0].type, empty:!!a.blocks[0].empty, raw:a.serialize() }; })()');
+
+  await run('window.__app.openText("第一段前半 后半\\n\\n第二段中间\\n\\n第三段前半 保留尾巴\\n","multi-del.md",null)');
+  await wait(60);
+  const mCoords = await run('(function(){ var out=[]; document.querySelectorAll("#write .mf-block .mf-p").forEach(function(p){ var r=p.getBoundingClientRect(); out.push({ left:Math.round(r.left), midY:Math.round(r.top+r.height/2) }); }); return out; })()');
+  await sendMouseDrag(mCoords[0].left + 64, mCoords[0].midY, mCoords[2].left + 80, mCoords[2].midY, true);
+  await sendKey('Backspace');
+  const delMulti = await run('(function(){ var a=window.__app,raw=a.serialize(); a.undo(); var undone=a.serialize(); return { raw:raw, undone:undone }; })()');
+
+  rec('top-line select-all (Ctrl+A, drag above/below/margin, blurred) and multi-block drag delete cleanly with Backspace',
+    delCtrlA.text === '' && delCtrlA.hasEmpty && delCtrlA.editing === 0 &&
+    delDragBelow.text === '' && delDragBelow.hasEmpty && delDragBelow.editing === 0 &&
+    delDragAbove.text === '' && delDragAbove.hasEmpty && delDragAbove.editing === 0 &&
+    delDragMargin.text === '' && delDragMargin.hasEmpty && delDragMargin.editing === 0 &&
+    delBlurred.ed === 0 && delBlurred.type === 'paragraph' && delBlurred.empty && delBlurred.raw === '' &&
+    delMulti.raw === '第一段前 保留尾巴\n' && delMulti.undone.indexOf('第二段中间') >= 0,
+    { delCtrlA, delDragBelow, delDragAbove, delDragMargin, delBlurred, delMulti });
+
+  // Bug 3: Empty top line + Enter x3 -> ArrowUp and Backspace both return all the way to line 1 cleanly
+  await run('window.__app.newFile()');
+  await wait(80);
+  const caretProbeExpr = '(function(){ var a=window.__app,s=getSelection(),r=s.rangeCount?s.getRangeAt(0):null,rects=r?r.getClientRects():[],rr=rects.length?rects[0]:(r?r.getBoundingClientRect():null); return { editing:a.editor.editing, rich:a.editor.rich, blocks:a.blocks.length, top:rr?Math.round(rr.top):null, b0H:Math.round(a.virt.heights.get(0)), hasEmpty:!!(a.virt.nodes.get(0)&&a.virt.nodes.get(0).classList.contains("mf-empty-block")) }; })()';
+  const navInit = await run(caretProbeExpr);
+  await sendKey('Return');
+  await sendKey('Return');
+  await sendKey('Return');
+  const navDown = await run(caretProbeExpr);
+  await sendKey('Up');
+  const navUp1 = await run(caretProbeExpr);
+  await sendKey('Up');
+  const navUp2 = await run(caretProbeExpr);
+  await sendKey('Up');
+  const navUp3 = await run(caretProbeExpr);
+  await sendKey('Up');
+  const navUp4 = await run(caretProbeExpr);
+  await sendChars('顶行输入');
+  const navTyped = await run('({ raw: window.__app.serialize(), b0H: Math.round(window.__app.virt.heights.get(0)) })');
+
+  await run('window.__app.newFile()');
+  await wait(80);
+  const bsInit = await run(caretProbeExpr);
+  await sendKey('Return');
+  await sendKey('Return');
+  await sendKey('Return');
+  await sendKey('Backspace');
+  const bsStep1 = await run(caretProbeExpr);
+  await sendKey('Backspace');
+  const bsStep2 = await run(caretProbeExpr);
+  await sendKey('Backspace');
+  const bsStep3 = await run(caretProbeExpr);
+  await sendKey('Backspace');
+  const bsStep4 = await run(caretProbeExpr);
+  await sendChars('退格回顶行');
+  const bsTyped = await run('window.__app.serialize()');
+
+  rec('empty lines created via Enter navigate all the way back to line 1 via ArrowUp and Backspace without trapping on line 2',
+    navDown.editing === 6 && navUp1.editing === 4 && navUp2.editing === 2 &&
+    navUp3.editing === 0 && navUp3.top === navInit.top && navUp3.b0H === navInit.b0H &&
+    navUp4.editing === 0 && navUp4.top === navInit.top &&
+    navTyped.raw === '顶行输入\n' && navTyped.b0H === navInit.b0H &&
+    bsStep1.editing === 4 && bsStep1.rich && bsStep2.editing === 2 && bsStep2.rich &&
+    bsStep3.editing === 0 && bsStep3.rich && bsStep3.blocks === 1 && bsStep3.top === bsInit.top && bsStep3.hasEmpty &&
+    bsStep4.editing === 0 && bsStep4.top === bsInit.top &&
+    bsTyped === '退格回顶行',
+    { navInit, navDown, navUp1, navUp2, navUp3, navUp4, navTyped, bsInit, bsStep1, bsStep2, bsStep3, bsStep4, bsTyped });
+
+  // Connected blockquote Enter continuation (> abc + Enter + d => > abc\n>\n> d) + nested + exit + Backspace merge
+  async function sendEnterKey() {
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+    win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    await wait(40);
+  }
+  await run('window.__app.newFile()');
+  await wait(80);
+  await sendChars('> abc');
+  await sendEnterKey();
+  await sendChars('d');
+  const qNewDoc = await run('({ raw: window.__app.serialize(), bqCount: document.querySelectorAll("#write blockquote").length, pCount: document.querySelectorAll("#write blockquote p").length })');
+
+  await run('window.__app.openText("> abc\\n","q-multi.md",null)');
+  await wait(50);
+  await run('window.__app.editor.enter(0,{atStart:false})');
+  await sendEnterKey();
+  await sendChars('d');
+  await sendEnterKey();
+  await sendChars('e');
+  const qThreeP = await run('window.__app.serialize()');
+
+  await run('window.__app.openText("> > abc\\n","q-nested.md",null)');
+  await wait(50);
+  await run('window.__app.editor.enter(0,{atStart:false})');
+  await sendEnterKey();
+  await sendChars('d');
+  const qNested = await run('window.__app.serialize()');
+
+  await run('window.__app.openText("> > abc\\n","q-stepout.md",null)');
+  await wait(50);
+  await run('window.__app.editor.enter(0,{atStart:false})');
+  await sendEnterKey();
+  await sendEnterKey();
+  await sendChars('outer');
+  const qStepOut = await run('window.__app.serialize()');
+
+  await run('window.__app.openText("> abc\\n","q-exit.md",null)');
+  await wait(50);
+  await run('window.__app.editor.enter(0,{atStart:false})');
+  await sendEnterKey();
+  await sendEnterKey();
+  await sendChars('outside');
+  const qExit = await run('window.__app.serialize()');
+
+  await run('window.__app.openText("> abc\\n>\\n> d\\n","q-merge.md",null)');
+  await wait(50);
+  await run('(function(){ var a=window.__app; a.editor.enter(0,{atStart:false}); var p2=document.querySelectorAll("#write blockquote p")[1]; a.editor.placeCaretInQuoteParagraph(p2, true); })()');
+  await sendKey('Backspace');
+  const qMerge = await run('window.__app.serialize()');
+
+  rec('Enter inside blockquote keeps paragraphs connected via > lines, supports nested step-out, double-Enter exit & Backspace merge',
+    qNewDoc.raw === '> abc\n>\n> d' && qNewDoc.bqCount === 1 && qNewDoc.pCount === 2 &&
+    qThreeP === '> abc\n>\n> d\n>\n> e\n' &&
+    qNested === '> > abc\n> >\n> > d\n' &&
+    qStepOut === '> > abc\n>\n> outer\n' &&
+    qExit === '> abc\n\noutside\n' &&
+    qMerge === '> abcd\n',
+    { qNewDoc, qThreeP, qNested, qStepOut, qExit, qMerge });
+
+  /* ============ Structural Typography Spacing & Immediate Bold Delimiter Unwrapping ============ */
+  const structuredDoc = [
+    '# 提纲', '',
+    '- 第一条纲要说明',
+    '- 第二条纲要说明',
+    '- 第三条纲要说明', '',
+    '# 正文', '',
+    '## 第一节标题', '',
+    '这是第一段正文内容，用来验证段落与段落之间的合理留白，以及二级标题紧随一级标题时的从属间距关系。', '',
+    '这是第二段正文内容，紧接着会引出一段较长的学术引文，用以区分正文段落和引用块之间的层次。', '',
+    '> 这是一段独立引用块。引用块前后应当拥有略大于普通段间距的呼吸空间，使引文在视觉上与正文清晰区隔。', '',
+    '其要点可列举如下：', '',
+    '- 列表第一项',
+    '- 列表第二项',
+    '- 列表第三项', '',
+    '## 第二节标题', '',
+    '新小节正文。二级标题上方应有明显大于下方的段前留白，体现格式塔邻近原则。', '',
+    '# 笔记', '',
+    '新章节正文。一级标题上方应有更宽阔的章节分隔留白。', ''
+  ].join('\n');
+  await run('window.__app.openText(' + JSON.stringify(structuredDoc) + ', "spacing-check.md", null)');
+  await wait(120);
+  await run('window.__app.dom.toast.classList.remove("show"); true');
+  await wait(40);
+  await shot('30-structural-spacing');
+  const spacingMetrics = await run(`(function(){
+    var a = window.__app;
+    var nodes = Array.from(a.virt.nodes.entries())
+      .filter(function(x){ return a.blocks[x[0]].type !== 'blank'; })
+      .sort(function(x,y){ return x[0] - y[0]; });
+    var items = nodes.map(function(entry){
+      var el = entry[1], inner = el.querySelector('.mf-view > *');
+      var br = el.getBoundingClientRect(), ir = inner.getBoundingClientRect();
+      return { idx: entry[0], tag: inner.tagName, text: inner.textContent.trim().slice(0, 12), br: br, ir: ir, inner: inner };
+    });
+    var overlaps = 0;
+    for (var i = 1; i < items.length; i++) {
+      if (items[i].br.top < items[i - 1].br.bottom - 1) overlaps++;
+    }
+    function gap(i) { return Math.round(items[i].ir.top - items[i - 1].ir.bottom); }
+    var firstH1Mt = parseFloat(getComputedStyle(items[0].inner).marginTop);
+    var liPs = items[1].inner.querySelectorAll('.mf-li > .mf-p');
+    var tightLiPMargin = Array.from(liPs).every(function(p){
+      var cs = getComputedStyle(p);
+      return parseFloat(cs.marginTop) === 0 && parseFloat(cs.marginBottom) === 0;
+    });
+    var lis = items[1].inner.querySelectorAll('.mf-li');
+    var liGap = Math.round(lis[1].getBoundingClientRect().top - lis[0].getBoundingClientRect().bottom);
+    return {
+      overlaps: overlaps,
+      firstH1Mt: firstH1Mt,
+      tightLiPMargin: tightLiPMargin,
+      liGap: liGap,
+      h1ToUl: gap(1),
+      ulToH1: gap(2),
+      h1ToH2: gap(3),
+      h2ToP: gap(4),
+      pToP: gap(5),
+      pToQuote: gap(6),
+      quoteToP: gap(7),
+      pToUl: gap(8),
+      ulToH2: gap(9),
+      h2ToP2: gap(10),
+      pToH1: gap(11),
+      h1ToP: gap(12)
+    };
+  })()`);
+  rec('structural spacing hierarchy clearly separates chapters, headings, quotes, lists & paragraphs with zero overlap',
+    spacingMetrics.overlaps === 0 &&
+    spacingMetrics.firstH1Mt === 0 &&
+    spacingMetrics.tightLiPMargin &&
+    spacingMetrics.liGap < spacingMetrics.pToP &&
+    spacingMetrics.pToP >= 13 && spacingMetrics.pToP <= 20 &&
+    spacingMetrics.pToQuote > spacingMetrics.pToP &&
+    spacingMetrics.quoteToP > spacingMetrics.pToP &&
+    spacingMetrics.ulToH2 >= 30 && spacingMetrics.ulToH2 >= spacingMetrics.h2ToP2 * 1.8 &&
+    spacingMetrics.ulToH1 >= 38 && spacingMetrics.ulToH1 > spacingMetrics.ulToH2 &&
+    spacingMetrics.pToH1 >= 38 && spacingMetrics.pToH1 >= spacingMetrics.h1ToP * 1.8 &&
+    spacingMetrics.h1ToH2 < spacingMetrics.ulToH2,
+    spacingMetrics);
+
+  // Manual deletion of ** around **XXX** immediately un-bolds from every caret entry point
+  // 1) Delete closing ** from close delimiter span, then opening **
+  await run('window.__app.openText("前面 **加粗文字** 后面\\n", "unbold-1.md", null)');
+  await wait(40);
+  await run('(function(){ var a=window.__app; a.editor.enter(0,{atStart:false}); var v=a.editor.activeView(), st=v.querySelector("strong"); var r=document.createRange(); r.setStart(st.firstChild,1); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); a.editor.updateContext(); var cl=v.querySelector(".mf-delimiter-close"); a.editor.placeCaretInSpan(cl, cl.textContent.length); })()');
+  await sendKey('Backspace');
+  const ub1After1 = await run('(function(){ var v=window.__app.editor.activeView(); return { strongs:v.querySelectorAll("strong,b").length, boldBtn:document.querySelector("[data-act=bold]").classList.contains("active"), text:v.textContent.replace(/\\u200b/g,"") }; })()');
+  await sendKey('Backspace');
+  await run('(function(){ var v=window.__app.editor.activeView(), t=v.querySelector("p").firstChild; var idx=t.nodeValue.indexOf("**")+2; var r=document.createRange(); r.setStart(t,idx); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); })()');
+  await sendKey('Backspace');
+  await sendKey('Backspace');
+  const ub1Done = await run('({ strongs:window.__app.editor.activeView().querySelectorAll("strong,b").length, raw:window.__app.serialize() })');
+
+  // 2) Backspace right at start of <strong> (**|XXX**) immediately un-bolds, then delete trailing **
+  await run('window.__app.openText("前缀 **XXX** 后缀\\n", "unbold-2.md", null)');
+  await wait(40);
+  await run('(function(){ var a=window.__app; a.editor.enter(0,{atStart:true}); var v=a.editor.activeView(), st=v.querySelector("strong"); var r=document.createRange(); r.setStart(st.firstChild,0); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); a.editor.updateContext(); })()');
+  await sendKey('Backspace');
+  const ub2After1 = await run('(function(){ var v=window.__app.editor.activeView(); return { strongs:v.querySelectorAll("strong,b").length, text:v.textContent.replace(/\\u200b/g,"") }; })()');
+  await sendKey('Backspace');
+  await run('(function(){ var v=window.__app.editor.activeView(), t=v.querySelector("p").firstChild; var idx=t.nodeValue.indexOf("**")+2; var r=document.createRange(); r.setStart(t,idx); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); })()');
+  await sendKey('Backspace');
+  await sendKey('Backspace');
+  const ub2Done = await run('({ strongs:window.__app.editor.activeView().querySelectorAll("strong,b").length, raw:window.__app.serialize() })');
+
+  // 3) Delete right at end of <strong> (**XXX|**) immediately un-bolds, then Delete opening **
+  await run('window.__app.openText("前缀 **XXX** 后缀\\n", "unbold-3.md", null)');
+  await wait(40);
+  await run('(function(){ var a=window.__app; a.editor.enter(0,{atStart:true}); var v=a.editor.activeView(), st=v.querySelector("strong"); var r=document.createRange(); r.setStart(st.firstChild,st.firstChild.nodeValue.length); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); a.editor.updateContext(); })()');
+  await sendKey('Delete');
+  const ub3After1 = await run('(function(){ var v=window.__app.editor.activeView(); return { strongs:v.querySelectorAll("strong,b").length, text:v.textContent.replace(/\\u200b/g,"") }; })()');
+  await sendKey('Delete');
+  await run('(function(){ var v=window.__app.editor.activeView(), t=v.querySelector("p").firstChild; var idx=t.nodeValue.indexOf("**"); var r=document.createRange(); r.setStart(t,idx); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); })()');
+  await sendKey('Delete');
+  await sendKey('Delete');
+  const ub3Done = await run('({ strongs:window.__app.editor.activeView().querySelectorAll("strong,b").length, raw:window.__app.serialize() })');
+
+  // 4) Standalone **独立加粗** paragraph + live-typed **实时** immediate Backspace & re-close
+  await run('window.__app.openText("**独立加粗**\\n", "unbold-4.md", null)');
+  await wait(40);
+  await run('(function(){ var a=window.__app; a.editor.enter(0,{atStart:false}); var v=a.editor.activeView(), st=v.querySelector("strong"); var r=document.createRange(); r.setStart(st.firstChild,st.firstChild.nodeValue.length); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); a.editor.updateContext(); })()');
+  await sendKey('Right');
+  await sendKey('Right');
+  await sendKey('Backspace');
+  await sendKey('Backspace');
+  await run('(function(){ var v=window.__app.editor.activeView(), t=v.querySelector("p").firstChild; var r=document.createRange(); r.setStart(t,2); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); })()');
+  await sendKey('Backspace');
+  await sendKey('Backspace');
+  const ub4Standalone = await run('({ strongs:window.__app.editor.activeView().querySelectorAll("strong,b").length, raw:window.__app.serialize() })');
+
+  await run('window.__app.newFile()');
+  await wait(60);
+  await sendChars('**实时**');
+  const ub5LiveBold = await run('window.__app.editor.activeView().querySelectorAll("strong").length');
+  await sendKey('Backspace');
+  const ub5AfterBs = await run('({ strongs:window.__app.editor.activeView().querySelectorAll("strong").length, text:window.__app.editor.activeView().textContent.replace(/\\u200b/g,"") })');
+  await sendChars('*');
+  const ub5Reclosed = await run('({ strongs:window.__app.editor.activeView().querySelectorAll("strong").length, raw:window.__app.serialize() })');
+
+  // 5) Typing prose right at boundary of close delimiter spills outside without breaking bold; nested **a *b* c** preserves <em>
+  await run('window.__app.openText("前面 **加粗** 后面\\n", "unbold-spill.md", null)');
+  await wait(40);
+  await run('(function(){ var a=window.__app; a.editor.enter(0,{atStart:true}); var v=a.editor.activeView(), st=v.querySelector("strong"); var r=document.createRange(); r.setStart(st.firstChild,1); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); a.editor.updateContext(); var cl=v.querySelector(".mf-delimiter-close"); a.editor.placeCaretInSpan(cl, cl.textContent.length); })()');
+  await sendChars('继续');
+  const ub6Spill = await run('({ strongs:window.__app.editor.activeView().querySelectorAll("strong").length, raw:window.__app.serialize() })');
+
+  await run('window.__app.openText("**a *b* c**\\n", "unbold-nested.md", null)');
+  await wait(40);
+  await run('(function(){ var a=window.__app; a.editor.enter(0,{atStart:true}); var v=a.editor.activeView(), st=v.querySelector("strong"); var r=document.createRange(); r.setStart(st.firstChild,0); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r); a.editor.updateContext(); })()');
+  await sendKey('Backspace');
+  const ub7Nested = await run('({ strongs:window.__app.editor.activeView().querySelectorAll("strong").length, ems:window.__app.editor.activeView().querySelectorAll("em").length, text:window.__app.editor.activeView().textContent.replace(/\\u200b/g,"") })');
+
+  rec('manually deleting ** around **XXX** immediately un-bolds from every entry point, supports re-closing, boundary prose & nested emphasis',
+    ub1After1.strongs === 0 && !ub1After1.boldBtn && ub1After1.text === '前面 **加粗文字* 后面' &&
+    ub1Done.strongs === 0 && ub1Done.raw === '前面 加粗文字 后面\n' &&
+    ub2After1.strongs === 0 && ub2After1.text === '前缀 *XXX** 后缀' &&
+    ub2Done.strongs === 0 && ub2Done.raw === '前缀 XXX 后缀\n' &&
+    ub3After1.strongs === 0 && ub3After1.text === '前缀 **XXX* 后缀' &&
+    ub3Done.strongs === 0 && ub3Done.raw === '前缀 XXX 后缀\n' &&
+    ub4Standalone.strongs === 0 && ub4Standalone.raw === '独立加粗\n' &&
+    ub5LiveBold === 1 && ub5AfterBs.strongs === 0 && ub5AfterBs.text === '**实时*' &&
+    ub5Reclosed.strongs === 1 && ub5Reclosed.raw === '**实时**' &&
+    ub6Spill.strongs === 1 && ub6Spill.raw === '前面 **加粗**继续 后面\n' &&
+    ub7Nested.strongs === 0 && ub7Nested.ems === 1 && ub7Nested.text === '*a b c**',
+    { ub1After1, ub1Done, ub2After1, ub2Done, ub3After1, ub3Done, ub4Standalone, ub5LiveBold, ub5AfterBs, ub5Reclosed, ub6Spill, ub7Nested });
+
   const largeSplit = await run('(async()=>{var a=window.__app;await a.openText(' + JSON.stringify(makeDoc(5 * 1048576)) + ',"big5m.md",null);var pIdx=a.blocks.findIndex(b=>b.type==="paragraph");a.editor.enter(pIdx,{atStart:false});var t0=performance.now();a.editor.activeView().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));var dt=performance.now()-t0;var nodes=a.virt.domNodes();a.editor.commit(false);return {dt,nodes,blocks:a.blocks.length};})()');
   rec('5MB live Enter paragraph split stays < 80ms and keeps DOM tiny', largeSplit.dt < 80 && largeSplit.nodes < 80, largeSplit);
   await run('window.__app.openDemo()'); await wait(200);

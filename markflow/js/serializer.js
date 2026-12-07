@@ -52,8 +52,10 @@
   function inlineDelimiters(el, content, open, close) {
     var customOpen = el.getAttribute('data-mf-open');
     var customClose = el.getAttribute('data-mf-close');
-    if ((customOpen !== null && customOpen === '') || (customClose !== null && customClose === '')) return content;
-    return (customOpen === null ? open : customOpen) + content + (customClose === null ? close : customClose);
+    var o = customOpen === null ? open : clean(customOpen);
+    var c = customClose === null ? close : clean(customClose);
+    if ((customOpen !== null && o === '') || (customClose !== null && c === '')) return content;
+    return o + content + c;
   }
 
   function terminalBreak(el) {
@@ -148,34 +150,60 @@
     return fence + (lang || '') + '\n' + body + '\n' + fence + '\n\n';
   }
 
-  function quotePrefix(marker, depth) {
-    if (!marker) return new Array(depth + 1).join('> ');
-    var count = (marker.textContent.match(/>/g) || []).length;
-    return count ? new Array(count + 1).join('> ') : '';
+  function quoteDepthOf(marker, depth) {
+    if (!marker) return depth;
+    return (marker.textContent.match(/>/g) || []).length;
+  }
+
+  function quotePrefixForDepth(d) {
+    return d > 0 ? new Array(d + 1).join('> ') : '';
   }
 
   function quoteLines(body, prefix) {
     var text = body.replace(/^\n+|\n+$/g, '');
     if (!text) return '';
-    return text.split('\n').map(function (line) { return line ? prefix + line : prefix.trim(); }).join('\n') + '\n\n';
+    return text.split('\n').map(function (line) { return line ? prefix + line : prefix.trim(); }).join('\n');
   }
 
-  function quote(node, ctx, depth) {
+  function quoteSegment(node, ctx, depth) {
     depth = depth || 1;
-    var out = [];
+    var segs = [];
     for (var i = 0; i < node.childNodes.length; i++) {
       var child = node.childNodes[i];
       if (child.nodeType === 1 && child.tagName === 'BLOCKQUOTE') {
-        out.push(quote(child, ctx, depth + 1));
+        var sub = quoteSegment(child, ctx, depth + 1);
+        if (sub) segs.push(sub);
       } else if (child.nodeType === 1 && child.tagName === 'P') {
-        out.push(quoteLines(inlineChildren(child, ctx), quotePrefix(child.querySelector(':scope > .mf-quote-marker'), depth)));
+        var pDepth = quoteDepthOf(child.querySelector(':scope > .mf-quote-marker'), depth);
+        var pText = quoteLines(inlineChildren(child, ctx), quotePrefixForDepth(pDepth));
+        if (pText) segs.push({ text: pText, firstDepth: pDepth, lastDepth: pDepth });
       } else if (child.nodeType === 3) {
-        out.push(quoteLines(escapeText(child.nodeValue, ctx), quotePrefix(null, depth)));
+        var tText = quoteLines(escapeText(child.nodeValue, ctx), quotePrefixForDepth(depth));
+        if (tText) segs.push({ text: tText, firstDepth: depth, lastDepth: depth });
       } else if (child.nodeType === 1) {
-        out.push(quoteLines(block(child, ctx), quotePrefix(null, depth)));
+        var bText = quoteLines(block(child, ctx), quotePrefixForDepth(depth));
+        if (bText) segs.push({ text: bText, firstDepth: depth, lastDepth: depth });
       }
     }
-    return out.join('');
+    if (!segs.length) return null;
+    var parts = [];
+    for (var k = 0; k < segs.length; k++) {
+      if (k > 0) {
+        var sepDepth = Math.min(segs[k - 1].lastDepth, segs[k].firstDepth);
+        parts.push(sepDepth > 0 ? ('\n' + quotePrefixForDepth(sepDepth).trim() + '\n') : '\n\n');
+      }
+      parts.push(segs[k].text);
+    }
+    return {
+      text: parts.join(''),
+      firstDepth: segs[0].firstDepth,
+      lastDepth: segs[segs.length - 1].lastDepth
+    };
+  }
+
+  function quote(node, ctx, depth) {
+    var seg = quoteSegment(node, ctx, depth || 1);
+    return seg ? seg.text + '\n\n' : '';
   }
 
   function list(node, ctx) {

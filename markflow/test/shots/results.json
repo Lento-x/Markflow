@@ -1,5 +1,5 @@
 {
-  "pass": 112,
+  "pass": 118,
   "fail": 0,
   "results": [
     {
@@ -49,7 +49,7 @@
       "ok": true,
       "detail": {
         "blocks": 38,
-        "nodes": 37,
+        "nodes": 33,
         "roundTrip": true,
         "h1": true,
         "code": true,
@@ -63,7 +63,7 @@
       "ok": true,
       "detail": {
         "blocks": 38,
-        "nodes": 37,
+        "nodes": 33,
         "roundTrip": true,
         "h1": true,
         "code": true,
@@ -76,7 +76,7 @@
       "name": "demo DOM stays small",
       "ok": true,
       "detail": {
-        "nodes": 37
+        "nodes": 33
       }
     },
     {
@@ -85,16 +85,16 @@
       "detail": {
         "bytes": 1048580,
         "blocks": 31175,
-        "nodes": 35,
+        "nodes": 32,
         "roundTrip": true,
-        "openMs": 31
+        "openMs": 43
       }
     },
     {
       "name": "1MB DOM stays small (<80 nodes)",
       "ok": true,
       "detail": {
-        "nodes": 35,
+        "nodes": 32,
         "blocks": 31175
       }
     },
@@ -102,7 +102,7 @@
       "name": "1MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 31
+        "openMs": 43
       }
     },
     {
@@ -110,8 +110,8 @@
       "ok": true,
       "detail": {
         "midNodes": 36,
-        "endNodes": 25,
-        "scrollMs": 45,
+        "endNodes": 16,
+        "scrollMs": 55,
         "pct": 100
       }
     },
@@ -121,16 +121,16 @@
       "detail": {
         "bytes": 5242900,
         "blocks": 155871,
-        "nodes": 35,
+        "nodes": 32,
         "roundTrip": true,
-        "openMs": 135
+        "openMs": 163
       }
     },
     {
       "name": "5MB DOM stays small (<80 nodes)",
       "ok": true,
       "detail": {
-        "nodes": 35,
+        "nodes": 32,
         "blocks": 155871
       }
     },
@@ -138,7 +138,7 @@
       "name": "5MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 135
+        "openMs": 163
       }
     },
     {
@@ -146,8 +146,8 @@
       "ok": true,
       "detail": {
         "midNodes": 36,
-        "endNodes": 25,
-        "scrollMs": 42,
+        "endNodes": 16,
+        "scrollMs": 44,
         "pct": 100
       }
     },
@@ -157,16 +157,16 @@
       "detail": {
         "bytes": 10485800,
         "blocks": 311741,
-        "nodes": 35,
+        "nodes": 32,
         "roundTrip": true,
-        "openMs": 263
+        "openMs": 309
       }
     },
     {
       "name": "10MB DOM stays small (<80 nodes)",
       "ok": true,
       "detail": {
-        "nodes": 35,
+        "nodes": 32,
         "blocks": 311741
       }
     },
@@ -174,7 +174,7 @@
       "name": "10MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 263
+        "openMs": 309
       }
     },
     {
@@ -182,8 +182,8 @@
       "ok": true,
       "detail": {
         "midNodes": 36,
-        "endNodes": 25,
-        "scrollMs": 36,
+        "endNodes": 16,
+        "scrollMs": 46,
         "pct": 100
       }
     },
@@ -302,7 +302,7 @@
         "rendered": true,
         "inView": true,
         "highlighted": true,
-        "scrollTop": 2499,
+        "scrollTop": 3283,
         "active": "find-input"
       }
     },
@@ -326,7 +326,7 @@
           "val": "数据",
           "focused": true,
           "matches": 36,
-          "scrollTop": 2662
+          "scrollTop": 2987
         }
       }
     },
@@ -358,35 +358,35 @@
           {
             "pos": 2,
             "idx": 96,
-            "scrollTop": 1898,
+            "scrollTop": 2208,
             "inView": true,
             "focused": true
           },
           {
             "pos": 3,
             "idx": 96,
-            "scrollTop": 2524,
+            "scrollTop": 2846,
             "inView": true,
             "focused": true
           },
           {
             "pos": 4,
             "idx": 168,
-            "scrollTop": 3668,
+            "scrollTop": 4527,
             "inView": true,
             "focused": true
           },
           {
             "pos": 5,
             "idx": 168,
-            "scrollTop": 3668,
+            "scrollTop": 4527,
             "inView": true,
             "focused": true
           },
           {
             "pos": 6,
             "idx": 168,
-            "scrollTop": 3668,
+            "scrollTop": 4527,
             "inView": true,
             "focused": true
           }
@@ -586,7 +586,7 @@
               "raw": ""
             }
           ],
-          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499496\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499497\" style=\"transform: translateY(38px);\"></div>"
+          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499466\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499467\" style=\"transform: translateY(43px);\"></div>"
         },
         "editing": {
           "calls": [
@@ -606,7 +606,7 @@
               "raw": ""
             }
           ],
-          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499501\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499502\" style=\"transform: translateY(38px);\"></div>"
+          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499471\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499472\" style=\"transform: translateY(43px);\"></div>"
         }
       }
     },
@@ -911,7 +911,7 @@
           "pdf": true
         },
         "toast": "已导出 export.pdf",
-        "bytes": 1463278
+        "bytes": 1464284
       }
     },
     {
@@ -922,19 +922,19 @@
           "html": true,
           "pdf": true
         },
-        "bytes": 34212
+        "bytes": 34211
       }
     },
     {
       "name": "quotes use only a subtle indented left rule and inherit body typography",
       "ok": true,
       "detail": {
-        "marginLeft": "16px",
+        "marginLeft": "12px",
         "leftWidth": "3px",
         "topWidth": "0px",
         "rightWidth": "0px",
         "bottomWidth": "0px",
-        "padLeft": "16px",
+        "padLeft": "16.8px",
         "padRight": "0px",
         "image": "none",
         "background": "rgba(0, 0, 0, 0)",
@@ -1107,7 +1107,7 @@
       "name": "virtualizer keeps DOM children strictly ordered after scrolling up and down",
       "ok": true,
       "detail": {
-        "count": 55,
+        "count": 51,
         "sorted": true,
         "sample": [
           0,
@@ -1344,8 +1344,8 @@
       "name": "CLI argument parser collects multiple Markdown files and deduplicates",
       "ok": true,
       "detail": [
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-05EOe7\\alpha.md",
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-05EOe7\\beta.md"
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-5J8Ds0\\alpha.md",
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-5J8Ds0\\beta.md"
       ]
     },
     {
@@ -1356,12 +1356,12 @@
         "titleA": "alpha.md — MarkFlow",
         "titleB": "beta.md — MarkFlow",
         "bA": {
-          "x": 121,
-          "y": 11
+          "x": 177,
+          "y": 67
         },
         "bB": {
-          "x": 149,
-          "y": 39
+          "x": 205,
+          "y": 95
         },
         "dedupFocused": true
       }
@@ -1384,7 +1384,7 @@
         "up": 44,
         "dirty": 46,
         "fromLink": 19,
-        "fromFn": 12
+        "fromFn": 13
       }
     },
     {
@@ -1434,7 +1434,7 @@
         },
         "fnInlineEdited": "这是一段包含脚注引用的正文[^9]。",
         "fnCtrlJump": {
-          "scrollTop": 1312,
+          "scrollTop": 1910,
           "found": true,
           "inView": true,
           "defIds": [
@@ -1466,11 +1466,270 @@
       }
     },
     {
+      "name": "empty document has comfortable top breathing margin, clean placeholder toggle & top-margin click focus",
+      "ok": true,
+      "detail": {
+        "emptyLayout": {
+          "deltaTop": 48,
+          "caretDelta": 52,
+          "b0H": 40,
+          "hasEmpty": true,
+          "hasPlaceholder": true,
+          "editing": 0,
+          "dirty": false
+        },
+        "bsOnUntouched": {
+          "dirty": false,
+          "editing": 0,
+          "hasEmpty": true
+        },
+        "imeEmpty": {
+          "hiddenDuring": true,
+          "restoredAfter": true
+        },
+        "emptyTyped": {
+          "hasEmpty": false,
+          "placeholderGone": true,
+          "text": "顶部首行内容"
+        },
+        "topMarginClick": {
+          "editing": 0,
+          "rich": true
+        }
+      }
+    },
+    {
+      "name": "top-line select-all (Ctrl+A, drag above/below/margin, blurred) and multi-block drag delete cleanly with Backspace",
+      "ok": true,
+      "detail": {
+        "delCtrlA": {
+          "text": "",
+          "hasEmpty": true,
+          "editing": 0
+        },
+        "delDragBelow": {
+          "text": "",
+          "hasEmpty": true,
+          "editing": 0
+        },
+        "delDragAbove": {
+          "text": "",
+          "hasEmpty": true,
+          "editing": 0
+        },
+        "delDragMargin": {
+          "text": "",
+          "hasEmpty": true,
+          "editing": 0
+        },
+        "delBlurred": {
+          "ed": 0,
+          "type": "paragraph",
+          "empty": true,
+          "raw": ""
+        },
+        "delMulti": {
+          "raw": "第一段前 保留尾巴\n",
+          "undone": "第一段前半 后半\n\n第二段中间\n\n第三段前半 保留尾巴\n"
+        }
+      }
+    },
+    {
+      "name": "empty lines created via Enter navigate all the way back to line 1 via ArrowUp and Backspace without trapping on line 2",
+      "ok": true,
+      "detail": {
+        "navInit": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 1,
+          "top": 94,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navDown": {
+          "editing": 6,
+          "rich": true,
+          "blocks": 7,
+          "top": 235,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navUp1": {
+          "editing": 4,
+          "rich": true,
+          "blocks": 7,
+          "top": 188,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navUp2": {
+          "editing": 2,
+          "rich": true,
+          "blocks": 7,
+          "top": 141,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navUp3": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 7,
+          "top": 94,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navUp4": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 7,
+          "top": 94,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "navTyped": {
+          "raw": "顶行输入\n",
+          "b0H": 40
+        },
+        "bsInit": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 1,
+          "top": 94,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "bsStep1": {
+          "editing": 4,
+          "rich": true,
+          "blocks": 5,
+          "top": 188,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "bsStep2": {
+          "editing": 2,
+          "rich": true,
+          "blocks": 3,
+          "top": 141,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "bsStep3": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 1,
+          "top": 94,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "bsStep4": {
+          "editing": 0,
+          "rich": true,
+          "blocks": 1,
+          "top": 94,
+          "b0H": 40,
+          "hasEmpty": true
+        },
+        "bsTyped": "退格回顶行"
+      }
+    },
+    {
+      "name": "Enter inside blockquote keeps paragraphs connected via > lines, supports nested step-out, double-Enter exit & Backspace merge",
+      "ok": true,
+      "detail": {
+        "qNewDoc": {
+          "raw": "> abc\n>\n> d",
+          "bqCount": 1,
+          "pCount": 2
+        },
+        "qThreeP": "> abc\n>\n> d\n>\n> e\n",
+        "qNested": "> > abc\n> >\n> > d\n",
+        "qStepOut": "> > abc\n>\n> outer\n",
+        "qExit": "> abc\n\noutside\n",
+        "qMerge": "> abcd\n"
+      }
+    },
+    {
+      "name": "structural spacing hierarchy clearly separates chapters, headings, quotes, lists & paragraphs with zero overlap",
+      "ok": true,
+      "detail": {
+        "overlaps": 0,
+        "firstH1Mt": 0,
+        "tightLiPMargin": true,
+        "liGap": 4,
+        "h1ToUl": 20,
+        "ulToH1": 47,
+        "h1ToH2": 20,
+        "h2ToP": 17,
+        "pToP": 17,
+        "pToQuote": 22,
+        "quoteToP": 22,
+        "pToUl": 18,
+        "ulToH2": 39,
+        "h2ToP2": 17,
+        "pToH1": 46,
+        "h1ToP": 18
+      }
+    },
+    {
+      "name": "manually deleting ** around **XXX** immediately un-bolds from every entry point, supports re-closing, boundary prose & nested emphasis",
+      "ok": true,
+      "detail": {
+        "ub1After1": {
+          "strongs": 0,
+          "boldBtn": false,
+          "text": "前面 **加粗文字* 后面"
+        },
+        "ub1Done": {
+          "strongs": 0,
+          "raw": "前面 加粗文字 后面\n"
+        },
+        "ub2After1": {
+          "strongs": 0,
+          "text": "前缀 *XXX** 后缀"
+        },
+        "ub2Done": {
+          "strongs": 0,
+          "raw": "前缀 XXX 后缀\n"
+        },
+        "ub3After1": {
+          "strongs": 0,
+          "text": "前缀 **XXX* 后缀"
+        },
+        "ub3Done": {
+          "strongs": 0,
+          "raw": "前缀 XXX 后缀\n"
+        },
+        "ub4Standalone": {
+          "strongs": 0,
+          "raw": "独立加粗\n"
+        },
+        "ub5LiveBold": 1,
+        "ub5AfterBs": {
+          "strongs": 0,
+          "text": "**实时*"
+        },
+        "ub5Reclosed": {
+          "strongs": 1,
+          "raw": "**实时**"
+        },
+        "ub6Spill": {
+          "strongs": 1,
+          "raw": "前面 **加粗**继续 后面\n"
+        },
+        "ub7Nested": {
+          "strongs": 0,
+          "ems": 1,
+          "text": "*a b c**"
+        }
+      }
+    },
+    {
       "name": "5MB live Enter paragraph split stays < 80ms and keeps DOM tiny",
       "ok": true,
       "detail": {
-        "dt": 21.400000005960464,
-        "nodes": 30,
+        "dt": 23.900000005960464,
+        "nodes": 26,
         "blocks": 155873
       }
     }

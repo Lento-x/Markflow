@@ -468,6 +468,88 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     tightFnsHtml.includes('<hr class="mf-hr">') &&
     !tightFnsHtml.includes('class="mf-fnref"'), tightFnsHtml);
 
+  /* ============ 7i. Virtualizer topOffset breathing margin math ============ */
+  const mockScroller = { scrollTop: 0, clientHeight: 400, addEventListener: () => {} };
+  const mockContent = { offsetTop: 48, style: { height: '' }, contains: () => false, appendChild: () => {}, insertBefore: () => {} };
+  const mockVirt = new MF.Virtualizer({
+    scroller: mockScroller,
+    content: mockContent,
+    estimate: () => 40,
+    create: () => {}
+  });
+  mockVirt.blocks = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, type: 'paragraph' }));
+  mockVirt.heights.rebuild(mockVirt.blocks, () => 40);
+  eq('virtualizer reads content offsetTop', mockVirt.topOffset(), 48);
+  mockScroller.scrollTop = 48 + 120; // scrolled right to block 3 (3 * 40 = 120)
+  eq('virtualizer visibleRange accounts for topOffset', mockVirt.visibleRange().first, 3);
+  mockScroller.scrollTop = 0;
+  eq('virtualizer visibleRange at top starts at block 0', mockVirt.visibleRange().first, 0);
+  mockVirt.render = () => {};
+  mockScroller.scrollTop = 300;
+  mockVirt.scrollToIndex(0, 'start');
+  eq('scrollToIndex(0, start) restores top breathing margin scrollTop=0', mockScroller.scrollTop, 0);
+  mockVirt.scrollToIndex(5, 'start');
+  eq('scrollToIndex(5, start) includes topOffset', mockScroller.scrollTop, 48 + 200 - 24);
+  mockScroller.scrollTop = mockVirt.heights.total + 48 - 400;
+  eq('virtualizer progress reaches 1 at bottom with topOffset', mockVirt.progress(), 1);
+
+  /* ============ 7j. Connected multi-paragraph blockquote serialization & round-trip ============ */
+  const makeQuoteP = (text, markerText) => {
+    const marker = markerText != null ? {
+      nodeType: 1, tagName: 'SPAN', classList: makeClassList('mf-quote-marker'),
+      textContent: markerText, getAttribute: () => null, querySelector: () => null, childNodes: []
+    } : null;
+    return {
+      nodeType: 1, tagName: 'P', classList: makeClassList('mf-p'),
+      textContent: (markerText || '') + text,
+      getAttribute: () => null,
+      querySelector: sel => (sel === ':scope > .mf-quote-marker' ? marker : null),
+      childNodes: (marker ? [marker] : []).concat([{ nodeType: 3, nodeValue: text }])
+    };
+  };
+  const makeBq = (children) => ({
+    nodeType: 1, tagName: 'BLOCKQUOTE', classList: makeClassList('mf-quote'),
+    getAttribute: () => null, querySelector: () => null, childNodes: children
+  });
+  eq('blockquote multi-paragraph joins with > line',
+    MF.viewToMarkdown({ childNodes: [makeBq([makeQuoteP('abc', '> '), makeQuoteP('d', '> ')])] }, { hadNewline: true }),
+    '> abc\n>\n> d\n');
+  eq('nested blockquote multi-paragraph joins with > > line',
+    MF.viewToMarkdown({ childNodes: [makeBq([makeBq([makeQuoteP('abc', '> > '), makeQuoteP('d', '> > ')])])] }, { hadNewline: true }),
+    '> > abc\n> >\n> > d\n');
+  eq('nested-to-outer blockquote paragraphs join with common > line',
+    MF.viewToMarkdown({ childNodes: [makeBq([makeBq([makeQuoteP('inner', '> > ')]), makeQuoteP('outer', '> ')])] }, { hadNewline: true }),
+    '> > inner\n>\n> outer\n');
+  eq('unquoted paragraph inside blockquote breaks cleanly with blank line',
+    MF.viewToMarkdown({ childNodes: [makeBq([makeQuoteP('quoted', '> '), makeQuoteP('plain', '')])] }, { hadNewline: true }),
+    '> quoted\n\nplain\n');
+  const qConnected = MF.lex('> abc\n>\n> d\n');
+  eq('connected quote lexes as a single quote block', qConnected.blocks.filter(b => b.type !== 'blank').length, 1);
+  eq('connected quote renders one blockquote with two paragraphs',
+    MF.renderBlock(qConnected.li, qConnected.blocks[0], {}, 0),
+    '<blockquote class="mf-quote"><p class="mf-p">abc</p><p class="mf-p">d</p></blockquote>');
+
+  const makeInlineEl = (tag, text, attrs) => ({
+    nodeType: 1, tagName: tag, textContent: text,
+    classList: { contains: () => false },
+    getAttribute: k => (attrs && Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+    hasAttribute: k => !!(attrs && Object.prototype.hasOwnProperty.call(attrs, k)),
+    querySelector: () => null,
+    childNodes: [{ nodeType: 3, nodeValue: text }]
+  });
+  const makeInlineP = children => ({
+    nodeType: 1, tagName: 'P', textContent: children.map(c => c.nodeValue || c.textContent || '').join(''),
+    classList: { contains: () => false },
+    getAttribute: () => null, hasAttribute: () => false, querySelector: () => null,
+    childNodes: children
+  });
+  eq('serializer drops bold when custom delimiters are empty or zero-width spaces',
+    MF.viewToMarkdown({ childNodes: [makeInlineP([makeInlineEl('STRONG', 'XXX', { 'data-mf-open': '\u200b', 'data-mf-close': '' })])] }, { hadNewline: true }),
+    'XXX\n');
+  eq('serializer preserves valid custom bold delimiters after stripping zero-width spaces',
+    MF.viewToMarkdown({ childNodes: [makeInlineP([makeInlineEl('STRONG', 'XXX', { 'data-mf-open': '\u200b__', 'data-mf-close': '__\u200b' })])] }, { hadNewline: true }),
+    '__XXX__\n');
+
   /* ============ 8. No artificial size ceiling ============ */
   // A representative section: heading, prose, list, code, table, quote.
   const unit = [

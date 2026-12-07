@@ -38,7 +38,7 @@
     '结束。试着打开一个 5MB 甚至 10MB 的文件看看流畅度。', ''
   ].join('\n');
 
-  var EXPORT_CSS = 'body{font-family:var(--prose-font);font-size:var(--font-size);line-height:var(--line-height);color:var(--fg);background-color:var(--bg);background-image:var(--bg-image);max-width:var(--line-width);margin:40px auto;padding:0 24px}h1,h2,h3,h4,h5,h6{font-family:var(--heading-font);line-height:1.3}h1,h2{border-bottom:var(--heading-rule);padding-bottom:.25em}h1{font-size:var(--h1-size)}h2{font-size:var(--h2-size)}h3{font-size:var(--h3-size)}h4{font-size:var(--h4-size)}h5{font-size:var(--h5-size)}h6{font-size:var(--h6-size)}code{font-family:var(--mono-font);background:var(--code-bg);border:1px solid var(--border);padding:.1em .38em;border-radius:5px;font-size:.88em}pre{background:var(--code-bg);border:1px solid var(--border);border-radius:var(--code-radius);padding:13px 15px;overflow:auto}pre code{background:none;border:none;padding:0}blockquote{border-left:var(--quote-border-w) solid var(--accent);margin:.7em 0;padding:.35em 1em;color:var(--quote)}table{border-collapse:collapse;width:100%}th,td{border:var(--table-border-w) solid var(--border);padding:7px 13px;min-width:3em;height:calc(1lh + 14px + var(--table-border-w))}thead tr{background:var(--table-head-bg,color-mix(in srgb,var(--fg) 7.5%,transparent))}th{background:transparent;font-weight:650}tbody tr:nth-child(odd){background:transparent}tbody tr:nth-child(even){background:var(--table-stripe,color-mix(in srgb,var(--fg) 5.5%,transparent))}img{max-width:100%}hr{border:none;border-top:1px solid var(--border);margin:1.6em 0}a{color:var(--accent);text-decoration:var(--link-underline)}mark{background:var(--mark)}.mf-code-bar,.mf-table-tools{display:none}.mf-hash{display:none}.mf-task{margin-right:.5em}.mf-fnref{font-size:.75em;line-height:0}.mf-fnref a{text-decoration:none}.mf-fnref a::before{content:"["}.mf-fnref a::after{content:"]"}.t-k{color:var(--tok-k);font-weight:600}.t-s{color:var(--tok-s)}.t-c{color:var(--tok-c);font-style:italic}.t-n{color:var(--tok-n)}.t-f{color:var(--tok-f)}.t-t{color:var(--tok-t)}.t-b{color:var(--tok-b)}.t-a{color:var(--tok-a)}.t-v{color:var(--tok-v)}.t-d{color:var(--tok-d)}.t-h{color:var(--tok-h);font-weight:600}.mf-frontmatter pre{white-space:pre-wrap}.mf-math-raw{font-family:var(--mono-font);text-align:left}@media print{body{margin:0;max-width:none}pre,blockquote,table{break-inside:avoid}}';
+  var EXPORT_CSS = 'body{font-family:var(--prose-font);font-size:var(--font-size);line-height:var(--line-height);color:var(--fg);background-color:var(--bg);background-image:var(--bg-image);max-width:var(--line-width);margin:40px auto;padding:0 24px}body>*:first-child{margin-top:0}p{margin:0 0 1em}h1,h2,h3,h4,h5,h6{font-family:var(--heading-font);line-height:1.34;margin:1.7em 0 .6em}h1,h2{border-bottom:var(--heading-rule)}h1{font-size:var(--h1-size);padding-bottom:.28em;margin:calc(2.65 * var(--font-size)) 0 calc(1.1 * var(--font-size))}h2{font-size:var(--h2-size);padding-bottom:.22em;margin:calc(2.2 * var(--font-size)) 0 calc(1 * var(--font-size))}h3{font-size:var(--h3-size);margin:calc(1.85 * var(--font-size)) 0 calc(.8 * var(--font-size))}h4{font-size:var(--h4-size);margin:calc(1.65 * var(--font-size)) 0 calc(.72 * var(--font-size))}h5,h6{margin:calc(1.5 * var(--font-size)) 0 calc(.65 * var(--font-size))}h5{font-size:var(--h5-size)}h6{font-size:var(--h6-size);color:var(--muted)}h1+h2,h1+h3,h2+h3,h3+h4{margin-top:calc(1.15 * var(--font-size))}ul,ol{margin:1em 0 1.15em;padding-left:1.7em}li{margin:.36em 0}.mf-tight .mf-li{margin:.24em 0}.mf-tight .mf-li>.mf-p{margin:0}.mf-li>*:first-child{margin-top:0}.mf-li>*:last-child{margin-bottom:0}.mf-li-task{list-style:none;margin-left:-1.4em}.mf-li-task>p:first-of-type{display:inline;margin:0}code{font-family:var(--mono-font);background:var(--code-bg);border:1px solid var(--border);padding:.1em .38em;border-radius:5px;font-size:.88em}pre{background:var(--code-bg);border:1px solid var(--border);border-radius:var(--code-radius);padding:13px 15px;overflow:auto;margin:1.25em 0}pre code{background:none;border:none;padding:0}blockquote{border-left:var(--quote-border-w) solid color-mix(in srgb,var(--muted) 34%,transparent);margin:1.25em 0 1.25em .75em;padding:.22em 0 .22em 1.05em;color:inherit}blockquote>*:first-child{margin-top:0}blockquote>*:last-child{margin-bottom:0}blockquote>p{margin:.55em 0}table{border-collapse:collapse;width:100%;margin:1.25em 0}th,td{border:var(--table-border-w) solid var(--border);padding:7px 13px;min-width:3em;height:calc(1lh + 14px + var(--table-border-w))}thead tr{background:var(--table-head-bg,color-mix(in srgb,var(--fg) 7.5%,transparent))}th{background:transparent;font-weight:650}tbody tr:nth-child(odd){background:transparent}tbody tr:nth-child(even){background:var(--table-stripe,color-mix(in srgb,var(--fg) 5.5%,transparent))}img{max-width:100%}hr{border:none;border-top:2px solid var(--border);margin:1.85em 0}a{color:var(--accent);text-decoration:var(--link-underline)}mark{background:var(--mark)}.mf-code-bar,.mf-table-tools{display:none}.mf-hash{display:none}.mf-task{margin-right:.5em}.mf-fnref{font-size:.75em;line-height:0}.mf-fnref a{text-decoration:none}.mf-fnref a::before{content:"["}.mf-fnref a::after{content:"]"}.t-k{color:var(--tok-k);font-weight:600}.t-s{color:var(--tok-s)}.t-c{color:var(--tok-c);font-style:italic}.t-n{color:var(--tok-n)}.t-f{color:var(--tok-f)}.t-t{color:var(--tok-t)}.t-b{color:var(--tok-b)}.t-a{color:var(--tok-a)}.t-v{color:var(--tok-v)}.t-d{color:var(--tok-d)}.t-h{color:var(--tok-h);font-weight:600}.mf-frontmatter pre{white-space:pre-wrap}.mf-math-raw{font-family:var(--mono-font);text-align:left}@media print{body{margin:0;max-width:none}pre,blockquote,table{break-inside:avoid}}';
 
   var HELP_GROUPS = [
     {
@@ -352,14 +352,18 @@
       return rawLines * (fs * 0.9 * 1.65) + 4;
     }
     switch (b.type) {
-      case 'heading': return fs * (2.3 - (b.level || 1) * 0.2) + 20;
-      case 'hr': return 30;
-      case 'code': { var n = b.raw ? b.raw.split('\n').length : lines; return Math.max(46, n * (fs * 0.86 * 1.6) + 44); }
-      case 'table': return lines * lh + 34;
-      case 'math': return lines * lh + 24;
-      case 'list': return lines * lh + 10;
-      case 'quote': return lines * lh + 16;
-      default: return lines * lh + 12;
+      case 'heading': {
+        var lvl = b.level || 1;
+        var hScale = lvl === 1 ? 4.8 : lvl === 2 ? 3.8 : lvl === 3 ? 3.0 : 2.5;
+        return fs * hScale;
+      }
+      case 'hr': return fs * 2.9;
+      case 'code': { var n = b.raw ? b.raw.split('\n').length : lines; return Math.max(48, n * (fs * 0.87 * 1.62) + 52); }
+      case 'table': return lines * lh + 42;
+      case 'math': return lines * lh + 32;
+      case 'list': return lines * lh + 20;
+      case 'quote': return lines * lh + 28;
+      default: return lines * lh + fs;
     }
   };
 
@@ -907,7 +911,8 @@
       }
       this.virt.setDocument(this.li, this.blocks);
       if (this.dom.scroller) {
-        this.dom.scroller.scrollTop = Math.min(savedY, Math.max(0, this.virt.heights.total - this.dom.scroller.clientHeight));
+        var maxUndoY = Math.max(0, this.virt.heights.total + this.virt.topOffset() - this.dom.scroller.clientHeight);
+        this.dom.scroller.scrollTop = Math.min(savedY, maxUndoY);
         this.virt.render(true, true);
       }
       this._revision = op.beforeRevision; this.redoStack.push(op); this.syncDirty();
@@ -932,7 +937,8 @@
       }
       this.virt.setDocument(this.li, this.blocks);
       if (this.dom.scroller) {
-        this.dom.scroller.scrollTop = Math.min(savedY2, Math.max(0, this.virt.heights.total - this.dom.scroller.clientHeight));
+        var maxRedoY = Math.max(0, this.virt.heights.total + this.virt.topOffset() - this.dom.scroller.clientHeight);
+        this.dom.scroller.scrollTop = Math.min(savedY2, maxRedoY);
         this.virt.render(true, true);
       }
       this._revision = op.afterRevision; this.undoStack.push(op); this.syncDirty();
@@ -1916,7 +1922,7 @@
     return layer.classList.contains('hidden') ? this.openHelp() : this.closeHelp();
   };
 
-  App.prototype.about = async function () { var info = await PF.info(); this.toast('MarkFlow v' + (info.version || '2.1.3') + ' · ' + (info.electron ? 'Electron ' + info.electron : info.platform) + ' · 无文件大小上限'); };
+  App.prototype.about = async function () { var info = await PF.info(); this.toast('MarkFlow v' + (info.version || '2.1.4') + ' · ' + (info.electron ? 'Electron ' + info.electron : info.platform) + ' · 无文件大小上限'); };
   App.prototype.aboutLarge = function () { this.toast('虚拟化渲染：仅渲染可视区块（约40个节点）；Fenwick 树增量管理高度；编辑只重排当前区块。'); };
 
   App.prototype.action = function (act) {

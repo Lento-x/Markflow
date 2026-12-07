@@ -231,6 +231,27 @@
     }
     this.applyTotal();
     this.render(true);
+    // Re-measure boundary neighbors whose sibling-dependent top margins (e.g.
+    // first-block or subordinate heading-after-heading) may have changed.
+    var check = [0, 1, idx + inserted.length, idx + inserted.length + 1];
+    var boundaryChanged = false;
+    for (var c = 0; c < check.length; c++) {
+      var ci = check[c];
+      var cel = this.nodes.get(ci);
+      if (!cel || !this.blocks[ci]) continue;
+      var cm = this.measure(cel, this.blocks[ci]);
+      if (Math.abs(cm - this.heights.get(ci)) > 0.4) {
+        this.heights.set(ci, cm);
+        boundaryChanged = true;
+      }
+    }
+    if (boundaryChanged) {
+      var self2 = this;
+      this.nodes.forEach(function (nel, nIdx) {
+        nel.style.transform = 'translateY(' + self2.heights.prefix(nIdx).toFixed(1) + 'px)';
+      });
+      this.applyTotal();
+    }
   };
 
   Virtualizer.prototype.count = function () { return this.blocks.length; };
@@ -252,14 +273,20 @@
     requestAnimationFrame(function () { self.scheduled = false; self.render(false); });
   };
 
-  /** Absolute top offset of block i. */
+  /** Top breathing margin of content inside the scroll container (e.g. #write margin-top). */
+  Virtualizer.prototype.topOffset = function () {
+    return (this.content && this.content.offsetTop) ? this.content.offsetTop : 0;
+  };
+
+  /** Absolute top offset of block i within content. */
   Virtualizer.prototype.topOf = function (i) { return this.heights.prefix(i); };
 
   Virtualizer.prototype.visibleRange = function () {
-    var st = this.scroller.scrollTop;
+    var off = this.topOffset();
+    var st = this.scroller.scrollTop - off;
     var vh = this.scroller.clientHeight || 1;
-    var first = this.heights.indexAt(st);
-    var last = this.heights.indexAt(st + vh);
+    var first = this.heights.indexAt(Math.max(0, st));
+    var last = this.heights.indexAt(Math.max(0, st + vh));
     return { first: first, last: last };
   };
 
@@ -267,16 +294,18 @@
     var n = this.blocks.length;
     if (!n) { this.releaseAll(); this.applyTotal(); if (this.onRender) this.onRender(0, -1); return; }
 
+    var off = this.topOffset();
     var st = this.scroller.scrollTop;
+    var relSt = Math.max(0, st - off);
     var vh = this.scroller.clientHeight || 1;
 
     // Anchor before anything is re-measured, so estimates that turn out wrong
     // above the viewport cannot make the page jump under the reader.
-    var anchorIdx = this.heights.indexAt(st);
-    var anchorOff = st - this.heights.prefix(anchorIdx);
+    var anchorIdx = this.heights.indexAt(relSt);
+    var anchorOff = (st - off) - this.heights.prefix(anchorIdx);
 
-    var first = Math.max(0, this.heights.indexAt(st) - this.overscanTop);
-    var last = Math.min(n - 1, this.heights.indexAt(st + vh) + this.overscanBottom);
+    var first = Math.max(0, this.heights.indexAt(relSt) - this.overscanTop);
+    var last = Math.min(n - 1, this.heights.indexAt(Math.max(0, st + vh - off)) + this.overscanBottom);
 
     // Preserve blocks spanned by an active non-collapsed selection so scrolling
     // during cross-paragraph drag never recycles the selection anchor.
@@ -335,9 +364,20 @@
 
     // 3. One batched read pass: measure, then reposition. Interleaving reads and
     //    writes here is what normally causes forced synchronous layout.
+    //    Include mounted siblings right after freshly inserted blocks so
+    //    adjacent-block margin rules (e.g. H1 -> H2 when scrolling up) stay exact.
+    var toMeasure = fresh.slice();
+    if (fresh.length) {
+      var seen = new Set(fresh);
+      for (var f0 = 0; f0 < fresh.length; f0++) {
+        var fi = fresh[f0];
+        if (this.nodes.has(fi + 1) && !seen.has(fi + 1)) { seen.add(fi + 1); toMeasure.push(fi + 1); }
+        if (this.nodes.has(fi + 2) && !seen.has(fi + 2)) { seen.add(fi + 2); toMeasure.push(fi + 2); }
+      }
+    }
     var changed = false;
-    for (var f = 0; f < fresh.length; f++) {
-      var idx = fresh[f];
+    for (var f = 0; f < toMeasure.length; f++) {
+      var idx = toMeasure[f];
       var node = this.nodes.get(idx);
       var measured = this.measure(node, this.blocks[idx]);
       if (Math.abs(measured - this.heights.get(idx)) > 0.4) {
@@ -356,7 +396,7 @@
 
     // 4. Re-anchor only when a measurement above the viewport moved the content.
     if (changed && !skipReanchor) {
-      var want = this.heights.prefix(anchorIdx) + anchorOff;
+      var want = Math.max(0, off + this.heights.prefix(anchorIdx) + anchorOff);
       if (Math.abs(want - this.scroller.scrollTop) > 0.5) this.scroller.scrollTop = want;
     }
 
@@ -375,12 +415,18 @@
 
   Virtualizer.prototype.domNodes = function () { return this.nodes.size; };
 
-  /** Force one block to re-measure (after an edit or an image load). */
+  /** Force one block (and immediate sibling-dependent neighbors) to re-measure. */
   Virtualizer.prototype.invalidate = function (idx) {
     var el = this.nodes.get(idx);
     if (!el) return;
     var m = this.measure(el, this.blocks[idx]);
     this.heights.set(idx, m);
+    for (var d = 1; d <= 2; d++) {
+      var nel = this.nodes.get(idx + d);
+      if (nel && this.blocks[idx + d]) {
+        this.heights.set(idx + d, this.measure(nel, this.blocks[idx + d]));
+      }
+    }
     this.applyTotal();
     this.requestRender();
   };
@@ -400,9 +446,10 @@
     if (idx < 0) idx = 0;
     if (idx >= this.blocks.length) idx = this.blocks.length - 1;
     if (idx < 0) return null;
+    var off = this.topOffset();
     var vh = this.scroller.clientHeight || 1;
     for (var pass = 0; pass < 4; pass++) {
-      var top = this.heights.prefix(idx);
+      var top = off + this.heights.prefix(idx);
       var bh = this.heights.get(idx) || 32;
       var st = this.scroller.scrollTop;
       var targetY;
@@ -411,30 +458,30 @@
           this.render(true, true);
           return this.nodes.get(idx) || null;
         }
-        targetY = top < st + 28 ? (top - 28) : (top + bh - vh + 56);
+        targetY = top < st + 28 ? (idx === 0 ? 0 : top - 28) : (top + bh - vh + 56);
       } else if (align === 'center') {
         targetY = top - Math.max(0, (vh - bh) / 2);
       } else {
-        targetY = top - 24;
+        targetY = idx === 0 ? 0 : (top - 24);
       }
       targetY = Math.max(0, targetY);
-      if (targetY + vh > this.heights.total) {
-        this.content.style.height = Math.ceil(Math.max(this.heights.total, targetY + vh)) + 'px';
+      if (targetY + vh > off + this.heights.total) {
+        this.content.style.height = Math.ceil(Math.max(this.heights.total, targetY + vh - off)) + 'px';
       }
       this.scroller.scrollTop = targetY;
       this.render(true, true);
       if (this.nodes.has(idx)) {
-        var realTop = this.heights.prefix(idx);
+        var realTop = off + this.heights.prefix(idx);
         var realBh = this.heights.get(idx) || 32;
         var desiredY;
         if (align === 'nearest') {
           var curSt = this.scroller.scrollTop;
           if (realTop >= curSt + 16 && realTop + realBh <= curSt + vh - 24) break;
-          desiredY = Math.max(0, realTop < curSt + 16 ? (realTop - 28) : (realTop + realBh - vh + 56));
+          desiredY = Math.max(0, realTop < curSt + 16 ? (idx === 0 ? 0 : realTop - 28) : (realTop + realBh - vh + 56));
         } else if (align === 'center') {
           desiredY = Math.max(0, realTop - Math.max(0, (vh - realBh) / 2));
         } else {
-          desiredY = Math.max(0, realTop - 24);
+          desiredY = Math.max(0, idx === 0 ? 0 : (realTop - 24));
         }
         if (Math.abs(desiredY - this.scroller.scrollTop) <= 2) break;
       }
@@ -444,7 +491,7 @@
 
   /** Fraction 0..1 of the document scrolled - stable even with estimated heights. */
   Virtualizer.prototype.progress = function () {
-    var t = this.heights.total;
+    var t = this.heights.total + this.topOffset();
     if (!t) return 0;
     return Math.min(1, Math.max(0, this.scroller.scrollTop / (t - (this.scroller.clientHeight || 1) || 1)));
   };

@@ -1096,7 +1096,8 @@
     // Single batched virtualizer refresh + scroll preservation (fast even on 10MB+ docs)
     app.virt.setDocument(app.li, app.blocks);
     if (app.dom.scroller) {
-      app.dom.scroller.scrollTop = Math.min(savedScroll, Math.max(0, app.virt.heights.total - app.dom.scroller.clientHeight));
+      var topOff = app.virt.topOffset ? app.virt.topOffset() : 0;
+      app.dom.scroller.scrollTop = Math.min(savedScroll, Math.max(0, app.virt.heights.total + topOff - app.dom.scroller.clientHeight));
       app.virt.render(true, true);
     }
 
