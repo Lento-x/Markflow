@@ -21,6 +21,17 @@
   var SYNC_BLOCK_LIMIT = 2500;
   var CHUNK_BLOCKS = 2000;
 
+  function isSameDocument(app, docId, blocks) {
+    return app._docId === docId && app.blocks === blocks;
+  }
+
+  function matchBlockIndex(app, match) {
+    if (match.blockId == null) return -1;
+    var idx = app.indexOfId(match.blockId);
+    var block = app.blocks[idx];
+    return block && block.id === match.blockId ? idx : -1;
+  }
+
   function escapeRegex(str) {
     return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
@@ -432,6 +443,7 @@
     this._debounceT = null;
     this._editRefindT = null;
     this._suppressEditRefind = false;
+    this._search = null;
     this._activeEl = null;
     this._supportsHighlight = !!(global.CSS && global.CSS.highlights && typeof global.Highlight === 'function');
   }
@@ -563,6 +575,8 @@
   FindReplace.prototype.onDocumentReset = function () {
     clearTimeout(this._debounceT);
     clearTimeout(this._editRefindT);
+    this._debounceT = null;
+    this._search = null;
     this._token++;
     this.matches = [];
     this.byBlock = new Map();
@@ -681,6 +695,7 @@
     clearTimeout(this._debounceT);
     clearTimeout(this._editRefindT);
     this._debounceT = null;
+    this._search = null;
     this._token++;
     this.composing = false;
     d.findbar.classList.add('hidden');
@@ -734,11 +749,21 @@
     this._debounceT = null;
 
     var query = q == null ? '' : String(q);
-    var matcher = compileMatcher(query, {
+    var options = {
       caseSensitive: this.caseSensitive,
       wholeWord: this.wholeWord,
       regex: this.useRegex
-    });
+    };
+    var matcher = compileMatcher(query, options);
+    var blocks = app.blocks;
+    var docId = app._docId, revision = app._revision;
+    var jump = opts.jump !== false;
+    var anchor = opts.anchor || null;
+    if (!anchor && jump && app.virt && blocks.length) {
+      anchor = { idx: app.virt.visibleRange().first, offset: 0 };
+    }
+    this._search = { docId: docId, revision: revision, blocks: blocks, query: query,
+      options: options, matcher: matcher, anchor: anchor };
     this.matcher = matcher;
     this.matches = [];
     this.byBlock = new Map();
@@ -751,14 +776,12 @@
       return;
     }
 
-    var blocks = app.blocks;
     var li = app.li;
     var matches = this.matches;
     var byBlock = this.byBlock;
-    var jump = opts.jump !== false;
-    var anchor = opts.anchor || null;
-    if (!anchor && jump && app.virt && blocks.length) {
-      anchor = { idx: app.virt.visibleRange().first, offset: 0 };
+
+    function isCurrent() {
+      return token === self._token && isSameDocument(app, docId, blocks) && app._revision === revision;
     }
 
     function scanRange(start, end) {
@@ -768,6 +791,7 @@
         var rawSrc = MF.blockText(li, b);
         var found = findInText(rawSrc, matcher);
         if (!found.length) continue;
+        var snapshot = Object.freeze({ block: b, raw: rawSrc });
         var list = [];
         for (var j = 0; j < found.length; j++) {
           var item = {
@@ -776,7 +800,8 @@
             offset: found[j].offset,
             length: found[j].length,
             text: found[j].text,
-            occurrence: found[j].occurrence
+            occurrence: found[j].occurrence,
+            snapshot: snapshot
           };
           matches.push(item);
           list.push(item);
@@ -786,12 +811,13 @@
     }
 
     function finish() {
-      if (token !== self._token || app.blocks !== blocks) return;
+      if (!isCurrent()) return;
       if (matches.length) {
         var resolvedAnchor = anchor;
         if (resolvedAnchor && resolvedAnchor.blockId != null) {
           var bIdx = app.indexOfId(resolvedAnchor.blockId);
-          resolvedAnchor = bIdx >= 0 ? { idx: bIdx, offset: resolvedAnchor.offset || 0 } : { idx: 0, offset: 0 };
+          var offset = resolvedAnchor.offset || 0;
+          resolvedAnchor = bIdx >= 0 ? { idx: bIdx, offset: offset } : { idx: 0, offset: 0 };
         }
         self.matchPos = pickInitialMatch(matches, resolvedAnchor);
       } else {
@@ -814,7 +840,7 @@
     this.updateUI(false);
     var idx = 0;
     function step() {
-      if (token !== self._token || app.blocks !== blocks || app.dom.findInput.value !== query) return;
+      if (!isCurrent() || app.dom.findInput.value !== query) return;
       var end = Math.min(blocks.length, idx + CHUNK_BLOCKS);
       scanRange(idx, end);
       idx = end;
@@ -1013,16 +1039,8 @@
 
   FindReplace.prototype.replaceOne = function () {
     var app = this.app, d = app.dom;
-    var q = d.findInput.value;
-    if (!q) return false;
-    if (this._debounceT || (!this.matches.length && !this.done)) {
-      this.runFind(q, { jump: false, sync: true });
-    }
-    if (!this.matches.length || (this.matcher && this.matcher.error)) return false;
-    if (this.matchPos < 0) this.matchPos = 0;
-
-    var match = this.matches[this.matchPos];
-    if (!match) return false;
+    if (this.composing) return false;
+    var docId = app._docId, blocks = app.blocks;
     if (app.editor && app.editor.isEditing()) {
       this._suppressEditRefind = true;
       var okCommit;
@@ -1030,16 +1048,81 @@
       if (!okCommit) return false;
     }
 
-    var idx = match.blockId != null ? app.indexOfId(match.blockId) : match.idx;
-    if (idx < 0) idx = match.idx;
-    var b = app.blocks[idx];
-    if (!b) return false;
+    var q = d.findInput.value;
+    var search = this._search;
+    if (!isSameDocument(app, docId, blocks) ||
+        (search && !isSameDocument(app, search.docId, search.blocks))) {
+      this.runFind(q, { jump: false, sync: true });
+      return false;
+    }
+    var sameQuery = search && search.query === q && search.options.caseSensitive === this.caseSensitive &&
+      search.options.wholeWord === this.wholeWord && search.options.regex === this.useRegex &&
+      search.matcher === this.matcher;
+    var selected = sameQuery ? this.matches[this.matchPos] : null;
+    var refresh = !sameQuery || search.revision !== app._revision || this._debounceT || !this.done;
+    var refreshAnchor = sameQuery ? search.anchor : null;
+    var mappedOffset = -1;
+    if (selected) {
+      var selectedIdx = matchBlockIndex(app, selected);
+      var currentBlock = app.blocks[selectedIdx];
+      var snapshot = selected.snapshot;
+      if (currentBlock && snapshot && snapshot.block.id === selected.blockId) {
+        refreshAnchor = { blockId: selected.blockId, offset: 0 };
+        var start = selected.offset, end = start + selected.length;
+        if (start >= 0 && selected.length > 0 && snapshot.raw.slice(start, end) === selected.text) {
+          var currentRaw = MF.blockText(app.li, currentBlock);
+          refreshAnchor.offset = start;
+          if (currentRaw === snapshot.raw) {
+            mappedOffset = start;
+          } else {
+            var oldLength = snapshot.raw.length, newLength = currentRaw.length;
+            var commonLength = Math.min(oldLength, newLength);
+            var prefix = 0, suffix = 0;
+            while (prefix < commonLength && snapshot.raw[prefix] === currentRaw[prefix]) prefix++;
+            while (suffix < commonLength &&
+                snapshot.raw[oldLength - 1 - suffix] === currentRaw[newLength - 1 - suffix]) suffix++;
+            // Repeated text can let the same edit slide through overlapping prefix and suffix.
+            // Preserve ranges that stay outside the edit at either extreme of that overlap.
+            var earliestStart = Math.min(prefix, commonLength - suffix);
+            var latestEnd = Math.max(oldLength - suffix, prefix + oldLength - commonLength);
+            if (end <= earliestStart) mappedOffset = start;
+            else if (start >= latestEnd) mappedOffset = start + newLength - oldLength;
+          }
+          if (mappedOffset >= 0) refreshAnchor.offset = mappedOffset;
+          refresh = refresh || snapshot.block !== currentBlock || currentRaw !== snapshot.raw;
+        }
+      }
+      refresh = refresh || mappedOffset < 0;
+    }
 
+    if (refresh) {
+      this.runFind(q, { jump: false, sync: true, anchor: refreshAnchor });
+    }
+    var match = this.matches[this.matchPos];
+    if (!match) return false;
+    if (selected && (match.blockId !== selected.blockId || match.offset !== mappedOffset ||
+        match.length !== selected.length || match.text !== selected.text)) return false;
+
+    var idx = matchBlockIndex(app, match);
+    if (idx < 0) {
+      this.runFind(q, { jump: false, sync: true });
+      return false;
+    }
+
+    var b = app.blocks[idx];
     var oldRaw = MF.blockText(app.li, b);
+    var matcher = this.matcher;
+    var exact = new RegExp(matcher.source, (matcher.caseSensitive ? '' : 'i') + 'y');
+    exact.lastIndex = match.offset;
+    var found = exact.exec(oldRaw);
+    if (!found || found.index !== match.offset || !match.length ||
+        found[0].length !== match.length || found[0] !== match.text) {
+      this.runFind(q, { jump: false, sync: true, anchor: { blockId: b.id, offset: 0 } });
+      return false;
+    }
     var rep = d.replaceInput ? (d.replaceInput.value || '') : '';
-    var replacement = expandReplacement(oldRaw, match, rep, this.matcher);
+    var replacement = matcher.isRegex ? expandRegexTemplate(oldRaw, found, rep) : rep;
     var newRaw = oldRaw.slice(0, match.offset) + replacement + oldRaw.slice(match.offset + match.length);
-    var anchor = { blockId: b.id, offset: match.offset + replacement.length };
 
     this._suppressEditRefind = true;
     try {
@@ -1048,6 +1131,16 @@
       this._suppressEditRefind = false;
     }
 
+    // Relexing can split the replacement across blocks. Advance past the inserted text.
+    var offset = match.offset + replacement.length;
+    idx = matchBlockIndex(app, match);
+    while (idx >= 0 && idx + 1 < app.blocks.length) {
+      var length = MF.blockCharLen(app.li, app.blocks[idx]);
+      if (offset < length) break;
+      offset -= length;
+      idx++;
+    }
+    var anchor = idx >= 0 ? { blockId: app.blocks[idx].id, offset: offset } : null;
     this.runFind(q, { jump: true, anchor: anchor });
     return true;
   };
@@ -1089,11 +1182,10 @@
       var raw = MF.blockText(app.li, b);
       var res = replaceAllInText(raw, rep, matcher);
       if (!res.count) continue;
-      totalReplaced += res.count;
-      var anchorId = b.id;
       var nb = app._replaceRange(i, 1, res.text, true);
       if (nb) {
-        batch.push({ id: anchorId, before: raw, after: res.text, beforeCount: 1, afterCount: nb.length });
+        batch.push(nb.change);
+        totalReplaced += res.count;
         i += nb.length - 1;
       }
     }
@@ -1103,21 +1195,20 @@
       return 0;
     }
 
-    // Single batched virtualizer refresh + scroll preservation (fast even on 10MB+ docs)
-    app.virt.setDocument(app.li, app.blocks);
-    if (app.dom.scroller) {
-      var topOff = app.virt.topOffset ? app.virt.topOffset() : 0;
-      app.dom.scroller.scrollTop = Math.min(savedScroll, Math.max(0, app.virt.heights.total + topOff - app.dom.scroller.clientHeight));
-      app.virt.render(true, true);
-    }
-
+    app._finishRangeBatch(batch);
     var afterRevision = ++app._changeSeq;
-    app._revision = afterRevision;
     app.undoStack.push({ batch: batch, beforeRevision: beforeRevision, afterRevision: afterRevision });
     if (app.undoStack.length > 300) app.undoStack.shift();
     app.redoStack.length = 0;
+    app._revision = afterRevision;
     app.syncDirty();
     app._outlineClean = false;
+
+    app.virt.setDocument(app.li, app.blocks);
+    if (d.scroller) {
+      var topOff = app.virt.topOffset ? app.virt.topOffset() : 0;
+      d.scroller.scrollTop = Math.min(savedScroll, Math.max(0, app.virt.heights.total + topOff - d.scroller.clientHeight));
+    }
 
     this._suppressEditRefind = true;
     try {

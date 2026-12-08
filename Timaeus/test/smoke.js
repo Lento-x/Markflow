@@ -199,6 +199,85 @@ async function runSmoke() {
   rec('a new empty document accepts typing immediately', guard.typed, guard);
   const rawCancel = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),bt=String.fromCharCode(96),md=bt+bt+bt+"js"+nl+"let a=1;"+nl+bt+bt+bt+nl;await a.openText(md,"raw-cancel.md",null);a.editor.enter(0);var ta=a.dom.content.querySelector(".mf-src");ta.value=bt+bt+bt+"js"+nl+"let a=2;"+nl+bt+bt+bt;ta.dispatchEvent(new Event("input",{bubbles:true}));var marked=a.dirty;a.editor.commit(true);return {marked:marked,cancelled:!a.dirty&&a.serialize()===md};})()');
   rec('raw edits mark dirty immediately and Escape restores the saved state', rawCancel.marked && rawCancel.cancelled, rawCancel);
+  const rawBoundaries = await run('(' + (async () => {
+    const a = window.__app, editor = a.editor, originalMode = a.mode;
+    const fence = '~~~js\nconst value = 1;\n~~~';
+    const cases = [
+      ['LF', fence + '\n', '1', '2', '.mf-code-area'],
+      ['CRLF', fence.replaceAll('\n', '\r\n') + '\r\n', '1', '2', '.mf-code-area'],
+      ['no terminal newline', fence, '1', '2', '.mf-code-area'],
+      ['mixed fence', '~~~js\r\nbefore\nafter\r\n~~~\n', 'before\n', 'extra\nbefore\n', '.mf-src',
+        '~~~js\r\nextra\r\nbefore\nafter\r\n~~~\n'],
+      ['mixed rewritten line', '~~~js\nbefore\r\nafter\n~~~\r\n', 'before', 'changed', '.mf-code-area'],
+      ['mixed line removal', '~~~js\r\nremove\r\nkeep\n~~~\r\n', 'remove\n', '', '.mf-src',
+        '~~~js\r\nkeep\n~~~\r\n'],
+      ['reference', '[example]: <https://example.test/old>\r\n', 'old', 'new', '.mf-src'],
+      ['reference at EOF', '[example]: <https://example.test/old>', 'old', 'new', '.mf-src'],
+      ['clear the raw body', 'delete this\r\n', 'delete this', '', '.mf-src'],
+      ['empty before another block', '\r\nnext\r\n', '', 'new', '.mf-src', 'new\r\n\r\nnext\r\n'],
+      ['empty', '', '', 'new', '.mf-src']
+    ];
+    const results = [];
+    for (const [name, original, from, to, selector, expected = original.replace(from, to)] of cases) {
+      a.setMode(selector === '.mf-src' ? 'source' : 'live');
+      await a.openText(original, 'raw-boundaries.md', null);
+      editor.enter(0);
+      let input = a.virt.nodes.get(0).querySelector(selector);
+      const normalized = !input.value.includes('\r');
+      editor.commit(false);
+      const roundTrip = a.serialize() === original && !a.dirty && a.undoStack.length === 0;
+      editor.enter(0);
+      input = a.virt.nodes.get(0).querySelector(selector);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      editor.commit(false);
+      const untouched = a.serialize() === original && !a.dirty && a.undoStack.length === 0;
+      editor.enter(0);
+      input = a.virt.nodes.get(0).querySelector(selector);
+      input.value = input.value.replace(from, to);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      editor.commit(false);
+      const actual = a.serialize();
+      results.push({ name, normalized, roundTrip, untouched, actual, expected });
+    }
+    a.setMode(originalMode);
+    return results;
+  }).toString() + ')()');
+  rec('raw editing preserves exact original and edited line boundaries',
+    rawBoundaries.every(c => c.normalized && c.roundTrip && c.untouched && c.actual === c.expected), rawBoundaries);
+
+  const failedSwitch = await run('(' + (async () => {
+    const a = window.__app, editor = a.editor;
+    await a.openText('original\n\nnext\n', 'failed-switch.md', null);
+    editor.enter(0);
+    const view = editor.activeView();
+    view.querySelector('p').textContent = 'draft';
+    editor.markChanged();
+    view.blur();
+    const convert = MF.viewToMarkdown, resume = a._resumeAutoSave;
+    const resumed = [];
+    a._resumeAutoSave = () => resumed.push({ editing: editor.isEditing(), revision: a._revision });
+    try {
+      const revision = a._revision;
+      MF.viewToMarkdown = () => { throw new Error('forced write-back failure'); };
+      editor.enter(a.blocks.findIndex(b => MF.blockText(a.li, b) === 'next\n'));
+      const retained = editor.editing === 0 && editor.activeView() === view &&
+        view.textContent === 'draft' && document.activeElement === view && a._revision === revision &&
+        resumed.length === 0;
+      MF.viewToMarkdown = convert;
+      const committed = editor.commit(false) && a.serialize() === 'draft\n\nnext\n';
+      editor.enter(0);
+      editor.commit(true);
+      return { retained, committed, resumed: resumed.length === 2 &&
+        resumed.every(call => !call.editing && call.revision === a._revision) };
+    } finally {
+      MF.viewToMarkdown = convert;
+      if (resume) a._resumeAutoSave = resume;
+      else delete a._resumeAutoSave;
+    }
+  }).toString() + ')()');
+  rec('failed block switch keeps the focused draft and autosave resumes when editing ends',
+    failedSwitch.retained && failedSwitch.committed && failedSwitch.resumed, failedSwitch);
+
   const findOccurrences = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),parts=["needle needle"];for(var i=0;i<80;i++)parts.push("段落 "+i);parts.push("needle");await a.openText(parts.join(nl+nl)+nl,"find.md",null);a.openFind();a.dom.findInput.value="needle";a.runFind("needle");await new Promise(r=>setTimeout(r,80));var count=a.matches.length,keptFocus=document.activeElement===a.dom.findInput,activeAtSearch=document.activeElement&&(document.activeElement.id||document.activeElement.className||document.activeElement.tagName);a.matchPos=2;a.gotoMatch();var lastIndex=a.matches[2].idx,rendered=a.virt.nodes.has(lastIndex);var tgt=a.finder.activeTarget;var rect=tgt&&tgt.range?tgt.range.getBoundingClientRect():null;var sRect=a.dom.scroller.getBoundingClientRect();var inView=!!rect&&rect.top>=sRect.top&&rect.bottom<=sRect.bottom;var highlighted=!!(window.CSS&&CSS.highlights&&CSS.highlights.has("mf-find-active"));a.closeFind();return {count:count,keptFocus:keptFocus,rendered:rendered,inView:inView,highlighted:highlighted,scrollTop:Math.round(a.dom.scroller.scrollTop),active:activeAtSearch};})()');
   rec('find counts every occurrence, keeps input focus and scrolls to distant matches', findOccurrences.count === 3 && findOccurrences.keptFocus && findOccurrences.rendered && findOccurrences.inView && findOccurrences.highlighted && findOccurrences.scrollTop > 500, findOccurrences);
 
@@ -363,6 +442,68 @@ async function runSmoke() {
   const mmd = await run('(async()=>{const a=window.__app;var nl=String.fromCharCode(10);var bt=String.fromCharCode(96);var md=["# 图","",bt+bt+bt+"mermaid","graph TD;A[开始]-->B[结束];",bt+bt+bt,""].join(nl);await a.openText(md,"m.md",null);await new Promise(r=>setTimeout(r,1200));return {svg:a.dom.content.innerHTML.indexOf("<svg")>=0};})()');
   rec('mermaid renders to svg', mmd.svg, mmd);
   await wait(200); await shot('14-mermaid');
+  const mermaidDrafts = await run('(' + (async () => {
+    const a = window.__app, editor = a.editor, mermaid = window.mermaid;
+    const render = mermaid.render, pending = new Map();
+    const docId = a._docId;
+    mermaid.render = (id, body) => id.startsWith('mmd-live-')
+      ? new Promise(resolve => pending.set(body, () => resolve({ svg: '<span>' + body + '</span>' })))
+      : render.call(mermaid, id, body);
+    const idx = a.blocks.findIndex(b => b.lang === 'mermaid');
+    const update = async (body) => {
+      const area = a.virt.nodes.get(idx).querySelector('.mf-code-area');
+      area.value = body;
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 250));
+    };
+    const settle = async (body) => {
+      if (!pending.has(body)) return false;
+      pending.get(body)();
+      await Promise.resolve();
+      return true;
+    };
+    try {
+      editor.enter(idx);
+      const el = a.virt.nodes.get(idx);
+      await update('first');
+      await update('second');
+      const box = el.querySelector('.mf-mermaid');
+      const secondResolved = await settle('second');
+      const secondPainted = box.textContent === 'second';
+      const firstResolved = await settle('first');
+      const latest = secondResolved && secondPainted && firstResolved && box.textContent === 'second';
+      await update('old document');
+      a._docId++;
+      const docResolved = await settle('old document');
+      const documentGuard = docResolved && box.textContent === 'second';
+      a._docId = docId;
+      await update('old block');
+      const block = a.blocks[idx], blockId = block.id;
+      block.id = -1;
+      const blockResolved = await settle('old block');
+      const blockGuard = blockResolved && box.textContent === 'second';
+      block.id = blockId;
+      await update('old language');
+      const lang = el.querySelector('.mf-lang-input');
+      lang.value = 'text';
+      lang.dispatchEvent(new Event('input', { bubbles: true }));
+      const languageResolved = await settle('old language');
+      const languageGuard = languageResolved && box.textContent === 'second';
+      lang.value = 'mermaid';
+      await update('old session');
+      editor.commit(true);
+      editor.enter(idx);
+      const sessionResolved = await settle('old session');
+      const sessionGuard = sessionResolved && box.textContent === 'second';
+      return { latest, documentGuard, blockGuard, languageGuard, sessionGuard };
+    } finally {
+      a._docId = docId;
+      editor.commit(true);
+      mermaid.render = render;
+    }
+  }).toString() + ')()');
+  rec('live Mermaid previews reject older requests, documents, blocks, languages and edit sessions',
+    Object.values(mermaidDrafts).every(Boolean), mermaidDrafts);
   const srcTok = await run('(function(){var a=window.__app;a.setMode("source");var has=a.dom.content.innerHTML.indexOf("cm-s-typora-default")>=0 && a.dom.content.innerHTML.indexOf("cm-header")>=0;a.setMode("live");return has;})()');
   rec('source mode uses CodeMirror tokens', srcTok);
   const nb = await run('(async()=>{var a=window.__app;await a.action("new");return {name:a.fileName,blocks:a.blocks.length,dirty:a.dirty,editing:a.editor.isEditing()};})()');
@@ -455,6 +596,149 @@ async function runSmoke() {
 
   const regexReplace = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);await a.openText("v1.0 和 v2.0"+nl,"regex.md",null);a.openFind(true);if(!a.findRegex)a.toggleFindRegex();a.dom.findInput.value="v(\\\\d+)\\\\.0";a.dom.replaceInput.value="版本$1";a.runFind(a.dom.findInput.value);var cnt=a.matches.length;var n=a.replaceAll();var out=a.serialize();a.toggleFindRegex();a.closeFind();return {cnt,n,out};})()');
   rec('regex find & replace supports capture groups', regexReplace.cnt === 2 && regexReplace.n === 2 && regexReplace.out.trim() === '版本1 和 版本2', regexReplace);
+
+  const freshReplace = await run('(' + (async () => {
+    const a = window.__app, editor = a.editor, finder = a.finder;
+    const { findInput, replaceInput } = a.dom;
+    async function prepare(raw, query, replacement) {
+      await a.openText(raw, 'replace-fresh.md', null);
+      a.openFind(true);
+      findInput.value = query;
+      replaceInput.value = replacement;
+      a.runFind(query);
+    }
+    await prepare('xxxx needle tail\r\n', 'needle', 'replaced');
+    a.applyEdit(0, 'needle tail\r\n');
+    const cachedOffset = finder.matches[0].offset;
+    const shifted = cachedOffset === 5 && a.replaceOne() && a.serialize() === 'replaced tail\r\n';
+
+    await prepare('needle needle\n\nother\n', 'needle', 'second');
+    a.findNext();
+    const other = a.blocks.findIndex(b => MF.blockText(a.li, b) === 'other\n');
+    const edited = a.applyEdit(other, 'edited\n');
+    const replaced = a.replaceOne();
+    const activeRaw = a.serialize();
+    const active = edited && replaced && activeRaw === 'needle second\n\nedited\n';
+
+    await prepare('top needle\r\n', 'needle', 'done');
+    a.setMode('source');
+    editor.enter(0);
+    const draft = a.virt.nodes.get(0).querySelector('.mf-src');
+    draft.value = 'before top needle';
+    draft.dispatchEvent(new Event('input', { bubbles: true }));
+    const committed = a.replaceOne() && !editor.isEditing() && a.serialize() === 'before top done\r\n';
+    a.setMode('live');
+
+    await prepare('needle\n\nlater needle\n', 'needle', 'changed');
+    editor.enter(0);
+    const view = editor.activeView();
+    view.querySelector('p').textContent = 'draft needle';
+    editor.markChanged();
+    const convert = MF.viewToMarkdown;
+    let failed;
+    try {
+      MF.viewToMarkdown = () => { throw new Error('forced write-back failure'); };
+      failed = !a.replaceOne() && editor.activeView() === view && view.textContent === 'draft needle' &&
+        MF.blockText(a.li, a.blocks[0]) === 'needle\n' && a.undoStack.length === 0;
+    } finally {
+      MF.viewToMarkdown = convert;
+      editor.commit(true);
+    }
+
+    const selected = () => finder.matches[finder.matchPos];
+    const cases = [];
+    for (const corrupt of [
+      match => { match.blockId = -1; },
+      match => { match.offset++; },
+      match => { match.text = 'NEEDLE'; },
+      () => { a._docId++; }
+    ]) {
+      await prepare('needle\n\nlater needle\n', 'needle', 'changed');
+      corrupt(selected());
+      cases.push(!a.replaceOne() && selected().offset === 0 && selected().text === 'needle' &&
+        selected().blockId === a.blocks[0].id && a.serialize() === 'needle\n\nlater needle\n');
+    }
+    a.closeFind();
+    return { shifted, active, activeRaw, committed, failed, cases };
+  }).toString() + ')()');
+  rec('single replace commits drafts, refreshes shifted offsets and rejects invalid cached matches',
+    freshReplace.shifted && freshReplace.active && freshReplace.committed && freshReplace.failed &&
+    freshReplace.cases.every(Boolean), freshReplace);
+
+  const staleOccurrence = await run('(' + (async () => {
+    const a = window.__app, finder = a.finder;
+    async function prepare(raw) {
+      await a.openText(raw, 'replace-occurrence.md', null);
+      a.openFind(true);
+      a.dom.findInput.value = 'needle';
+      a.dom.replaceInput.value = 'changed';
+      a.runFind('needle');
+    }
+    const selected = () => finder.matches[finder.matchPos];
+
+    await prepare('abc needle | second needle\n');
+    a.applyEdit(0, 'xyz needle | abc needle | second needle\n');
+    const shifted = a.replaceOne() && a.serialize() === 'xyz needle | abc changed | second needle\n';
+
+    await prepare('needle needle tail\n');
+    const repeated = 'needle tail\n';
+    a.applyEdit(0, repeated);
+    const ambiguous = !a.replaceOne() && a.serialize() === repeated && selected().offset === 0;
+
+    await prepare('lead needle tail\n\nlater needle\n');
+    const originalId = selected().blockId;
+    const laterBlock = a.blocks.find(b => b.type === 'paragraph' && b.id !== originalId);
+    const edited = 'lead tail\n\nlater needle\n';
+    a.applyEdit(0, 'lead tail\n');
+    const deleted = a.blocks[0].id === originalId && !a.replaceOne() &&
+      a.serialize() === edited && !!laterBlock && selected().blockId === laterBlock.id;
+    const reselected = a.replaceOne() && a.serialize() === 'lead tail\n\nlater changed\n';
+    a.closeFind();
+    return { shifted, ambiguous, deleted, reselected };
+  }).toString() + ')()');
+  rec('single replace preserves the selected occurrence across edits',
+    Object.values(staleOccurrence).every(Boolean), staleOccurrence);
+
+  const replaceModes = await run('(' + (async () => {
+    const a = window.__app, finder = a.finder;
+    const { findInput, replaceInput } = a.dom;
+    async function prepare(raw, query, replacement) {
+      await a.openText(raw, 'replace-modes.md', null);
+      a.openFind(true);
+      findInput.value = query;
+      replaceInput.value = replacement;
+      a.runFind(query);
+    }
+    await prepare('ITEM item items\n', 'item', '$&');
+    const ordinary = a.replaceOne() && a.serialize() === '$& item items\n';
+    await prepare('ITEM items item\n', 'item', 'done');
+    a.toggleFindCase();
+    a.toggleFindWord();
+    const wholeWord = a.replaceOne() && a.serialize() === 'ITEM items done\n';
+    a.toggleFindCase();
+    a.toggleFindWord();
+
+    await prepare('v2.0 v3.0\n', 'v(?<major>\\d+)\\.(\\d+)', '$<major>/$2');
+    a.toggleFindRegex();
+    const captures = a.replaceOne() && a.serialize() === '2/0 v3.0\n';
+    await prepare('lead\ntarget then target\n', '(?:(\\n)(?=target))?target', '$1$1target inserted$1$1');
+    const split = a.replaceOne() && a.serialize() === 'lead\n\ntarget inserted\n\n then target\n' &&
+      MF.blockText(a.li, a.blocks[finder.matches[finder.matchPos].idx]) === ' then target\n';
+    a.toggleFindRegex();
+
+    await prepare('prefix\n\n'.repeat(1300) + '数据\n', 'prefix', '完成');
+    findInput.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    findInput.value = '数据';
+    const composing = !a.replaceOne();
+    findInput.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '数据' }));
+    const wasPending = !finder.done;
+    replaceInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    const ime = composing && wasPending && a.serialize() === 'prefix\n\n'.repeat(1300) + '完成\n';
+    a.closeFind();
+    return { ordinary, wholeWord, captures, split, ime };
+  }).toString() + ')()');
+  rec('single replace respects literal, case, whole-word, capture, split and immediate IME input',
+    Object.values(replaceModes).every(Boolean), replaceModes);
 
   const modalPromptCheck = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);await a.openText("点击这里"+nl,"modal-link.md",null);var view=a.dom.content.querySelector(".mf-view");a.editor.selectText(view,"点击这里");var p=a.action("link");await new Promise(r=>setTimeout(r,20));var modalOpen=!document.getElementById("modal").classList.contains("hidden")&&!document.getElementById("modal-input").classList.contains("hidden");var inp=document.getElementById("modal-input");inp.value="https://markflow.dev";document.querySelector("#modal-actions [data-choice=ok]").click();await p;await new Promise(r=>setTimeout(r,20));var raw=a.serialize();return {modalOpen,raw,ok:modalOpen&&raw.indexOf("[点击这里](https://markflow.dev)")>=0};})()');
   rec('custom inline modal prompt works in Electron without window.prompt', modalPromptCheck.ok, modalPromptCheck);
@@ -2013,6 +2297,268 @@ async function runSmoke() {
     largeClipboard.mdLength >= 5 * 1048576 && largeClipboard.htmlLength === 0 &&
     largeClipboard.beforeNodes < 80 && largeClipboard.pastedNodes < 80 && largeClipboard.pastedExact,
     largeClipboard);
+
+  const saveIsolation = await run(String.raw`(async () => {
+    const a = window.__app, pf = window.PF, editor = a.editor;
+    const originals = { save: pf.save, saveAs: pf.saveAs, setTitle: pf.setTitle, listFolder: pf.listFolder };
+    const showDialog = a.showDialog;
+    const saves = [], copies = [], conflicts = [], titles = [], folders = [];
+    const hold = (arr, args) => new Promise(resolve => arr.push({ args, resolve }));
+    const install = (name, mtime) => a.openDoc({ path: 'C:/save-test/' + name, name, mtime, text: 'Original\n' });
+    const state = () => JSON.stringify([a._docId, a.filePath, a.fileName, a.baseUrl, a.fileMtime,
+      a._revision, a._savedRevision, a.dirty, titles.length, folders.length]);
+    const results = {};
+    pf.save = (...args) => hold(saves, args);
+    pf.saveAs = (...args) => hold(copies, args);
+    pf.setTitle = title => titles.push(title);
+    pf.listFolder = async path => { folders.push(path); return null; };
+    a.showDialog = opts => hold(conflicts, opts.title);
+    try {
+      await install('same.md', 10);
+      a.applyEdit(0, 'Old draft\n');
+      const oldId = a._docId;
+      const oldSave = a.save();
+      results.failedInstallKeepsIdentity = !await a.openDoc({ error: 'fixture' }) && a._docId === oldId;
+      await install('same.md', 20);
+      results.reopenHasNewIdentity = a._docId !== oldId;
+      a.applyEdit(0, 'New draft\n');
+      const newSave = a.save();
+      const newState = state();
+      saves[0].resolve({ path: 'C:/stale/old.md', name: 'old.md', mtime: 11 });
+      results.staleSave = !await oldSave && state() === newState && a._savePromise === newSave;
+
+      a.setMode('source');
+      editor.enter(0, { atStart: false });
+      const source = a.virt.nodes.get(0).querySelector('.mf-src');
+      editor.replaceRawSelection(source, 'More typing', source.value.length, source.value.length);
+      saves[1].resolve({ mtime: 21 });
+      results.typingSurvives = await newSave && editor.isEditing() && editor.changed && a.dirty &&
+        source.value === 'New draftMore typing' && saves[1].args[1] === 'New draft\n' && a.fileMtime === 21;
+      editor.commit(true);
+      results.cancelAfterSave = !a.dirty && a.serialize() === 'New draft\n';
+      a.setMode('live');
+
+      a.applyEdit(0, 'Copy snapshot\n');
+      const staleCopy = a.saveAs();
+      await install('next.md', 30);
+      a.applyEdit(0, 'Next draft\n');
+      const copyState = state();
+      copies[0].resolve({ path: 'C:/stale/copy.md', name: 'copy.md', mtime: 22 });
+      results.staleSaveAs = !await staleCopy && state() === copyState &&
+        copies[0].args.join('|') === 'same.md|Copy snapshot\n|C:/save-test/same.md';
+
+      const staleSilent = a.save({ silent: true });
+      await install('conflict.md', 40);
+      const silentState = state();
+      saves[2].resolve({ mtime: 31 });
+      results.staleAutosave = !await staleSilent && state() === silentState;
+
+      const staleConflict = a.save();
+      await install('conflict.md', 50);
+      saves[3].resolve({ code: 'external-modified', error: 'fixture' });
+      results.staleConflict = !await staleConflict && conflicts.length === 0;
+
+      const staleChoice = a.save();
+      saves[4].resolve({ code: 'external-modified', error: 'fixture' });
+      await Promise.resolve();
+      await install('overwrite.md', 60);
+      conflicts[0].resolve('overwrite');
+      results.staleOverwriteChoice = !await staleChoice && saves.length === 5;
+
+      a.applyEdit(0, 'Overwrite snapshot\n');
+      const staleOverwrite = a.save();
+      saves[5].resolve({ code: 'external-modified', error: 'fixture' });
+      await Promise.resolve();
+      a.applyEdit(0, 'Edited while confirming\n');
+      conflicts[1].resolve('overwrite');
+      await Promise.resolve();
+      const forced = saves[6];
+      await install('final.md', 70);
+      const overwriteState = state();
+      forced.resolve({ path: 'C:/stale/forced.md', name: 'forced.md', mtime: 61 });
+      results.staleOverwrite = !await staleOverwrite && state() === overwriteState &&
+        forced.args.join('|') === 'C:/save-test/overwrite.md|Overwrite snapshot\n|60|true';
+      return results;
+    } finally {
+      Object.assign(pf, originals);
+      a.showDialog = showDialog;
+    }
+  })()`);
+  rec('document identity changes on a successful same-path reinstall', saveIsolation.failedInstallKeepsIdentity && saveIsolation.reopenHasNewIdentity, saveIsolation);
+  rec('late save, Save As, and autosave results leave the new document and its save alone',
+    saveIsolation.staleSave && saveIsolation.staleSaveAs && saveIsolation.staleAutosave, saveIsolation);
+  rec('typing during a save stays editable and cancel returns to the just-saved revision',
+    saveIsolation.typingSurvives && saveIsolation.cancelAfterSave, saveIsolation);
+  rec('overwrite uses its original snapshot and ignores a stale conflict, choice, or write response',
+    saveIsolation.staleConflict && saveIsolation.staleOverwriteChoice && saveIsolation.staleOverwrite, saveIsolation);
+
+  const asyncDocumentWork = await run(String.raw`(async () => {
+    const a = window.__app, pf = window.PF, editor = a.editor;
+    const originalList = pf.listFolder, originalImage = pf.saveImage, OriginalReader = window.FileReader;
+    const lists = [], images = [], reads = [];
+    const install = name => a.openDoc({ path: 'C:/' + name + '/doc.md', name: 'doc.md', text: 'First\n\nSecond\n' });
+    const folder = name => ({ name, root: name, files: [] });
+    const copyImage = () => editor.pasteImageFile(new File(['fixture'], 'image.png', { type: 'image/png' }));
+    const finishRead = async () => {
+      const reader = reads.shift();
+      reader.result = 'data:image/png;base64,AAAA';
+      reader.onload();
+      await Promise.resolve();
+    };
+    const results = {};
+    pf.listFolder = path => new Promise(resolve => lists.push({ path, resolve }));
+    pf.saveImage = (...args) => new Promise(resolve => images.push({ args, resolve }));
+    window.FileReader = class { readAsDataURL() { reads.push(this); } };
+    try {
+      await install('old');
+      editor.enter(0, { atStart: true });
+      const reading = copyImage();
+      await install('new');
+      await finishRead();
+      results.staleRead = !await reading && images.length === 0;
+
+      const latest = a.loadFolderForPath(a.filePath);
+      lists[2].resolve(folder('latest folder'));
+      await latest;
+      lists[1].resolve(folder('outdated request'));
+      lists[0].resolve(folder('outdated document'));
+      await Promise.resolve();
+      results.latestFolder = a.folderData.name === 'latest folder' && a.dom.folderName.textContent === 'latest folder';
+
+      editor.enter(0, { atStart: true });
+      const reopening = copyImage();
+      await finishRead();
+      editor.commit(false);
+      editor.enter(0, { atStart: true });
+      const view = editor.activeView();
+      images[0].resolve({ src: 'doc.assets/stale.png' });
+      results.staleEditor = !await reopening && !view.querySelector('img') && !editor.changed;
+
+      const switching = copyImage();
+      await finishRead();
+      editor.enter(2, { atStart: true });
+      images[1].resolve({ src: 'doc.assets/other-block.png' });
+      results.staleBlock = !await switching && !editor.activeView().querySelector('img') && !editor.changed;
+
+      const current = copyImage();
+      await finishRead();
+      images[2].resolve({ src: 'doc.assets/current.png' });
+      results.currentPaste = await current && images[2].args.join('|') === 'C:/new/doc.md|AAAA|png' &&
+        a.serialize().includes('![图片](doc.assets/current.png)');
+      return results;
+    } finally {
+      pf.listFolder = originalList;
+      pf.saveImage = originalImage;
+      window.FileReader = OriginalReader;
+    }
+  })()`);
+  rec('folder list ignores earlier requests and previous documents', asyncDocumentWork.latestFolder, asyncDocumentWork);
+  rec('image paste checks the document, editor session, and block across both asynchronous steps',
+    asyncDocumentWork.staleRead && asyncDocumentWork.staleEditor && asyncDocumentWork.staleBlock && asyncDocumentWork.currentPaste,
+    asyncDocumentWork);
+
+  const autoSaveCatchup = await run(String.raw`(async () => {
+    const a = window.__app, pf = window.PF, editor = a.editor;
+    const originalSave = pf.save, originalList = pf.listFolder;
+    const originalTimeout = window.setTimeout, originalClear = window.clearTimeout;
+    const wasEnabled = a.settings.autoSave;
+    const timers = new Map(), writes = [];
+    let timerId = 0;
+    const advance = () => {
+      for (const [id, fn] of [...timers]) { timers.delete(id); fn(); }
+    };
+    const turn = () => new Promise(resolve => originalTimeout(resolve, 0));
+    const results = {};
+    window.setTimeout = (fn, delay, ...args) => {
+      if (delay !== 1800) return originalTimeout(fn, delay, ...args);
+      timers.set(--timerId, fn);
+      return timerId;
+    };
+    window.clearTimeout = id => id < 0 ? timers.delete(id) : originalClear(id);
+    pf.listFolder = async () => null;
+    pf.save = (path, text) => new Promise(resolve => writes.push({ path, text, resolve }));
+    try {
+      await a.openDoc({ path: 'C:/autosave/doc.md', name: 'doc.md', mtime: 1, text: 'Original\n' });
+      a.settings.autoSave = true;
+      a.applyEdit(0, 'First snapshot\n');
+      const first = a.save();
+      a.applyEdit(0, 'After save began\n');
+      advance();
+      await turn();
+      results.waitsForSave = writes.length === 1 && timers.size === 0;
+      writes[0].resolve({ mtime: 2 });
+      await first;
+      await turn();
+      results.catchesAfterSave = writes.length === 2 && writes[1].text === 'After save began\n';
+      writes[1].resolve({ mtime: 3 });
+      await a._savePromise;
+
+      a.applyEdit(0, 'Behind modal\n');
+      const modal = a.showDialog({ title: 'Autosave fixture' });
+      advance();
+      await turn();
+      results.waitsForModal = writes.length === 2 && timers.size === 0;
+      a.closeDialog('cancel');
+      await modal;
+      await turn();
+      results.catchesAfterModal = writes.length === 3 && writes[2].text === 'Behind modal\n';
+      writes[2].resolve({ mtime: 4 });
+      await a._savePromise;
+
+      a.setMode('source');
+      editor.enter(0, { atStart: false });
+      const source = a.virt.nodes.get(0).querySelector('.mf-src');
+      editor.replaceRawSelection(source, 'Draft in editor', 0, source.value.length);
+      advance();
+      await turn();
+      results.waitsForEditor = writes.length === 3 && timers.size === 0 && editor.isEditing();
+      editor.commit(false);
+      await turn();
+      results.catchesAfterCommit = writes.length === 4 && writes[3].text === 'Draft in editor\n';
+      writes[3].resolve({ code: 'external-modified', error: 'fixture' });
+      await a._savePromise;
+      await turn();
+      results.noConflictRetry = writes.length === 4 && timers.size === 0 && a.dirty && !a._modalResolve;
+
+      a.scheduleAutoSave();
+      editor.enter(0, { atStart: true });
+      advance();
+      await turn();
+      editor.commit(false);
+      await turn();
+      results.catchesAfterUnchangedEditor = writes.length === 5 && writes[4].text === 'Draft in editor\n';
+      writes[4].resolve({ mtime: 5 });
+      await a._savePromise;
+
+      a.applyEdit(0, 'Pending in old document\n');
+      editor.enter(0, { atStart: true });
+      advance();
+      await turn();
+      await a.openDoc({ path: 'C:/autosave/doc.md', name: 'doc.md', mtime: 6, text: 'Reopened\n' });
+      await turn();
+      results.reinstallClearsPending = writes.length === 5 && timers.size === 0 && !a.dirty;
+
+      a.applyEdit(0, 'Discard on close\n');
+      const closing = a.confirmWindowClose();
+      advance();
+      await turn();
+      a.closeDialog('discard');
+      results.discardSkipsPending = await closing === 'discard';
+      await turn();
+      results.discardSkipsPending &&= writes.length === 5 && timers.size === 0;
+      a.setMode('live');
+      return results;
+    } finally {
+      a.settings.autoSave = wasEnabled;
+      a.scheduleAutoSave();
+      pf.save = originalSave;
+      pf.listFolder = originalList;
+      window.setTimeout = originalTimeout;
+      window.clearTimeout = originalClear;
+    }
+  })()`);
+  rec('autosave waits without polling and catches up after a save, modal dismissal, or editor commit',
+    Object.values(autoSaveCatchup).every(Boolean), autoSaveCatchup);
   await run('window.__app.openDemo()'); await wait(200);
 
   const failed = results.filter(r => !r.ok);

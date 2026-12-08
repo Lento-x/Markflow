@@ -48,6 +48,8 @@
     this._floatingTableBar = null;
     this._floatingTableWrap = null;
     this._mermaidTimer = null;
+    this._mermaidRequest = 0;
+    this._editSession = 0;
     this._selAnchor = null;
     this._docSel = null;
     this._syncingDocSel = false;
@@ -2388,8 +2390,62 @@
   /* ====================================================================== *
    * Code Block & Math / Mermaid Interactive Widgets (Typora-style)
    * ====================================================================== */
+  function rawBody(raw) {
+    return raw.replace(/(?:\r\n|\r|\n)$/, '').replace(/\r\n?/g, '\n');
+  }
+
+  function restoreRawSeparators(raw, value) {
+    var originalBody = rawBody(raw);
+    if (value === originalBody) return raw;
+    var terminal = (raw.match(/(?:\r\n|\r|\n)$/) || [''])[0];
+    var separators = raw.slice(0, raw.length - terminal.length).match(/\r\n|\r|\n/g) || [];
+    var fallback = separators[0] || terminal || '\n';
+    if (separators.every(function (s) { return s === fallback; })) {
+      return value.replace(/\n/g, fallback) + terminal;
+    }
+
+    // Keep separators with matching lines even when a draft inserts or removes lines.
+    var before = originalBody.split('\n'), after = value.split('\n');
+    var endings = new Array(after.length - 1).fill(fallback);
+    var first = 0, oldEnd = before.length, newEnd = after.length;
+    function keepEnding(oldLine, newLine) {
+      if (newLine < endings.length && oldLine < separators.length) endings[newLine] = separators[oldLine];
+    }
+    while (first < oldEnd && first < newEnd && before[first] === after[first]) {
+      keepEnding(first, first);
+      first++;
+    }
+    while (oldEnd > first && newEnd > first && before[oldEnd - 1] === after[newEnd - 1]) {
+      keepEnding(--oldEnd, --newEnd);
+    }
+    var positions = new Map();
+    for (var i = oldEnd - 1; i >= first; i--) {
+      var lines = positions.get(before[i]);
+      if (!lines) positions.set(before[i], lines = []);
+      lines.push(i);
+    }
+    var oldStart = first, newStart = first;
+    function keepChangedEndings(nextOld, nextNew) {
+      // Align changed runs at their end so a split keeps the old line's following separator.
+      while (nextOld > oldStart && nextNew > newStart) keepEnding(--nextOld, --nextNew);
+    }
+    for (var j = first; j < newEnd; j++) {
+      var matches = positions.get(after[j]);
+      if (!matches) continue;
+      while (matches.length && matches[matches.length - 1] < oldStart) matches.pop();
+      if (!matches.length) continue;
+      var oldLine = matches.pop();
+      keepChangedEndings(oldLine, j);
+      keepEnding(oldLine, j);
+      oldStart = oldLine + 1;
+      newStart = j + 1;
+    }
+    keepChangedEndings(oldEnd, newEnd);
+    return after.map(function (line, idx) { return line + (endings[idx] || ''); }).join('') + terminal;
+  }
+
   function parseCodeRaw(raw) {
-    var cleanRaw = raw.replace(/\n$/, '');
+    var cleanRaw = rawBody(raw);
     var lines = cleanRaw.split('\n');
     var first = lines[0] || '';
     var m = /^( {0,3})(`{3,}|~{3,})[ \t]*(.*)$/.exec(first);
@@ -2478,32 +2534,44 @@
 
   Editor.prototype.onCodeWidgetInput = function (target) {
     var el = target.closest('.mf-block');
-    if (!el) return;
+    var app = this.app;
+    var idx = this.editing;
+    var block = app.blocks[idx];
+    if (!el || !block || app.virt.nodes.get(idx) !== el) return;
     var box = el.querySelector('.mf-code-editor');
     var ta = el.querySelector('.mf-src');
     if (!box || !ta) return;
     var area = box.querySelector('.mf-code-area');
     var langInput = box.querySelector('.mf-lang-input');
     this.refreshCodeMirror(box);
-    ta.value = buildCodeRaw(box._parsed, area.value, langInput.value);
+    var initial = this._rawHistoryStart;
+    ta.value = initial && area.value === initial.value && langInput.value === initial.language
+      ? initial.source : buildCodeRaw(box._parsed, area.value, langInput.value);
     var lang = (langInput.value || '').trim().split(/\s+/)[0].toLowerCase();
     var isMermaid = lang === 'mermaid';
     el.classList.toggle('mf-mermaid-editing', isMermaid);
+    clearTimeout(this._mermaidTimer);
+    var request = ++this._mermaidRequest;
     if (isMermaid) {
       var self = this;
-      var idx = this.editing;
-      clearTimeout(this._mermaidTimer);
+      var docId = app._docId, blocks = app.blocks, blockId = block.id;
+      var session = this._editSession, body = area.value;
+      function isCurrent() {
+        return app._docId === docId && app.blocks === blocks && self.editing === idx &&
+          self._editSession === session && self._mermaidRequest === request &&
+          app.blocks[idx] && app.blocks[idx].id === blockId && app.virt.nodes.get(idx) === el;
+      }
       this._mermaidTimer = setTimeout(function () {
-        if (self.editing !== idx) return;
+        if (!isCurrent()) return;
         var view = el.querySelector('.mf-view');
         if (view && global.mermaid) {
           if (!view.querySelector('.mf-mermaid')) view.innerHTML = '<div class="mf-mermaid" lang="mermaid"></div>';
           var mBox = view.querySelector('.mf-mermaid');
-          var rid = 'mmd-live-' + (++self.app._mermaidSeq);
-          Promise.resolve().then(function () { return global.mermaid.render(rid, area.value); }).then(function (r) {
-            if (self.editing !== idx) return;
+          var rid = 'mmd-live-' + (++app._mermaidSeq);
+          Promise.resolve().then(function () { return global.mermaid.render(rid, body); }).then(function (r) {
+            if (!isCurrent() || !el.contains(mBox)) return;
             mBox.innerHTML = r.svg;
-            self.app.virt.invalidate(idx);
+            app.virt.invalidate(idx);
           }).catch(function () {});
         }
       }, 220);
@@ -2513,7 +2581,7 @@
 
   Editor.prototype.mountMathWidget = function (el, _b, raw, opts) {
     el.classList.add('mf-math-widget-editing');
-    var body = raw.replace(/\n$/, '').replace(/^\s*\$\$\n?/, '').replace(/\n?\$\$\s*$/, '');
+    var body = rawBody(raw).replace(/^\s*\$\$\n?/, '').replace(/\n?\$\$\s*$/, '');
     var box = el.querySelector('.mf-math-editor');
     if (!box) {
       box = document.createElement('div');
@@ -2553,7 +2621,8 @@
     if (!el) return;
     this.autoGrow(area);
     var ta = el.querySelector('.mf-src');
-    if (ta) ta.value = '$$\n' + area.value + '\n$$';
+    var initial = this._rawHistoryStart;
+    if (ta) ta.value = initial && area.value === initial.value ? initial.source : '$$\n' + area.value + '\n$$';
     this.refreshMathPreview(el, area.value);
     this.markChanged();
   };
@@ -2564,6 +2633,8 @@
     if (el) {
       var codeBox = el.querySelector('.mf-code-editor');
       if (codeBox) {
+        clearTimeout(this._mermaidTimer);
+        this._mermaidRequest++;
         var parsed = parseCodeRaw(ta.value);
         codeBox._parsed = parsed;
         codeBox.querySelector('.mf-lang-input').value = parsed.info;
@@ -2598,13 +2669,21 @@
     var app = this.app;
     var range = opts.range || this.currentRange();
     var targetId = app.blocks[idx] ? app.blocks[idx].id : null;
-    this.commit(false);
-    if (targetId !== null && app.indexOfId) { var ni = app.indexOfId(targetId); if (ni >= 0) idx = ni; }
+    var currentEl = app.virt.nodes.get(this.editing);
+    var focused = document.activeElement;
+    if (!this.commit(false)) {
+      var draft = currentEl && (currentEl.contains(focused) ? focused :
+        (this.rich ? currentEl.querySelector('.mf-view') : this.rawHistoryInput(currentEl)));
+      if (draft) draft.focus({ preventScroll: true });
+      return;
+    }
+    if (targetId !== null && app.indexOfId) idx = app.indexOfId(targetId);
     var el = app.virt.nodes.get(idx);
     var b = app.blocks[idx];
     if (!el || !b) return;
 
     this.editing = idx;
+    this._editSession++;
     this.lastIndex = idx;
     this.changed = false;
     this.dirtyBefore = app.dirty;
@@ -2641,8 +2720,7 @@
         ta.setAttribute('wrap', 'soft');
         el.appendChild(ta);
       }
-      ta.value = raw.replace(b.type === 'refdef' ? /\r?\n$/ : /\n$/, '');
-      ta.dataset.hadNl = /\n$/.test(raw) ? '1' : '';
+      ta.value = rawBody(raw);
       el.classList.add('mf-editing', 'mf-raw-editing');
 
       if (app.mode !== 'source' && b.type === 'code') {
@@ -2942,7 +3020,7 @@
     this.scheduleContext();
   };
 
-  Editor.prototype.endEditSession = function () {
+  Editor.prototype.endEditSession = function (deferAutoSave) {
     this.editing = -1;
     this.rich = false;
     this.changed = false;
@@ -2950,6 +3028,8 @@
     this._richHistory = null;
     this._pendingInputType = null;
     this._rawHistoryStart = null;
+    clearTimeout(this._mermaidTimer);
+    if (!deferAutoSave && typeof this.app._resumeAutoSave === 'function') this.app._resumeAutoSave();
   };
 
   Editor.prototype.cleanupWidgets = function (el) {
@@ -2987,80 +3067,68 @@
       }
     }
 
-    this.endEditSession();
-    this.scheduleContext();
-    this.cleanupWidgets(el);
+    this.endEditSession(true);
+    try {
+      this.scheduleContext();
+      this.cleanupWidgets(el);
 
-    if (wasRich) {
-      if (!view) return true;
-      this.removeTableTools(view);
-      view.removeAttribute('contenteditable');
-      if (cancel) {
-        view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(app.li, b, app.renderOpts(), 0);
-        app.dirty = this.dirtyBefore;
-        app.updateTitle();
-        app.updateChrome();
-      } else if (wasChanged && newRaw !== oldRaw) {
-        var isNowEmpty = newRaw === '' || newRaw === '\n';
-        if (b.empty && isNowEmpty) {
-          view.innerHTML = '<p class="mf-p"><br></p>';
-          el.classList.add('mf-empty-block');
+      if (wasRich) {
+        if (!view) return true;
+        this.removeTableTools(view);
+        view.removeAttribute('contenteditable');
+        if (cancel) {
+          view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(app.li, b, app.renderOpts(), 0);
           app.dirty = this.dirtyBefore;
           app.updateTitle();
           app.updateChrome();
-          app.virt.invalidate(idx);
-          return true;
-        }
-        if (isNowEmpty) {
+        } else if (wasChanged && newRaw !== oldRaw) {
+          var isNowEmpty = newRaw === '' || newRaw === '\n';
+          if (b.empty && isNowEmpty) {
+            view.innerHTML = '<p class="mf-p"><br></p>';
+            el.classList.add('mf-empty-block');
+            app.dirty = this.dirtyBefore;
+            app.updateTitle();
+            app.updateChrome();
+            app.virt.invalidate(idx);
+            return true;
+          }
           b.empty = false; b.ephemeral = false;
-          app.applyEdit(idx, '');
+          app.applyEdit(idx, isNowEmpty ? '' : newRaw);
           return true;
+        } else {
+          app.dirty = wasChanged ? this.dirtyBefore : app.dirty;
+          view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(app.li, b, app.renderOpts(), 0);
+          app.updateTitle();
+          app.updateChrome();
         }
-        b.empty = false; b.ephemeral = false;
-        app.applyEdit(idx, newRaw);
+        app.virt.invalidate(idx);
         return true;
-      } else {
-        app.dirty = wasChanged ? this.dirtyBefore : app.dirty;
-        view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(app.li, b, app.renderOpts(), 0);
-        app.updateTitle();
-        app.updateChrome();
       }
-      app.virt.invalidate(idx);
-      return true;
-    }
 
-    var ta = el.querySelector('.mf-src');
-    if (!ta) { app.virt.invalidate(idx); return true; }
-    if (cancel) {
-      ta.value = oldRaw.replace(/\n$/, '');
-      var cancelView = el.querySelector('.mf-view');
-      if (cancelView) {
-        cancelView.innerHTML = MF.renderBlock(app.li, b, app.renderOpts(), 0);
-        if (b.type === 'code' && b.lang === 'mermaid') app.renderMermaid(el, b, idx);
+      var ta = el.querySelector('.mf-src');
+      if (!ta) { app.virt.invalidate(idx); return true; }
+      newRaw = cancel ? oldRaw : restoreRawSeparators(oldRaw, ta.value);
+      if (!oldRaw && newRaw && b.empty && b.hadNl && idx + 1 < app.blocks.length) {
+        // An empty paragraph between blocks still occupies a source line.
+        var nextRaw = MF.blockText(app.li, app.blocks[idx + 1]);
+        newRaw += (nextRaw.match(/\r\n|\r|\n/) || ['\n'])[0];
       }
-      app.dirty = this.dirtyBefore;
-      app.updateTitle();
-      app.updateChrome();
-      app.virt.invalidate(idx);
-      return true;
-    }
-    newRaw = ta.value + (ta.dataset.hadNl === '1' || (!oldRaw && ta.value) ? '\n' : '');
-    if (b.type === 'refdef') {
-      if (newRaw === oldRaw.replace(/\r\n/g, '\n')) newRaw = oldRaw;
-      else if (oldRaw.includes('\r\n')) newRaw = newRaw.replace(/\n/g, '\r\n');
-    }
-    if (newRaw === oldRaw) {
-      var rawView = el.querySelector('.mf-view');
-      if (rawView) {
-        rawView.innerHTML = MF.renderBlock(app.li, b, app.renderOpts(), 0);
-        if (b.type === 'code' && b.lang === 'mermaid') app.renderMermaid(el, b, idx);
+      if (newRaw === oldRaw) {
+        if (cancel) ta.value = rawBody(oldRaw);
+        var rawView = el.querySelector('.mf-view');
+        if (rawView) {
+          rawView.innerHTML = MF.renderBlock(app.li, b, app.renderOpts(), 0);
+          if (b.type === 'code' && b.lang === 'mermaid') app.renderMermaid(el, b, idx);
+        }
+        app.dirty = this.dirtyBefore; app.updateTitle(); app.updateChrome();
+        app.virt.invalidate(idx);
+        return true;
       }
-      app.dirty = this.dirtyBefore; app.updateTitle(); app.updateChrome();
-      app.virt.invalidate(idx);
+      app.applyEdit(idx, newRaw);
       return true;
+    } finally {
+      if (typeof app._resumeAutoSave === 'function') app._resumeAutoSave();
     }
-    app.applyEdit(idx, newRaw);
-    return true;
   };
 
   /* ====================================================================== *
@@ -4078,44 +4146,58 @@
     app.applyEdit(idx, combined);
   };
 
-  Editor.prototype.pasteImageFile = function (file) {
-    var self = this;
-    var ext = (file.type && file.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
-    var reader = new FileReader();
-    reader.onload = async function () {
-      var dataUrl = String(reader.result || '');
+  Editor.prototype.pasteImageFile = async function (file) {
+    var app = this.app, editor = this;
+    var block = app.blocks[editor.editing];
+    if (!block) return false;
+    var docId = app._docId, filePath = app.filePath, rich = editor.rich;
+    var session = editor._editSession;
+
+    function isCurrent() {
+      var activeBlock = app.blocks[editor.editing];
+      return app._docId === docId && app.filePath === filePath && app.editor === editor &&
+        editor.rich === rich && session === editor._editSession &&
+        activeBlock && activeBlock.id === block.id;
+    }
+
+    var saved;
+    try {
+      var dataUrl = await new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function () { resolve(String(reader.result || '')); };
+        reader.onerror = function () { reject(reader.error); };
+        reader.onabort = function () { resolve(''); };
+        reader.readAsDataURL(file);
+      });
       var comma = dataUrl.indexOf(',');
       var base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
-      if (!base64) return;
-      var saved = await global.PF.saveImage(self.app.filePath, base64, ext);
-      if (!saved || saved.error) { self.app.toast('保存图片失败：' + (saved && saved.error || ''), 'error'); return; }
-      var resolved = MF.inline.resolveUrl(saved.src, self.app.renderOpts());
-      if (self.editing >= 0 && self.rich) {
-        var view = self.activeView();
-        if (view) {
-          view.focus({ preventScroll: true });
-          self.syncRichHistoryCaret(view);
-          var imgHtml = '<img class="mf-img" src="' + MF.escapeHtml(resolved) + '" data-mf-raw-src="' + MF.escapeHtml(saved.src) + '" alt="图片">';
-          self.exec('insertHTML', imgHtml);
-          var inserted = view.querySelector('img[data-mf-raw-src]');
-          if (inserted) {
-            inserted.removeAttribute('data-mf-raw-src');
-            if (self.app.baseUrl && resolved.indexOf(self.app.baseUrl) === 0) {
-              inserted.setAttribute('src', resolved);
-            }
-          }
-          self.markChanged();
-          self.app.toast('已插入图片 ' + saved.src);
-          return;
-        }
-      }
-      if (self.editing >= 0 && !self.rich) {
-        var el = self.app.virt.nodes.get(self.editing);
-        var ta = el && el.querySelector('.mf-src');
-        if (ta) self.replaceRawSelection(ta, '![](' + saved.src + ')', ta.selectionStart, ta.selectionEnd);
-      }
-    };
-    reader.readAsDataURL(file);
+      if (!base64 || !isCurrent()) return false;
+      var ext = (file.type && file.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+      saved = await global.PF.saveImage(filePath, base64, ext);
+    } catch (err) {
+      if (isCurrent()) app.toast('保存图片失败：' + (err && err.message || err), 'error');
+      return false;
+    }
+    if (!isCurrent()) return false;
+    if (!saved || saved.error) { app.toast('保存图片失败：' + (saved && saved.error || ''), 'error'); return false; }
+
+    if (rich) {
+      var view = editor.activeView();
+      if (!view) return false;
+      view.focus({ preventScroll: true });
+      editor.ensureViewSelection(view);
+      editor.syncRichHistoryCaret(view);
+      var resolved = MF.inline.resolveUrl(saved.src, app.renderOpts());
+      editor.exec('insertHTML', '<img class="mf-img" src="' + MF.escapeHtml(resolved) + '" alt="图片">');
+      editor.markChanged();
+      app.toast('已插入图片 ' + saved.src);
+      return true;
+    }
+    var el = app.virt.nodes.get(editor.editing);
+    var ta = el && el.querySelector('.mf-src');
+    if (!ta) return false;
+    editor.replaceRawSelection(ta, '![](' + saved.src + ')', ta.selectionStart, ta.selectionEnd);
+    return true;
   };
 
   /* ====================================================================== *

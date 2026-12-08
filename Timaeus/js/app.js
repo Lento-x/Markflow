@@ -177,10 +177,15 @@
     this._revision = 0;
     this._savedRevision = 0;
     this._changeSeq = 0;
+    this._docId = 0;
     this._openToken = 0;
+    this._folderRequest = 0;
+    this._recentRequest = 0;
     this._findToken = 0;
     this._mermaidSeq = 0;
     this._savePromise = null;
+    this._autoSaveT = null;
+    this._autoSavePending = false;
     this._transitioning = false;
     this._modalResolve = null;
     this.mode = 'live';
@@ -317,12 +322,9 @@
       if (b.empty && !b.raw && this.blocks.length > 1) { el.innerHTML = ''; return; }
       var srcText = b.empty ? '' : MF.blockText(this.li, b).replace(/\r?\n$/, '');
       var srcLines = srcText.split('\n');
-      var baseLn = (b.start || 0) + 1;
-      var lnHtml = [];
-      for (var n = 0; n < srcLines.length; n++) lnHtml.push(baseLn + n);
       el.innerHTML =
         '<div class="mf-src-row">' +
-          '<div class="mf-src-gutter" aria-hidden="true">' + lnHtml.join('\n') + '</div>' +
+          '<div class="mf-src-gutter" aria-hidden="true">' + this._sourceGutter(i, srcLines.length) + '</div>' +
           '<pre class="mf-source cm-s-typora-default">' + (MF.highlightSource(srcText) || '\n') + '</pre>' +
         '</div>';
       return;
@@ -398,9 +400,32 @@
   };
 
   /* ---------------- document lifecycle ---------------- */
+  function newlineCount(li, b) {
+    if (b.raw == null) return Math.min(b.end, li.count - 1) - b.start;
+    var n = 0;
+    for (var i = b.raw.indexOf('\n'); i >= 0; i = b.raw.indexOf('\n', i + 1)) n++;
+    return n;
+  }
+
+  function dormantSeparator(blocks, idx) {
+    var next = blocks[idx + 1];
+    return blocks[idx].type === 'blank' && next && next.ephemeral && next.empty && !next.raw;
+  }
+
+  App.prototype._sourceGutter = function (idx, count) {
+    var start = this._sourceLines.prefix(idx) + 1, numbers = [];
+    for (var i = 0; i < count; i++) numbers.push(start + i);
+    return numbers.join('\n');
+  };
+
   App.prototype.rebuildIdIndex = function () {
     this.idIndex = new Map();
-    for (var i = 0; i < this.blocks.length; i++) this.idIndex.set(this.blocks[i].id, i);
+    for (var i = 0; i < this.blocks.length; i++) {
+      this.idIndex.set(this.blocks[i].id, i);
+      rememberEmpty(this.blocks[i]);
+    }
+    this._sourceLines = new MF.HeightMap(0);
+    this._sourceLines.rebuild(this.blocks, (b, idx) => dormantSeparator(this.blocks, idx) ? 0 : newlineCount(this.li, b));
   };
   App.prototype.indexOfId = function (id) { var i = this.idIndex.get(id); return i === undefined ? -1 : i; };
   App.prototype.computeBaseUrl = function (p) {
@@ -445,18 +470,27 @@
         res = MF.lex(text);
       }
       if (ticket !== this._openToken) return false;
+      if (this.editor.isEditing() && !this.editor.commit(false)) return false;
       this.editor.clearDocSelection(false);
       if (!text && res.blocks.length) {
         res.blocks[0].type = 'paragraph'; res.blocks[0].raw = ''; res.blocks[0].empty = true;
       } else if (MF.expandBlankBlocks) {
         res.blocks = MF.expandBlankBlocks(res.li, res.blocks);
       }
+      var refs = MF.collectRefDefs(res.li, res.blocks);
+      var filePath = doc.path || null;
+      var baseUrl = this.computeBaseUrl(filePath);
+      this._docId++;
+      this._savePromise = null;
+      clearTimeout(this._autoSaveT);
+      this._autoSaveT = null;
+      this._autoSavePending = false;
       this.originalText = text;
       this.li = res.li; this.blocks = res.blocks;
-      this.refs = MF.collectRefDefs(this.li, this.blocks);
+      this.refs = refs;
       this.rebuildIdIndex();
-      this.filePath = doc.path || null; this.fileName = doc.name || '未命名.md'; this.fileMtime = doc.mtime == null ? null : doc.mtime;
-      this.baseUrl = this.computeBaseUrl(this.filePath);
+      this.filePath = filePath; this.fileName = doc.name || '未命名.md'; this.fileMtime = doc.mtime == null ? null : doc.mtime;
+      this.baseUrl = baseUrl;
       this.dirty = false; this.undoStack = []; this.redoStack = [];
       this._revision = this._savedRevision = this._changeSeq = 0;
       this._countsReady = false;
@@ -481,8 +515,8 @@
       this.updateStatus(true);
       this.updateTitle();
       this.refreshRecent();
+      this.renderFilesList();
       if (this.filePath) this.loadFolderForPath(this.filePath);
-      else this.renderFilesList();
       if (!text) requestAnimationFrame(function () { if (ticket === self._openToken && self.blocks[0]) self.editor.enter(0, { atStart: true }); });
       if (text) this.toast('已打开 ' + this.fileName + ' · ' + this.blocks.length.toLocaleString() + ' 块 · ' + Math.round(this._lastOpenMs) + 'ms');
       return true;
@@ -522,6 +556,7 @@
       return await task();
     } finally {
       this._transitioning = false;
+      this._resumeAutoSave();
     }
   };
 
@@ -543,7 +578,12 @@
         { id: 'save', label: quitting ? '保存并退出' : '保存并关闭', primary: true, default: true }
       ]
     });
-    if (choice === 'discard') return 'discard';
+    if (choice === 'discard') {
+      clearTimeout(this._autoSaveT);
+      this._autoSaveT = null;
+      this._autoSavePending = false;
+      return 'discard';
+    }
     if (choice === 'save') {
       var ok = await this.save();
       if (ok && !this.dirty && !(this.editor && this.editor.changed)) return 'saved';
@@ -591,7 +631,9 @@
       this.toast('桌面版支持打开本地文件夹工作区。');
       return false;
     }
-    var folder = await PF.openFolder(this.folderData && this.folderData.root || this.filePath || undefined);
+    var docId = this._docId, filePath = this.filePath, request = ++this._folderRequest;
+    var folder = await PF.openFolder(this.folderData && this.folderData.root || filePath || undefined);
+    if (docId !== this._docId || filePath !== this.filePath || request !== this._folderRequest) return false;
     if (!folder) return false;
     if (folder.error) { this.toast('无法读取文件夹：' + folder.error, 'error'); return false; }
     this.folderData = folder;
@@ -605,9 +647,10 @@
 
   App.prototype.loadFolderForPath = async function (filePath) {
     if (!PF.isElectron || !PF.listFolder || !filePath) return;
+    var docId = this._docId, currentPath = this.filePath, request = ++this._folderRequest;
     try {
       var res = await PF.listFolder(filePath);
-      if (res && !res.error) {
+      if (docId === this._docId && currentPath === this.filePath && request === this._folderRequest && res && !res.error) {
         this.folderData = res;
         this.renderFilesList();
       }
@@ -694,62 +737,73 @@
   };
 
   App.prototype.save = function (opts) {
-    if (this._savePromise) return this._savePromise;
     if (!this.filePath) return this.saveAs();
+    return this._saveDocument(false, !!(opts && opts.silent));
+  };
+  App.prototype.saveAs = function () {
+    return this._saveDocument(true, false);
+  };
+  App.prototype._saveDocument = function (saveAs, silent) {
+    if (this._savePromise) return this._savePromise;
     var self = this;
-    var silent = !!(opts && opts.silent);
-    this._savePromise = (async function () {
-      var text = self.serialize(); if (text === null) return false;
-      var revision = self._revision, savePath = self.filePath;
-      var r = await PF.save(savePath, text, self.fileMtime, false);
-      if (r && r.code === 'external-modified') {
-        if (silent) return false;
-        var choice = await self.showDialog({
-          title: '文件已在其他程序中修改',
-          tone: 'danger',
-          icon: 'i-alert',
-          message: '直接保存将会覆盖磁盘上的新版本。',
-          detail: '建议取消并使用“另存为”保留两个版本；也可以明确选择覆盖保存。',
-          buttons: [
-            { id: 'overwrite', label: '覆盖保存', danger: true, splitLeft: true },
-            { id: 'cancel', label: '取消', primary: true, default: true }
-          ]
-        });
-        if (choice !== 'overwrite') return false;
-        r = await PF.save(savePath, text, self.fileMtime, true);
+    var text = this.serialize(); if (text === null) return Promise.resolve(false);
+    var snapshot = {
+      docId: this._docId, path: this.filePath, name: this.fileName,
+      mtime: this.fileMtime, revision: this._revision, text: text
+    };
+    function isCurrent() {
+      return self._docId === snapshot.docId && self.filePath === snapshot.path;
+    }
+    var pending = (async function () {
+      var r;
+      try {
+        r = saveAs
+          ? await PF.saveAs(snapshot.name, snapshot.text, snapshot.path || undefined)
+          : await PF.save(snapshot.path, snapshot.text, snapshot.mtime, false);
+        if (!isCurrent()) return false;
+        if (!saveAs && r && r.code === 'external-modified') {
+          if (silent) return false;
+          var choice = await self.showDialog({
+            title: '文件已在其他程序中修改',
+            tone: 'danger',
+            icon: 'i-alert',
+            message: '直接保存将会覆盖磁盘上的新版本。',
+            detail: '建议取消并使用“另存为”保留两个版本；也可以明确选择覆盖保存。',
+            buttons: [
+              { id: 'overwrite', label: '覆盖保存', danger: true, splitLeft: true },
+              { id: 'cancel', label: '取消', primary: true, default: true }
+            ]
+          });
+          if (choice !== 'overwrite' || !isCurrent()) return false;
+          r = await PF.save(snapshot.path, snapshot.text, snapshot.mtime, true);
+        }
+      } catch (err) {
+        if (isCurrent() && (!err || err.name !== 'AbortError')) self.toast('保存失败：' + (err && err.message || err), 'error');
+        return false;
       }
+      if (!isCurrent()) return false;
       if (r && r.error) { self.toast('保存失败：' + r.error, 'error'); return false; }
       if (!r) return false;
-      self.filePath = r.path || self.filePath; self.fileName = r.name || self.fileName;
+      self.filePath = r.path || snapshot.path; self.fileName = r.name || snapshot.name;
       self.baseUrl = self.computeBaseUrl(self.filePath);
-      self.fileMtime = r.mtime == null ? self.fileMtime : r.mtime;
-      self._savedRevision = revision; self.syncDirty();
+      self.fileMtime = r.mtime == null ? (saveAs ? null : snapshot.mtime) : r.mtime;
+      self._savedRevision = snapshot.revision;
+      if (self.editor && self.editor.isEditing()) self.editor.dirtyBefore = self._revision !== self._savedRevision;
+      self.syncDirty();
       self.updateTitle(); self.updateStatus();
+      if (saveAs) self.refreshRecent();
       if (self.filePath) self.loadFolderForPath(self.filePath);
       if (!silent) self.toast(self.dirty ? '已保存；此后的修改仍未保存' : '已保存 ' + self.fileName);
       return true;
-    })();
+    })().finally(function () {
+      if (self._savePromise !== pending) return;
+      self._savePromise = null;
+      self.updateChrome();
+      self._resumeAutoSave();
+    });
+    this._savePromise = pending;
     this.updateChrome();
-    return this._savePromise.finally(function () { self._savePromise = null; self.updateChrome(); });
-  };
-  App.prototype.saveAs = function () {
-    if (this._savePromise) return this._savePromise;
-    var self = this;
-    this._savePromise = (async function () {
-      var text = self.serialize(); if (text === null) return false;
-      var revision = self._revision;
-      var r = await PF.saveAs(self.fileName, text, self.filePath || undefined);
-      if (!r) return false;
-      if (r.error) { self.toast('保存失败：' + r.error, 'error'); return false; }
-      self.filePath = r.path; self.fileName = r.name; self.fileMtime = r.mtime == null ? null : r.mtime;
-      self.baseUrl = self.computeBaseUrl(r.path);
-      self._savedRevision = revision; self.syncDirty();
-      self.updateTitle(); self.updateStatus(); self.refreshRecent();
-      if (self.filePath) self.loadFolderForPath(self.filePath);
-      self.toast('已保存 ' + r.name); return true;
-    })();
-    this.updateChrome();
-    return this._savePromise.finally(function () { self._savePromise = null; self.updateChrome(); });
+    return pending;
   };
 
   /* ---------------- incremental editing & block operations ---------------- */
@@ -768,11 +822,12 @@
     };
   };
 
-  App.prototype._rawRange = function (idx, count) {
+  App.prototype._rawRange = function (idx, count, materializeAt) {
     var out = [];
     for (var i = idx; i < idx + count && i < this.blocks.length; i++) {
       var b = this.blocks[i];
       if (b.empty && !b.raw) continue;
+      if (i + 1 !== materializeAt && dormantSeparator(this.blocks, i)) continue;
       out.push(MF.blockText(this.li, b));
     }
     return out.join('');
@@ -792,46 +847,64 @@
     return { chars: chars, words: words, hasHeading: hasHeading };
   };
 
-  App.prototype._replaceBlocks = function (idx, count, insertedBlocks, silent) {
-    var oldFirst = this.blocks[idx];
-    if (!oldFirst || count < 1) return null;
-    if (this.editor && this.editor.hasDocSelection()) this.editor.clearDocSelection(false);
-    var nb = insertedBlocks.slice();
-    if (!nb.length) nb = [this._makeBlankBlock(oldFirst.start)];
-    nb[0].id = oldFirst.id;
-    // Ensure unique IDs for any remaining blocks in nb
-    for (var u = 1; u < nb.length; u++) {
-      if (this.idIndex.has(nb[u].id) && (this.idIndex.get(nb[u].id) < idx || this.idIndex.get(nb[u].id) >= idx + count)) {
-        nb[u].id = MF.nextBlockId ? MF.nextBlockId() : (Date.now() + u);
-      }
-    }
+  function validRange(blocks, idx, count) {
+    return Number.isInteger(idx) && Number.isInteger(count) && idx >= 0 && count > 0 && idx + count <= blocks.length;
+  }
 
+  function copyBlock(b) { return Object.assign({}, b); }
+
+  // The rich editor clears these flags on the live object immediately before
+  // applyEdit. Keep its committed placeholder state for the inverse operation.
+  var emptyStates = new WeakMap();
+  function rememberEmpty(b) {
+    if (b.empty) emptyStates.set(b, copyBlock(b));
+  }
+  function snapshotBlock(b) { return copyBlock(emptyStates.get(b) || b); }
+
+  function spliceIndexed(blocks, index, idx, count, nb) {
+    for (var r = idx; r < idx + count; r++) index.delete(blocks[r].id);
+    var delta = nb.length - count;
+    if (nb.length < 16384) {
+      blocks.splice(idx, count, ...nb);
+    } else {
+      // Large block pastes can exceed the JavaScript function argument limit.
+      var oldLength = blocks.length;
+      blocks.length = Math.max(oldLength, oldLength + delta);
+      blocks.copyWithin(idx + nb.length, idx + count, oldLength);
+      for (var insert = 0; insert < nb.length; insert++) blocks[idx + insert] = nb[insert];
+      blocks.length = oldLength + delta;
+    }
+    var end = delta ? blocks.length : idx + nb.length;
+    for (var i = idx; i < end; i++) index.set(blocks[i].id, i);
+  }
+
+  App.prototype._replaceBlocks = function (idx, count, insertedBlocks, silent, exact) {
+    if (!validRange(this.blocks, idx, count)) return null;
     var removedSlice = this.blocks.slice(idx, idx + count);
+    var nb = insertedBlocks.map(copyBlock);
+    if (!nb.length) nb = [this._makeBlankBlock(removedSlice[0].start)];
+    if (!exact) nb[0].id = removedSlice[0].id;
+    var seen = new Set();
+    for (var u = 0; u < nb.length; u++) {
+      var id = nb[u].id, existing = this.indexOfId(id);
+      if (id == null || seen.has(id) || (existing >= 0 && (existing < idx || existing >= idx + count))) {
+        if (exact) return null;
+        do { id = MF.nextBlockId(); } while (seen.has(id) || this.idIndex.has(id));
+        nb[u].id = id;
+      }
+      seen.add(id);
+      rememberEmpty(nb[u]);
+    }
+    if (this.editor && this.editor.hasDocSelection()) this.editor.clearDocSelection(false);
     var touchesRefs = removedSlice.some(isRefDef) || nb.some(isRefDef);
     var beforeStats = this._countsReady ? this._measureDeltaStats(removedSlice) : null;
     var afterStats = this._countsReady ? this._measureDeltaStats(nb) : null;
-
-    var delta = nb.length - count;
-    if (nb.length < 16384) {
-      this.blocks.splice(idx, count, ...nb);
-    } else {
-      // Large block pastes can exceed the JavaScript function argument limit.
-      var oldLength = this.blocks.length;
-      this.blocks.length = Math.max(oldLength, oldLength + delta);
-      this.blocks.copyWithin(idx + nb.length, idx + count, oldLength);
-      for (var insert = 0; insert < nb.length; insert++) this.blocks[idx + insert] = nb[insert];
-      this.blocks.length = oldLength + delta;
-    }
-    if (delta === 0) {
-      for (var k = 0; k < nb.length; k++) this.idIndex.set(nb[k].id, idx + k);
-    } else {
-      for (var r = 0; r < removedSlice.length; r++) this.idIndex.delete(removedSlice[r].id);
-      if (delta !== 0 && this.blocks.length > 5000) {
-        for (var s = idx + nb.length; s < this.blocks.length; s++) this.idIndex.set(this.blocks[s].id, s);
-        for (var ins = 0; ins < nb.length; ins++) this.idIndex.set(nb[ins].id, idx + ins);
-      } else {
-        this.rebuildIdIndex();
-      }
+    var delta = nb.length - count, oldLines = this._sourceLines.total;
+    spliceIndexed(this.blocks, this.idIndex, idx, count, nb);
+    if (delta) this._sourceLines.splice(idx, count, nb, function () { return 0; });
+    var firstLineUpdate = idx > 0 && this.blocks[idx - 1].type === 'blank' ? idx - 1 : idx;
+    for (var k = firstLineUpdate; k < idx + nb.length; k++) {
+      this._sourceLines.set(k, dormantSeparator(this.blocks, k) ? 0 : newlineCount(this.li, this.blocks[k]));
     }
 
     if (this._countsReady && beforeStats && afterStats) {
@@ -857,31 +930,119 @@
     if (!silent) {
       if (!touchesRefs && this.virt.replaceRange) this.virt.replaceRange(this.blocks, idx, count, nb);
       else this.virt.setDocument(this.li, this.blocks);
+      if (this.mode === 'source' && oldLines !== this._sourceLines.total && this.virt.nodes) {
+        var self = this;
+        this.virt.nodes.forEach(function (el, i) {
+          if (i < idx + nb.length) return;
+          var gutter = el.querySelector('.mf-src-gutter');
+          if (gutter) gutter.textContent = self._sourceGutter(i, gutter.textContent.split('\n').length);
+        });
+      }
+    }
+    if (!exact) {
+      var li = this.li;
+      var change = {
+        id: nb[0].id, beforeCount: count, afterCount: nb.length,
+        prevId: idx ? this.blocks[idx - 1].id : null,
+        nextId: idx + nb.length < this.blocks.length ? this.blocks[idx + nb.length].id : null,
+        beforeBlocks: removedSlice.map(snapshotBlock), afterBlocks: nb.map(copyBlock),
+        get before() { return this.beforeBlocks.map(function (b) { return MF.blockText(li, b); }).join(''); },
+        get after() { return this.afterBlocks.map(function (b) { return MF.blockText(li, b); }).join(''); }
+      };
+      Object.defineProperty(nb, 'change', { value: change });
     }
     return nb;
   };
 
-  App.prototype._replaceRange = function (idx, count, newRaw, silent) {
-    var old = this.blocks[idx]; if (!old || count < 1) return null;
-    if (count === 1 && !old.empty && MF.blockText(this.li, old) === newRaw) return [old];
-    var nb = newRaw === '' ? [this._makeEmptyParagraph(old.start)] : MF.relex(newRaw, old.start);
-    if (!nb.length) nb = [this._makeBlankBlock(old.start)];
-    if (newRaw !== '' && MF.expandBlankBlocks) {
-      var hasPrevOutside = idx > 0 && this.blocks[idx - 1].type !== 'blank';
-      var hasNextOutside = (idx + count) < this.blocks.length && this.blocks[idx + count].type !== 'blank';
-      nb = MF.expandBlankBlocks(null, nb, { hasPrevOutside: hasPrevOutside, hasNextOutside: hasNextOutside });
+  function sameBlock(li, a, b) {
+    return a.type === b.type && !!a.empty === !!b.empty && !!a.ephemeral === !!b.ephemeral &&
+      !!a.hadNl === !!b.hadNl && a.end - a.start === b.end - b.start &&
+      MF.blockText(li, a) === MF.blockText(li, b);
+  }
+
+  function unmatchedFrontmatter(app) {
+    return app.blocks[0].type === 'hr' && /^ {0,3}---[ \t]*\r?\n?$/.test(MF.blockText(app.li, app.blocks[0]));
+  }
+
+  App.prototype._plainReplacement = function (idx, count, raw) {
+    var blocks = this.blocks, n = blocks.length, end = idx + count;
+    var old = blocks[idx];
+    // A plain paragraph between separators cannot change either boundary.
+    if (count === 1 && old.type === 'paragraph' && !old.empty && /^\S/.test(raw) &&
+        (!idx || blocks[idx - 1].type === 'blank') && (end === n || (blocks[end].type === 'blank' && raw.endsWith('\n'))) &&
+        raw.endsWith('\n') === MF.blockText(this.li, old).endsWith('\n') &&
+        !(unmatchedFrontmatter(this) && /^ {0,3}(?:---|\.\.\.)[ \t]*\r?$/m.test(raw))) {
+      var local = MF.relex(raw, this._sourceLines.prefix(idx), end === n);
+      if (local.length === 1 && local[0].type === 'paragraph') return local;
     }
-    return this._replaceBlocks(idx, count, nb, silent);
+    return null;
   };
 
-  App.prototype._recordAndFinish = function (anchorId, beforeRaw, afterRaw, beforeCount, afterCount, beforeRevision, idx) {
+  App.prototype._parseReplacement = function (idx, count, raw) {
+    var blocks = this.blocks, n = blocks.length, end = idx + count;
+    // A previous list/indented block can look through an entire run of blank
+    // lines. Reference definitions and table delimiters also look one line ahead.
+    var left = idx, context = 0;
+    while (left > 0 && context < 2) {
+      var prev = blocks[--left];
+      if (!prev.empty && prev.type !== 'blank') context++;
+    }
+    if (unmatchedFrontmatter(this)) left = 0;
+    var prefix = this._rawRange(left, idx - left, raw ? idx : undefined) + raw;
+    var right = Math.min(n, end + 4), parsed, suffix;
+    var base = this._sourceLines.prefix(left);
+    for (;;) {
+      var text = prefix + this._rawRange(end, right - end);
+      var eof = right === n;
+      parsed = text ? MF.expandBlankBlocks(null, MF.relex(text, base, eof), {
+        hasPrevOutside: left > 0, hasNextOutside: !eof
+      }) : [this._makeEmptyParagraph(base)];
+      suffix = 0;
+      var real = 0;
+      while (suffix < right - end && suffix < parsed.length &&
+             sameBlock(this.li, blocks[right - 1 - suffix], parsed[parsed.length - 1 - suffix])) {
+        var b = blocks[right - 1 - suffix++];
+        if (!b.empty && b.type !== 'blank') real++;
+      }
+      // Two complete, unchanged nonblank blocks give the scanner its original
+      // lookahead again. A leading YAML delimiter may still close anywhere.
+      var openYaml = !base && /^ {0,3}---[ \t]*(?:\r?\n|$)/.test(text) && parsed[0].type !== 'frontmatter';
+      if (eof || (real >= 2 && !openYaml)) break;
+      right = Math.min(n, right + Math.max(4, right - end));
+    }
+    // Retain original objects (and immutable source slices) on both sides.
+    // Keep an anchor even when deleting text coalesces both neighboring blocks.
+    var skip = 0;
+    while (left + skip < idx && skip + 1 < parsed.length &&
+           sameBlock(this.li, blocks[left + skip], parsed[skip])) skip++;
+    suffix = Math.min(suffix, parsed.length - skip - 1);
+    return { idx: left + skip, count: right - suffix - left - skip,
+      blocks: parsed.slice(skip, parsed.length - suffix) };
+  };
+
+  App.prototype._replaceRange = function (idx, count, newRaw, silent) {
+    if (!validRange(this.blocks, idx, count)) return null;
+    var plan, plain = this._plainReplacement(idx, count, newRaw);
+    if (plain) {
+      plan = { idx: idx, count: count, blocks: plain };
+    } else if (silent) {
+      // Replace All visits original blocks in order. Defer boundary merging
+      // until the end of that pass so every original match is visited once.
+      var base = this._sourceLines.prefix(idx);
+      var local = newRaw ? MF.relex(newRaw, base) : [this._makeEmptyParagraph(base)];
+      plan = { idx: idx, count: count, blocks: local };
+    } else {
+      plan = this._parseReplacement(idx, count, newRaw);
+    }
+    var nb = this._replaceBlocks(plan.idx, plan.count, plan.blocks, silent);
+    if (silent && !plain && nb) nb.change.needsContext = true;
+    return nb;
+  };
+
+  App.prototype._recordAndFinish = function (nb, beforeRevision, idx) {
     var afterRevision = ++this._changeSeq;
     this._revision = afterRevision;
-    this.undoStack.push({
-      id: anchorId, before: beforeRaw, after: afterRaw,
-      beforeCount: beforeCount, afterCount: afterCount,
-      beforeRevision: beforeRevision, afterRevision: afterRevision
-    });
+    this.undoStack.push(Object.assign(nb.change, { beforeRevision: beforeRevision, afterRevision: afterRevision }));
     if (this.undoStack.length > 300) this.undoStack.shift();
     this.redoStack.length = 0;
     this.syncDirty();
@@ -895,11 +1056,10 @@
     var oldRaw = old.empty ? '' : MF.blockRaw(this.li, old);
     if (!old.empty && oldRaw === newRaw) return false;
     var beforeRevision = this._revision;
-    var anchorId = old.id;
     var nb = this._replaceRange(idx, 1, newRaw);
     if (!nb) return false;
     if (record) {
-      this._recordAndFinish(anchorId, oldRaw, newRaw, 1, nb.length, beforeRevision, idx);
+      this._recordAndFinish(nb, beforeRevision, idx);
     } else {
       this._revision = ++this._changeSeq;
       this.syncDirty();
@@ -914,15 +1074,14 @@
     if (!old) return -1;
     var beforeRevision = this._revision;
     var beforeRaw = old.empty ? '' : MF.blockRaw(this.li, old);
-    var baseLine = old.start || 0;
+    var baseLine = this._sourceLines.prefix(idx);
     var leftBlocks = leftMd ? MF.relex(leftMd + '\n', baseLine) : [this._makeEmptyParagraph(baseLine, true)];
     var blankSep = this._makeBlankBlock(baseLine + 1);
     var rightBlocks = rightMd ? MF.relex(rightMd + '\n', baseLine + 2) : [this._makeEmptyParagraph(baseLine + 2, /\n$/.test(beforeRaw))];
     var combined = leftBlocks.concat([blankSep], rightBlocks);
-    var afterRaw = (leftMd ? leftMd + '\n' : '') + '\n' + (rightMd ? rightMd + '\n' : '');
     var nb = this._replaceBlocks(idx, 1, combined);
     if (!nb) return -1;
-    this._recordAndFinish(old.id, beforeRaw, afterRaw, 1, nb.length, beforeRevision, idx);
+    this._recordAndFinish(nb, beforeRevision, idx);
     return idx + leftBlocks.length + 1;
   };
 
@@ -938,7 +1097,7 @@
     if (ephemeral) emptyP.ephemeral = true;
     var nb = this._replaceBlocks(idx, 1, [oldClone, blank, emptyP]);
     if (!nb) return -1;
-    this._recordAndFinish(old.id, beforeRaw, oldClone.raw + '\n', 1, 3, beforeRevision, idx);
+    this._recordAndFinish(nb, beforeRevision, idx);
     return idx + 2;
   };
 
@@ -952,7 +1111,7 @@
     var oldClone = Object.assign({}, old, { id: MF.nextBlockId(), raw: beforeRaw });
     var nb = this._replaceBlocks(idx, 1, [emptyP, blank, oldClone]);
     if (!nb) return -1;
-    this._recordAndFinish(old.id, beforeRaw, '\n' + beforeRaw, 1, 3, beforeRevision, idx);
+    this._recordAndFinish(nb, beforeRevision, idx);
     return idx;
   };
 
@@ -960,11 +1119,10 @@
     var old = this.blocks[idx];
     if (!old) return false;
     var beforeRevision = this._revision;
-    var beforeRaw = old.empty ? '' : MF.blockRaw(this.li, old);
     var emptyP = this._makeEmptyParagraph(old.start || 0);
     var nb = this._replaceBlocks(idx, 1, [emptyP]);
     if (!nb) return false;
-    this._recordAndFinish(old.id, beforeRaw, '', 1, 1, beforeRevision, idx);
+    this._recordAndFinish(nb, beforeRevision, idx);
     return true;
   };
 
@@ -976,24 +1134,21 @@
     var count = idx - startIdx + 1;
     var beforeRevision = this._revision;
     var anchor = this.blocks[startIdx];
-    var beforeRaw = this._rawRange(startIdx, count);
     var keepRaw = anchor.empty ? '' : MF.blockRaw(this.li, anchor);
     var nb = this._replaceRange(startIdx, count, keepRaw);
     if (!nb) return false;
-    this._recordAndFinish(anchor.id, beforeRaw, keepRaw, count, nb.length, beforeRevision, startIdx);
+    this._recordAndFinish(nb, beforeRevision, startIdx);
     return true;
   };
 
   App.prototype.mergeBlocks = function (firstIdx, lastIdx, mergedRaw) {
     if (firstIdx < 0 || lastIdx < firstIdx || lastIdx >= this.blocks.length) return -1;
     var count = lastIdx - firstIdx + 1;
-    var anchor = this.blocks[firstIdx];
     var beforeRevision = this._revision;
-    var beforeRaw = this._rawRange(firstIdx, count);
     var nb = this._replaceRange(firstIdx, count, mergedRaw);
     if (!nb) return -1;
-    this._recordAndFinish(anchor.id, beforeRaw, mergedRaw, count, nb.length, beforeRevision, firstIdx);
-    return firstIdx;
+    this._recordAndFinish(nb, beforeRevision, firstIdx);
+    return this.indexOfId(nb[0].id);
   };
 
   App.prototype.reportEdit = function () {
@@ -1006,70 +1161,129 @@
     this.scheduleAutoSave();
   };
 
+  App.prototype._finishRangeBatch = function (changes) {
+    // The local splices run left to right and retain each original anchor.
+    // Reparse the structural changes together so their boundaries can interact.
+    var first = null, end = 0;
+    for (var i = 0; i < changes.length; i++) {
+      var change = changes[i];
+      if (!change.needsContext) continue;
+      var idx = this.indexOfId(change.id);
+      if (first === null) first = idx;
+      end = idx + change.afterCount;
+    }
+    if (first === null) return;
+    var count = end - first;
+    var plan = this._parseReplacement(first, count, this._rawRange(first, count));
+    // Bytes did not change in this normalization pass. Align at byte offsets
+    // to retain the IDs/source slices of unaffected blocks between matches.
+    var old = plan.idx, oldEnd = old + plan.count, offset = 0, oldOffset = 0;
+    for (var j = 0; j < plan.blocks.length; j++) {
+      var b = plan.blocks[j];
+      while (old < oldEnd && oldOffset < offset) oldOffset += MF.blockCharLen(this.li, this.blocks[old++]);
+      if (old < oldEnd && offset === oldOffset && sameBlock(this.li, this.blocks[old], b)) {
+        plan.blocks[j] = this.blocks[old++];
+        oldOffset += MF.blockCharLen(this.li, b);
+      }
+      offset += MF.blockCharLen(this.li, b);
+    }
+    if (plan.count === plan.blocks.length &&
+        plan.blocks.every(function (b, k) { return b === this.blocks[plan.idx + k]; }, this)) return;
+    changes.push(this._replaceBlocks(plan.idx, plan.count, plan.blocks, true).change);
+  };
+
   App.prototype.scheduleAutoSave = function () {
     clearTimeout(this._autoSaveT);
-    if (!this.settings.autoSave || !this.filePath || !this.dirty) return;
-    var self = this;
+    this._autoSaveT = null;
+    if (!this.settings.autoSave || !this.filePath || !this.dirty) {
+      this._autoSavePending = false;
+      return;
+    }
+    if (this._autoSavePending) { this._resumeAutoSave(); return; }
+    var self = this, docId = this._docId;
     this._autoSaveT = setTimeout(function () {
-      if (!self.settings.autoSave || !self.filePath || !self.dirty || self._savePromise || self._modalResolve) return;
-      if (self.editor && self.editor.isEditing()) return;
-      self.save({ silent: true });
+      if (docId !== self._docId) return;
+      self._autoSaveT = null;
+      self._autoSavePending = true;
+      self._resumeAutoSave();
     }, 1800);
   };
 
-  App.prototype.undo = function () {
-    this.editor.clearDocSelection(false);
-    if (this.editor.isEditing()) return this.editor.nativeHistory('undo');
-    var op = this.undoStack.pop(); if (!op) return false;
-    if (op.batch) {
-      var savedY = this.dom.scroller ? this.dom.scroller.scrollTop : 0;
-      for (var b = op.batch.length - 1; b >= 0; b--) {
-        var sub = op.batch[b];
-        var sIdx = this.indexOfId(sub.id);
-        if (sIdx >= 0) this._replaceRange(sIdx, sub.afterCount, sub.before, true);
+  App.prototype._resumeAutoSave = function () {
+    if (!this._autoSavePending) return;
+    var self = this, docId = this._docId;
+    // The editor can close its session before it finishes committing or canceling.
+    queueMicrotask(function () {
+      if (docId !== self._docId || !self._autoSavePending) return;
+      if (!self.settings.autoSave || !self.filePath || !self.dirty) {
+        self._autoSavePending = false;
+        return;
       }
-      this.virt.setDocument(this.li, this.blocks);
-      if (this.dom.scroller) {
-        var maxUndoY = Math.max(0, this.virt.heights.total + this.virt.topOffset() - this.dom.scroller.clientHeight);
-        this.dom.scroller.scrollTop = Math.min(savedY, maxUndoY);
-        this.virt.render(true, true);
-      }
-      this._revision = op.beforeRevision; this.redoStack.push(op); this.syncDirty();
-      this._outlineClean = false; this.reportEdit(0); this.updateChrome();
-      return true;
-    }
-    var idx = this.indexOfId(op.id); if (idx < 0) { this.updateChrome(); return false; }
-    if (!this._replaceRange(idx, op.afterCount, op.before)) return false;
-    this._revision = op.beforeRevision; this.redoStack.push(op); this.syncDirty();
-    this.reportEdit(idx); this.updateChrome(); return true;
+      if (self._savePromise || self._modalResolve || self._transitioning || (self.editor && self.editor.isEditing())) return;
+      self._autoSavePending = false;
+      self.save({ silent: true });
+    });
   };
 
-  App.prototype.redo = function () {
-    this.editor.clearDocSelection(false);
-    if (this.editor.isEditing()) return this.editor.nativeHistory('redo');
-    var op = this.redoStack.pop(); if (!op) return false;
-    if (op.batch) {
-      var savedY2 = this.dom.scroller ? this.dom.scroller.scrollTop : 0;
-      for (var b = 0; b < op.batch.length; b++) {
-        var sub = op.batch[b];
-        var sIdx = this.indexOfId(sub.id);
-        if (sIdx >= 0) this._replaceRange(sIdx, sub.beforeCount, sub.after, true);
-      }
-      this.virt.setDocument(this.li, this.blocks);
-      if (this.dom.scroller) {
-        var maxRedoY = Math.max(0, this.virt.heights.total + this.virt.topOffset() - this.dom.scroller.clientHeight);
-        this.dom.scroller.scrollTop = Math.min(savedY2, maxRedoY);
-        this.virt.render(true, true);
-      }
-      this._revision = op.afterRevision; this.undoStack.push(op); this.syncDirty();
-      this._outlineClean = false; this.reportEdit(0); this.updateChrome();
-      return true;
+  function historyRange(li, blocks, index, op, undo) {
+    if (!op || !Array.isArray(op.beforeBlocks) || !Array.isArray(op.afterBlocks)) return null;
+    var from = undo ? op.afterBlocks : op.beforeBlocks, to = undo ? op.beforeBlocks : op.afterBlocks;
+    var idx = index.get(op.id);
+    if (!to.length || !validRange(blocks, idx, from.length) ||
+        op.beforeCount !== op.beforeBlocks.length || op.afterCount !== op.afterBlocks.length ||
+        !from[0] || !to[0] || from[0].id !== op.id || to[0].id !== op.id ||
+        (idx ? blocks[idx - 1].id : null) !== op.prevId ||
+        (blocks[idx + from.length] ? blocks[idx + from.length].id : null) !== op.nextId) return null;
+    for (var k = 0; k < from.length; k++) {
+      var live = blocks[idx + k];
+      if (!from[k] || live.id !== from[k].id || index.get(live.id) !== idx + k || !sameBlock(li, live, from[k])) return null;
     }
-    var idx = this.indexOfId(op.id); if (idx < 0) { this.updateChrome(); return false; }
-    if (!this._replaceRange(idx, op.beforeCount, op.after)) return false;
-    this._revision = op.afterRevision; this.undoStack.push(op); this.syncDirty();
-    this.reportEdit(idx); this.updateChrome(); return true;
+    var ids = new Set();
+    for (var j = 0; j < to.length; j++) {
+      if (!to[j]) return null;
+      var id = to[j].id, pos = index.get(id);
+      if (id == null || ids.has(id) || (pos !== undefined && (pos < idx || pos >= idx + from.length))) return null;
+      ids.add(id);
+    }
+    return { idx: idx, count: from.length, blocks: to };
+  }
+
+  App.prototype._replayHistory = function (undo) {
+    if (this.editor.isEditing()) return this.editor.nativeHistory(undo ? 'undo' : 'redo');
+    var stack = undo ? this.undoStack : this.redoStack, op = stack[stack.length - 1];
+    if (!op || this._revision !== (undo ? op.afterRevision : op.beforeRevision)) return false;
+    var plan;
+    if (op.batch) {
+      if (!op.batch.length) return false;
+      // Validate overlapping edits against each intermediate state off-document.
+      // Publish a single splice only after every inverse/forward range matches.
+      var draft = this.blocks.slice(), index = new Map(this.idIndex);
+      for (var i = 0; i < op.batch.length; i++) {
+        var sub = op.batch[undo ? op.batch.length - 1 - i : i];
+        plan = historyRange(this.li, draft, index, sub, undo);
+        if (!plan) return false;
+        spliceIndexed(draft, index, plan.idx, plan.count, plan.blocks);
+      }
+      var first = 0, tail = 0;
+      while (first < draft.length && draft[first] === this.blocks[first]) first++;
+      while (tail < draft.length - first && tail < this.blocks.length - first &&
+             draft[draft.length - 1 - tail] === this.blocks[this.blocks.length - 1 - tail]) tail++;
+      plan = { idx: first, count: this.blocks.length - first - tail, blocks: draft.slice(first, draft.length - tail) };
+    } else {
+      plan = historyRange(this.li, this.blocks, this.idIndex, op, undo);
+    }
+    if (!plan || !this._replaceBlocks(plan.idx, plan.count, plan.blocks, false, true)) return false;
+    stack.pop();
+    (undo ? this.redoStack : this.undoStack).push(op);
+    this._revision = undo ? op.beforeRevision : op.afterRevision;
+    this.syncDirty();
+    this.reportEdit(plan.idx);
+    this.updateChrome();
+    return true;
   };
+
+  App.prototype.undo = function () { return this._replayHistory(true); };
+  App.prototype.redo = function () { return this._replayHistory(false); };
 
   App.prototype.insertBlock = function (raw) {
     if (!/\n$/.test(raw)) raw += '\n';
@@ -1441,8 +1655,7 @@
     byId('pop-read').textContent = '约 ' + readMin + ' 分钟';
     byId('pop-words').textContent = (this._wordCount || 0).toLocaleString() + ' 词';
     byId('pop-chars').textContent = (this._charCount || 0).toLocaleString();
-    var lastBlock = this.blocks.length ? this.blocks[this.blocks.length - 1] : null;
-    var lineCount = lastBlock ? Math.max(1, lastBlock.end || this.li.count) : 0;
+    var lineCount = this.blocks.length ? this._sourceLines.total + 1 : 0;
     byId('pop-lines').textContent = lineCount.toLocaleString();
     byId('pop-blocks').textContent = this.blocks.length.toLocaleString();
     byId('pop-dom').textContent = (this.virt ? this.virt.domNodes() : 0) + ' 个区块节点';
@@ -1817,7 +2030,7 @@
     byId('set-font').addEventListener('input', function () { self.settings.fontSize = +this.value; byId('fs-val').textContent = this.value + 'px'; self.applySettings(); self.saveSettings(); self.virt.invalidateAll(); });
     byId('set-width').addEventListener('input', function () { self.settings.lineWidth = +this.value; byId('lw-val').textContent = this.value + 'px'; self.applySettings(); self.saveSettings(); self.virt.invalidateAll(); });
     byId('set-click').addEventListener('change', function () { self.settings.clickMode = this.value; self.saveSettings(); });
-    if (byId('set-autosave')) byId('set-autosave').addEventListener('change', function () { self.settings.autoSave = this.checked; self.saveSettings(); if (this.checked) self.scheduleAutoSave(); });
+    if (byId('set-autosave')) byId('set-autosave').addEventListener('change', function () { self.settings.autoSave = this.checked; self.saveSettings(); self.scheduleAutoSave(); });
     if (byId('set-focus')) byId('set-focus').addEventListener('change', function () { self.settings.focusMode = this.checked; self.applySettings(); self.saveSettings(); self.updateChrome(); });
     if (byId('set-typewriter')) byId('set-typewriter').addEventListener('change', function () { self.settings.typewriter = this.checked; self.applySettings(); self.saveSettings(); self.updateChrome(); });
     if (byId('set-toolbar')) byId('set-toolbar').addEventListener('change', function () { self.settings.showToolbar = this.checked; self.applySettings(); self.saveSettings(); self.updateChrome(); self.virt.invalidateAll(); });
@@ -1962,6 +2175,7 @@
     byId('modal').classList.add('hidden'); resolve(choice);
     var previous = this._modalPrevious; this._modalPrevious = null;
     if (previous && previous.isConnected && previous.focus) previous.focus({ preventScroll: true });
+    this._resumeAutoSave();
   };
   App.prototype.showLoading = function (text, p) {
     this.dom.loadText.textContent = text; this.setLoadProgress(p || 0); this.dom.loading.classList.remove('hidden');
@@ -1978,7 +2192,9 @@
   };
   App.prototype.refreshRecent = async function () {
     if (!PF.isElectron) { this.dom.recentWrap.classList.add('hidden'); return; }
+    var docId = this._docId, filePath = this.filePath, request = ++this._recentRequest;
     var r = await PF.recent();
+    if (docId !== this._docId || filePath !== this.filePath || request !== this._recentRequest) return;
     if (!r || !r.length) { this.dom.recentWrap.classList.add('hidden'); return; }
     this.dom.recentWrap.classList.remove('hidden');
     var h = [];

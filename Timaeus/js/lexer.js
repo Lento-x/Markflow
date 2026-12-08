@@ -477,7 +477,7 @@
    * Main scan loop
    * ====================================================================== */
 
-  function scan(li, from, softTo, out) {
+  function scan(li, from, softTo, out, baseLine) {
     out = out || [];
     var hardTo = li.count;
     if (softTo > hardTo) softTo = hardTo;
@@ -495,7 +495,7 @@
         continue;
       }
 
-      if (i === 0 && line.indexOf('---') !== -1 && RE.fmDelim.test(line)) res = scanFrontmatter(li, i, hardTo);
+      if (!baseLine && i === 0 && line.indexOf('---') !== -1 && RE.fmDelim.test(line)) res = scanFrontmatter(li, i, hardTo);
       if (!res) { var fcm = RE.fence.exec(line); if (fcm) res = scanFence(li, i, hardTo, fcm); }
       if (!res && RE.mathFence.test(line)) res = scanMath(li, i, hardTo);
       if (!res && RE.hr.test(line)) res = { end: i + 1, block: mkBlock('hr', i, i + 1) };
@@ -608,25 +608,22 @@
    * Re-lex one edited region. Returned blocks have materialised raw text and
    * line numbers continuous with baseLine, so they splice straight into place.
    */
-  function relex(raw, baseLine) {
-    var hadNL = /\n$/.test(raw);
+  function relex(raw, baseLine, atDocumentEnd) {
+    var hadNL = !atDocumentEnd && raw.endsWith('\n');
     var body = hadNL ? raw.slice(0, -1) : raw;
     var sub = new LineIndex(body);
-    var bs = scan(sub, 0, sub.count);
-    var line = baseLine;
+    var bs = scan(sub, 0, sub.count, [], baseLine);
     for (var k = 0; k < bs.length; k++) {
       var b = bs[k];
       b.raw = sub.sliceLines(b.start, b.end);
-      var lineCount = b.end - b.start;
-      b.start = line;
+      b.start += baseLine;
+      b.end += baseLine;
       if (b.items) {
         for (var itemIndex = 0; itemIndex < b.items.length; itemIndex++) {
-          b.items[itemIndex].start += line;
-          b.items[itemIndex].end += line;
+          b.items[itemIndex].start += baseLine;
+          b.items[itemIndex].end += baseLine;
         }
       }
-      b.end = line + lineCount;
-      line = b.end;
     }
     if (bs.length && hadNL) bs[bs.length - 1].raw += '\n';
     return bs;

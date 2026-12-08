@@ -1045,6 +1045,144 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     Date.now = originalNow;
   }
 
+  /* ============ Document block edits, independent of the browser shell ============ */
+  const fs = require('node:fs');
+  const vm = require('node:vm');
+  const appSource = fs.readFileSync(require.resolve('../js/app.js'), 'utf8');
+  const shell = { MF, document: { readyState: 'loading', addEventListener() {} } };
+  vm.runInNewContext(appSource.replace('function boot()', 'global.TestApp = App; function boot()'), shell);
+  const inert = () => {};
+  function engine(source) {
+    const app = new shell.TestApp();
+    const lexed = MF.lex(source);
+    app.li = lexed.li;
+    app.blocks = source ? MF.expandBlankBlocks(app.li, lexed.blocks) : [app._makeEmptyParagraph(0)];
+    app.rebuildIdIndex();
+    app.editor = { isEditing: () => false, hasDocSelection: () => false, clearDocSelection: inert };
+    app.virt = { replaceRange: inert, setDocument: inert };
+    app.updateChrome = app.updateTitle = app.updateStatus = app.scheduleOutline =
+      app.scheduleCounts = app.scheduleAutoSave = app.toast = inert;
+    return app;
+  }
+  const state = app => JSON.stringify(app.blocks.map(b => [b.id, b.type, MF.blockText(app.li, b),
+    !!b.empty, !!b.hadNl, !!b.ephemeral]));
+  const partition = app => JSON.stringify(app.blocks.map(b => [b.type, MF.blockText(app.li, b),
+    !!b.empty, b.level, b.closed, b.tight, b.items && b.items.map(item => [item.start - b.start, item.end - b.start])]));
+  const indexesMatch = app => app.idIndex.size === app.blocks.length &&
+    app.blocks.every((b, i) => app.indexOfId(b.id) === i);
+  {
+    const app = engine('first\r\n\r\nsecond\r\n\r\nthird');
+    const initial = state(app);
+    const tail = app.blocks[4], sourceStart = tail.start;
+    const visibleGutter = { textContent: '5' };
+    app.mode = 'source';
+    app.virt.nodes = new Map([[4, { querySelector: () => visibleGutter }]]);
+    app.applyEdit(2, 'second\r\ncontinued\r\n');
+    const edited = state(app);
+    eq('source gutter follows edits above an untouched block', app._sourceGutter(4, 1), '6');
+    eq('already mounted source gutter updates after line insertion', visibleGutter.textContent, '6');
+    eq('source ranges remain tied to the opening document', tail.start, sourceStart);
+    eq('immutable tail still slices the original bytes', MF.blockText(app.li, tail), 'third');
+    app.mergeBlocks(0, 2, 'first and second\r\n');
+    const merged = state(app);
+    ok('merge removes every retired ID', indexesMatch(app));
+    ok('undo merge restores the second paragraph ID and its bytes', app.undo() && state(app) === edited);
+    ok('second undo reaches the original document and IDs', app.undo() && state(app) === initial && !app.dirty);
+    eq('undo restores source line numbers', app._sourceGutter(4, 1), '5');
+    ok('redo both edits restores the merged IDs', app.redo() && app.redo() && state(app) === merged && indexesMatch(app));
+    const old = app.blocks.slice(0, 2), duplicate = Object.assign({}, old[0], { id: app.blocks[2].id });
+    app._replaceBlocks(0, 2, [duplicate, duplicate], true);
+    ok('equal-length replacements remove old IDs and resolve duplicates and outside collisions',
+      indexesMatch(app) && app.indexOfId(old[1].id) === -1);
+  }
+  {
+    const app = engine('text');
+    const original = state(app);
+    const idx = app.appendEmptyParagraphAfter(0, true);
+    const appended = state(app), saved = app.serialize();
+    eq('line total excludes a dormant ephemeral separator', app._sourceLines.total + 1, saved.split('\n').length);
+    app.blocks[idx].empty = app.blocks[idx].ephemeral = false; // rich editor commit
+    app.applyEdit(idx, 'written');
+    const written = state(app);
+    ok('undo typing restores the exact ephemeral placeholder and serialized separator',
+      app.undo() && state(app) === appended && app.serialize() === saved);
+    ok('undo and redo structural placeholder operations preserve IDs and flags',
+      app.undo() && state(app) === original && app.redo() && state(app) === appended && app.redo() && state(app) === written);
+    for (const [label, change] of [['split', a => a.splitBlockIntoTwo(0, '', '')],
+      ['insert before', a => a.insertEmptyParagraphBefore(0)], ['clear', a => a.convertBlockToEmptyParagraph(0)]]) {
+      const a = engine('text'), before = state(a);
+      change(a);
+      const after = state(a);
+      ok('structural empty paragraph replay ' + label, a.undo() && state(a) === before &&
+        a.redo() && state(a) === after && indexesMatch(a));
+    }
+  }
+  const contextCases = [
+    ['unclosed fence consumes following blocks to EOF', 'old\n\n' + 'part\n\n'.repeat(35) + '# tail\n', 0, F + 'js\n'],
+    ['unclosed math consumes following blocks to EOF', '# first\nold\n\npart\n\nlast', 1, '$$\n'],
+    ['later fence closes the edited opener', 'old\n\nbody\n' + F + '\n\n# tail\n', 0, F + '\n'],
+    ['list continues across blank lines', '- first\n\nold\n\n# tail', 2, '- second\n'],
+    ['quote continues across a blank line', '> first\n\nold\n\n# tail', 2, '> second\n'],
+    ['new table delimiter consumes previous header and body', 'header\n# old\nrow\n\nend', 1, '|---|\n'],
+    ['ordinary paragraph absorbs following prose', '# old\nnext\n\nend', 0, 'prose\n'],
+    ['removed terminator joins the next source line', 'old\n\nnext', 0, 'no newline'],
+    ['distant new delimiter closes initial frontmatter', '---\n\n' + 'part\n\n'.repeat(20) + 'end', 42, '...'],
+    ['mid-document delimiter remains a thematic break', '# top\n\nold\n\nend', 2, '---\nkey: value\n---\n'],
+    ['list item offsets after other relexed blocks', 'old\n\n# tail', 0, 'new\n\n- a\n- b\n']
+  ];
+  for (const [label, source, idx, raw] of contextCases) {
+    const a = engine(source), before = state(a);
+    const bytes = a._rawRange(0, idx) + raw + a._rawRange(idx + 1, a.blocks.length - idx - 1);
+    a.applyEdit(idx, raw);
+    eq(label + ' matches full lex', partition(a), partition(engine(bytes)));
+    eq(label + ' preserves exact bytes', a.serialize(), bytes);
+    const after = state(a);
+    ok(label + ' replays exact ranges', a.undo() && state(a) === before &&
+      a.redo() && state(a) === after && indexesMatch(a));
+  }
+  {
+    const a = engine('find\n\nsecond find\n\nthird find');
+    const before = state(a);
+    a.dom.findInput = { value: 'find' };
+    a.dom.replaceInput = { value: F };
+    const finder = new MF.FindReplace(a);
+    finder.runFind = inert;
+    eq('replace all still visits later matches when an opener consumes their blocks', finder.replaceAll(), 3);
+    const after = state(a), revision = a._revision;
+    eq('structural batch matches full lex', partition(a), partition(engine(a.serialize())));
+    const op = a.undoStack[0], sub = op.batch[0], anchor = sub.id;
+    sub.id = -1;
+    ok('bad final undo anchor leaves the entire batch and revision intact',
+      !a.undo() && state(a) === after && a._revision === revision && a.undoStack[0] === op && !a.redoStack.length);
+    sub.id = anchor;
+    ok('valid batch undoes exact blocks', a.undo() && state(a) === before && indexesMatch(a));
+    const last = op.batch[op.batch.length - 1];
+    last.beforeCount++;
+    ok('bad late redo range leaves both stacks and all blocks intact',
+      !a.redo() && state(a) === before && a._revision === 0 && a.redoStack[0] === op && !a.undoStack.length);
+    last.beforeCount--;
+    ok('valid batch redo restores IDs and final text', a.redo() && state(a) === after && indexesMatch(a));
+  }
+  {
+    const a = engine('<x>\nbody\n\nold\n\n<x>\n# heading\n- list\n$$\nbody\n\n' +
+      'continuation\n\n'.repeat(12) + '$$\nend');
+    a.dom.findInput = { value: '<x>' };
+    a.dom.replaceInput = { value: 'plain' };
+    const finder = new MF.FindReplace(a);
+    finder.runFind = inert;
+    eq('batch changes both HTML blocks before reparsing', finder.replaceAll(), 2);
+    eq('batch exposes math opener inside old HTML and finds its distant close', partition(a), partition(engine(a.serialize())));
+    ok('batch restores original HTML and replays normalized math', a.undo() && a.redo() && indexesMatch(a));
+  }
+  {
+    const a = engine('paragraph\n\n'.repeat(16000) + 'end');
+    const calls = [], relex = MF.relex;
+    MF.relex = function (raw, ...args) { calls.push(raw); return relex(raw, ...args); };
+    try { a.applyEdit(24000, 'plain edit\n'); } finally { MF.relex = relex; }
+    eq('large document plain paragraph edit lexes just the edited block', JSON.stringify(calls), '["plain edit\\n"]');
+    eq('plain edit records one block', a.undoStack[0].beforeCount, 1);
+  }
+
   /* ============ 9. No artificial size ceiling ============ */
   // A representative section: heading, prose, list, code, table, quote.
   const unit = [
