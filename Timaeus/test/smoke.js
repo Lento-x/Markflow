@@ -2559,6 +2559,37 @@ async function runSmoke() {
   })()`);
   rec('autosave waits without polling and catches up after a save, modal dismissal, or editor commit',
     Object.values(autoSaveCatchup).every(Boolean), autoSaveCatchup);
+
+  /* ---- Stage 3 hot-path regressions: zero-raw-bloat huge copy & O(1) outline active cache ---- */
+  const hotPathCheck = await run(`(async () => {
+    const a = window.__app;
+    const lines = [];
+    for (let i = 0; i < 400; i++) lines.push('## Heading ' + i + '\\n\\nParagraph body ' + i + ' with **bold** text.\\n');
+    await a.openText(lines.join('\\n'), 'hot-path.md', null);
+    const rawBefore = a.blocks.filter(b => b.raw != null).length;
+    const payload = a.editor.extractDocSelectionPayload({
+      start: { blockIdx: 0, charOffset: 0 },
+      end: { blockIdx: a.blocks.length - 1, charOffset: 999999 }
+    }, true);
+    const rawAfter = a.blocks.filter(b => b.raw != null).length;
+    const copyZeroBloat = payload.markdown === a.originalText && rawAfter === rawBefore;
+
+    // Outline active button O(1) sync: hidden sidebar skips, visible sidebar updates cleanly
+    a.dom.outline.classList.add('hidden');
+    a.updateOutlineActive(a.outline[10].idx);
+    const skippedWhileHidden = a._activeOutlineBtn === null;
+    a.showSidebarTab('outline');
+    a.updateOutlineActive(a.outline[10].idx);
+    const active10 = a._activeOutlineBtn && +a._activeOutlineBtn.getAttribute('data-id') === a.outline[10].id;
+    a.updateOutlineActive(a.outline[50].idx);
+    const active50 = a._activeOutlineBtn && +a._activeOutlineBtn.getAttribute('data-id') === a.outline[50].id;
+    const onlyOneActive = a.dom.outlineList.querySelectorAll('.ol-item.active').length === 1;
+    a.toggleOutline();
+    return { rawBefore, rawAfter, copyZeroBloat, skippedWhileHidden, active10, active50, onlyOneActive };
+  })()`);
+  rec('huge selection copy avoids materializing b.raw and outline active tracking updates in O(1)',
+    hotPathCheck.copyZeroBloat && hotPathCheck.skippedWhileHidden && hotPathCheck.active10 &&
+    hotPathCheck.active50 && hotPathCheck.onlyOneActive, hotPathCheck);
   await run('window.__app.openDemo()'); await wait(200);
 
   const failed = results.filter(r => !r.ok);

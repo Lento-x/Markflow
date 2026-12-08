@@ -583,8 +583,9 @@
    * Cooperative lex that yields to the event loop every chunkLines lines, so the
    * UI keeps painting and stays responsive even on tens of megabytes.
    */
-  function lexChunked(text, onProgress, chunkLines) {
+  function lexChunked(text, onProgress, chunkLines, shouldAbort) {
     chunkLines = chunkLines || 25000;
+    if (shouldAbort && shouldAbort()) return Promise.resolve(null);
     var li = new LineIndex(text);
     var blocks = [];
     var i = 0;
@@ -592,9 +593,11 @@
     return new Promise(function (resolve, reject) {
       function step() {
         try {
+          if (shouldAbort && shouldAbort()) { resolve(null); return; }
           var before = blocks.length;
           scan(li, i, Math.min(li.count, i + chunkLines), blocks);
           i = blocks.length > before ? blocks[blocks.length - 1].end : li.count;
+          if (shouldAbort && shouldAbort()) { resolve(null); return; }
           if (i >= li.count) { if (onProgress) onProgress(1, li.count, li.count); resolve({ li: li, blocks: blocks }); return; }
           if (onProgress) onProgress(i / li.count, i, li.count);
           setTimeout(step, 0);

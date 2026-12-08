@@ -117,11 +117,11 @@
     return this._buildBit();
   };
 
-  /** Rebuild for a new block count, carrying measured heights across by block id. */
-  HeightMap.prototype.rebuild = function (blocks, estimate) {
+  /** Rebuild for a new block count, carrying measured heights across by block id unless reset is set. */
+  HeightMap.prototype.rebuild = function (blocks, estimate, reset) {
     var n = blocks.length;
     var carry = null;
-    if (this.ids) {
+    if (!reset && this.ids) {
       carry = new Map();
       for (var i = 0; i < this.ids.length; i++) carry.set(this.ids[i], this.h[i]);
     }
@@ -169,11 +169,18 @@
     }
   }
 
-  Virtualizer.prototype.setDocument = function (li, blocks) {
+  function applyNodeY(el, y) {
+    var key = y.toFixed(1);
+    if (el._lastY === key) return;
+    el._lastY = key;
+    el.style.transform = 'translateY(' + key + 'px)';
+  }
+
+  Virtualizer.prototype.setDocument = function (li, blocks, resetHeights) {
     this.li = li;
     this.blocks = blocks;
     this.releaseAll();
-    this.heights.rebuild(blocks, this.estimate);
+    this.heights.rebuild(blocks, this.estimate, !!resetHeights);
     this.applyTotal();
     this.first = 0; this.last = -1;
     this.render(true);
@@ -198,6 +205,7 @@
     el.remove();
     el.innerHTML = '';
     el.removeAttribute('style');
+    el._lastY = null;
     if (this.pool.length < 100) this.pool.push(el);
   };
 
@@ -262,7 +270,7 @@
     if (boundaryChanged) {
       var self2 = this;
       this.nodes.forEach(function (nel, nIdx) {
-        nel.style.transform = 'translateY(' + self2.heights.prefix(nIdx).toFixed(1) + 'px)';
+        applyNodeY(nel, self2.heights.prefix(nIdx));
       });
       this.applyTotal();
     }
@@ -418,10 +426,9 @@
       }
     }
 
-    // Reposition every live node from the corrected prefix sums.
+    // Reposition live nodes whose vertical offset changed.
     this.nodes.forEach(function (el, idx) {
-      var y = self.heights.prefix(idx);
-      el.style.transform = 'translateY(' + y.toFixed(1) + 'px)';
+      applyNodeY(el, self.heights.prefix(idx));
     });
 
     this.applyTotal();
@@ -525,6 +532,13 @@
     var t = this.heights.total + this.topOffset();
     if (!t) return 0;
     return Math.min(1, Math.max(0, this.scroller.scrollTop / (t - (this.scroller.clientHeight || 1) || 1)));
+  };
+
+  Virtualizer.prototype.destroy = function () {
+    if (this.scroller && this._onScroll) this.scroller.removeEventListener('scroll', this._onScroll);
+    if (this._ro) { this._ro.disconnect(); this._ro = null; }
+    this.releaseAll();
+    this.pool.length = 0;
   };
 
   MF.HeightMap = HeightMap;

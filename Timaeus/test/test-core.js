@@ -1182,6 +1182,22 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     eq('large document plain paragraph edit lexes just the edited block', JSON.stringify(calls), '["plain edit\\n"]');
     eq('plain edit records one block', a.undoStack[0].beforeCount, 1);
   }
+  {
+    /* Stage 3: cancellable chunked lex & HeightMap reset generation */
+    let progressCalls = 0;
+    const aborted = await MF.lexChunked('line\n'.repeat(200), () => { progressCalls++; }, 10, () => progressCalls >= 1);
+    eq('lexChunked returns null when aborted mid-scan', aborted, null);
+    ok('lexChunked stops early instead of scanning all chunks', progressCalls === 1, progressCalls);
+
+    const hmReset = new MF.HeightMap(0);
+    const items = [{ id: 10 }, { id: 20 }];
+    hmReset.rebuild(items, () => 40);
+    hmReset.set(0, 180);
+    hmReset.rebuild(items, () => 40, false);
+    eq('HeightMap.rebuild preserves measured heights by default', hmReset.get(0), 180);
+    hmReset.rebuild(items, () => 60, true);
+    eq('HeightMap.rebuild resets stale heights when reset=true', [hmReset.get(0), hmReset.get(1)].join(','), '60,60');
+  }
 
   /* ============ 9. No artificial size ceiling ============ */
   // A representative section: heading, prose, list, code, table, quote.

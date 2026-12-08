@@ -445,6 +445,7 @@
     this._suppressEditRefind = false;
     this._search = null;
     this._activeEl = null;
+    this._highlightCache = new WeakMap();
     this._supportsHighlight = !!(global.CSS && global.CSS.highlights && typeof global.Highlight === 'function');
   }
 
@@ -577,6 +578,7 @@
     clearTimeout(this._editRefindT);
     this._debounceT = null;
     this._search = null;
+    this._highlightCache = new WeakMap();
     this._token++;
     this.matches = [];
     this.byBlock = new Map();
@@ -696,6 +698,7 @@
     clearTimeout(this._editRefindT);
     this._debounceT = null;
     this._search = null;
+    this._highlightCache = new WeakMap();
     this._token++;
     this.composing = false;
     d.findbar.classList.add('hidden');
@@ -980,13 +983,32 @@
     var activeTarget = null;
 
     var self = this;
+    var editingIdx = app.editor && app.editor.isEditing() ? app.editor.editing : -1;
+    var cacheToken = this._token, cacheRev = app._revision, cacheMode = app.mode;
     app.virt.nodes.forEach(function (el, idx) {
       var blockMatches = self.byBlock.get(idx);
       if (!blockMatches || !blockMatches.length) return;
       var block = app.blocks[idx];
       if (!block) return;
       var rawSrc = MF.blockText(app.li, block);
-      var resolved = resolveBlockMatches(el, block, rawSrc, blockMatches, app.mode, self.matcher);
+      var resolved = null;
+      var canCache = idx !== editingIdx;
+      if (canCache) {
+        var cached = self._highlightCache.get(el);
+        if (cached && cached.token === cacheToken && cached.rev === cacheRev && cached.mode === cacheMode &&
+            cached.blockId === block.id && cached.rawSrc === rawSrc && cached.count === blockMatches.length) {
+          resolved = cached.resolved;
+        }
+      }
+      if (!resolved) {
+        resolved = resolveBlockMatches(el, block, rawSrc, blockMatches, cacheMode, self.matcher);
+        if (canCache) {
+          self._highlightCache.set(el, {
+            token: cacheToken, rev: cacheRev, mode: cacheMode,
+            blockId: block.id, rawSrc: rawSrc, count: blockMatches.length, resolved: resolved
+          });
+        }
+      }
       for (var i = 0; i < resolved.results.length; i++) {
         var r = resolved.results[i];
         var isActive = activeMatch && r.match === activeMatch;
@@ -1171,50 +1193,19 @@
     }
 
     var rep = d.replaceInput ? (d.replaceInput.value || '') : '';
-    var beforeRevision = app._revision;
-    var savedScroll = app.dom.scroller ? app.dom.scroller.scrollTop : 0;
-    var batch = [];
     var totalReplaced = 0;
-
-    for (var i = 0; i < app.blocks.length; i++) {
-      var b = app.blocks[i];
-      if (!b || b.type === 'blank' || b.empty) continue;
-      var raw = MF.blockText(app.li, b);
-      var res = replaceAllInText(raw, rep, matcher);
-      if (!res.count) continue;
-      var nb = app._replaceRange(i, 1, res.text, true);
-      if (nb) {
-        batch.push(nb.change);
-        totalReplaced += res.count;
-        i += nb.length - 1;
-      }
-    }
-
-    if (!batch.length) {
-      app.toast('未找到可替换的内容');
-      return 0;
-    }
-
-    app._finishRangeBatch(batch);
-    var afterRevision = ++app._changeSeq;
-    app.undoStack.push({ batch: batch, beforeRevision: beforeRevision, afterRevision: afterRevision });
-    if (app.undoStack.length > 300) app.undoStack.shift();
-    app.redoStack.length = 0;
-    app._revision = afterRevision;
-    app.syncDirty();
-    app._outlineClean = false;
-
-    app.virt.setDocument(app.li, app.blocks);
-    if (d.scroller) {
-      var topOff = app.virt.topOffset ? app.virt.topOffset() : 0;
-      d.scroller.scrollTop = Math.min(savedScroll, Math.max(0, app.virt.heights.total + topOff - d.scroller.clientHeight));
-    }
-
     this._suppressEditRefind = true;
     try {
-      app.reportEdit(0);
+      totalReplaced = app.applyBatchReplace(function (raw) {
+        return replaceAllInText(raw, rep, matcher);
+      });
     } finally {
       this._suppressEditRefind = false;
+    }
+
+    if (!totalReplaced) {
+      app.toast('未找到可替换的内容');
+      return 0;
     }
 
     this.runFind(q, { jump: false });

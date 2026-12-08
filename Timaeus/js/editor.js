@@ -2205,6 +2205,7 @@
   };
 
   Editor.prototype.hideFloatingTableTools = function () {
+    if (this._tableToolsRaf) { cancelAnimationFrame(this._tableToolsRaf); this._tableToolsRaf = 0; }
     if (this._floatingTableWrap) {
       var prevInline = this._floatingTableWrap.querySelector(':scope > .mf-table-tools');
       if (prevInline) prevInline.classList.remove('mf-table-tools-ghost');
@@ -2215,7 +2216,17 @@
     }
   };
 
+  Editor.prototype.scheduleFloatingTableTools = function () {
+    if (this._tableToolsRaf) return;
+    var self = this;
+    this._tableToolsRaf = requestAnimationFrame(function () {
+      self._tableToolsRaf = 0;
+      self.updateFloatingTableTools();
+    });
+  };
+
   Editor.prototype.updateFloatingTableTools = function () {
+    if (this._tableToolsRaf) { cancelAnimationFrame(this._tableToolsRaf); this._tableToolsRaf = 0; }
     if (!this._floatingTableBar) this._floatingTableBar = document.getElementById('table-tools-float');
     var floatBar = this._floatingTableBar;
     if (!floatBar) return;
@@ -2649,7 +2660,10 @@
       }
     }
     var i = this.blockIndexFrom(ta);
-    if (i >= 0) { this.app.virt.invalidate(i); this.markChanged(); }
+    if (i >= 0) {
+      if (i !== this.editing) this.app.virt.invalidate(i);
+      this.markChanged();
+    }
   };
 
   /* ====================================================================== *
@@ -2709,7 +2723,7 @@
         }
       }
       this.syncEmptyBlockState(idx, view);
-      this._richHistory = { idx: idx, entries: [this.captureRichSnapshot(view)], pos: 0, lastAt: 0, lastKind: null };
+      this._richHistory = { idx: idx, entries: [this.captureRichSnapshot(view)], pos: 0, lastAt: 0, lastKind: null, syncedLiveHtml: view.innerHTML };
     } else {
       var raw = MF.blockRaw(app.li, b);
       var ta = el.querySelector('.mf-src');
@@ -2939,14 +2953,42 @@
     return snapshot;
   };
 
+  function sameIntArray(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  function sameRichPoint(a, b) {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.child === b.child && a.offset === b.offset && a.charOffset === b.charOffset &&
+      !!a.placeholder === !!b.placeholder && sameIntArray(a.path, b.path);
+  }
+
+  function sameRichCaret(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.kind !== b.kind) return false;
+    if (a.kind === 'delimiter') {
+      return a.role === b.role && a.offset === b.offset && a.focusOffset === b.focusOffset &&
+        sameIntArray(a.ownerPath, b.ownerPath) && sameRichPoint(a.anchor, b.anchor) && sameRichPoint(a.focus, b.focus);
+    }
+    return sameRichPoint(a.anchor, b.anchor) && sameRichPoint(a.focus, b.focus);
+  }
+
   Editor.prototype.syncRichHistoryCaret = function (view) {
     var hist = this._richHistory;
     if (!view || !hist || hist.idx !== this.editing || this._applyingRichHistory || this.composing) return;
     var entry = hist.entries[hist.pos];
-    if (this.captureRichHtml(view).html !== entry.html) return;
+    var liveHtml = view.innerHTML;
+    if (hist.syncedLiveHtml !== liveHtml) {
+      if (this.captureRichHtml(view).html !== entry.html) return;
+      hist.syncedLiveHtml = liveHtml;
+    }
     var caret = this.captureRichCaret(view);
     if (!caret) return;
-    if (hist.lastKind && JSON.stringify(entry.caret) !== JSON.stringify(caret)) hist.lastKind = null;
+    if (hist.lastKind && !sameRichCaret(entry.caret, caret)) hist.lastKind = null;
     entry.caret = caret;
   };
 
@@ -2974,7 +3016,8 @@
     var snap = this.captureRichSnapshot(view);
     var cur = hist.entries[hist.pos];
     if (snap.html === cur.html) {
-      if (snap.caret && JSON.stringify(cur.caret) !== JSON.stringify(snap.caret)) {
+      hist.syncedLiveHtml = view.innerHTML;
+      if (snap.caret && !sameRichCaret(cur.caret, snap.caret)) {
         cur.caret = snap.caret;
         hist.lastKind = null;
       }
@@ -2999,6 +3042,7 @@
     }
     hist.lastKind = boundary ? null : kind;
     hist.lastAt = now;
+    hist.syncedLiveHtml = view.innerHTML;
   };
 
   Editor.prototype.markChanged = function (historyOpts) {
@@ -3899,7 +3943,7 @@
     var md = [], text = [], html = [];
     if (app.mode === 'source') {
       for (var i = first; i <= last; i++) {
-        var raw = MF.blockRaw(li, blocks[i]);
+        var raw = MF.blockText(li, blocks[i]);
         md.push(raw.slice(i === first ? sourceSliceOffset(raw, bounds.start.charOffset) : 0,
           i === last ? sourceSliceOffset(raw, bounds.end.charOffset) : raw.length));
       }
@@ -3916,7 +3960,7 @@
     var sliceOpts = Object.assign({}, opts, { hadNewline: false });
     for (var idx = first; idx <= last; idx++) {
       var b = blocks[idx];
-      var bRaw = MF.blockRaw(li, b);
+      var bRaw = MF.blockText(li, b);
       var start = idx === first ? bounds.start.charOffset : 0;
       var end = idx === last ? bounds.end.charOffset : Infinity;
       // A rendered definition is a single source block. Its preview has no
@@ -6870,6 +6914,7 @@
       this.suppressMarkers = false;
       this.restoreRichCaret(view, entry.caret);
       this.updateContext();
+      hist.syncedLiveHtml = view.innerHTML;
       this.updateFloatingTableTools();
       app.virt.invalidate(idx);
     } finally {

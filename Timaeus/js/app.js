@@ -179,6 +179,7 @@
     this._changeSeq = 0;
     this._docId = 0;
     this._openToken = 0;
+    this._countsToken = 0;
     this._folderRequest = 0;
     this._recentRequest = 0;
     this._findToken = 0;
@@ -200,6 +201,8 @@
     this.finder = null;
     this._nativePrompt = global.prompt;
     this.outline = [];
+    this._outlineBtnById = null;
+    this._activeOutlineBtn = null;
     this.outlineQuery = '';
     this.filesQuery = '';
     this.helpCat = 'all';
@@ -259,7 +262,7 @@
         if (self.finder && self.finder.isOpen()) self.finder.paintHighlights();
         if (self.editor) {
           self.editor.syncSelectionAfterRender();
-          self.editor.updateFloatingTableTools();
+          self.editor.scheduleFloatingTableTools();
         }
       },
       overscanTop: 8, overscanBottom: 12
@@ -274,7 +277,7 @@
     d.scroller.addEventListener('scroll', function () {
       self.updateScrollStatus();
       if (d.floatBar && !d.floatBar.classList.contains('hidden')) d.floatBar.classList.add('hidden');
-      if (self.editor) self.editor.updateFloatingTableTools();
+      if (self.editor) self.editor.scheduleFloatingTableTools();
       self.saveScrollPosition();
     }, { passive: true });
 
@@ -465,11 +468,11 @@
     try {
       var res;
       if (text.length > 500000) {
-        res = await MF.lexChunked(text, function (p) { if (ticket === self._openToken) self.setLoadProgress(p); }, 20000);
+        res = await MF.lexChunked(text, function (p) { if (ticket === self._openToken) self.setLoadProgress(p); }, 20000, function () { return ticket !== self._openToken; });
       } else {
         res = MF.lex(text);
       }
-      if (ticket !== this._openToken) return false;
+      if (!res || ticket !== this._openToken) return false;
       if (this.editor.isEditing() && !this.editor.commit(false)) return false;
       this.editor.clearDocSelection(false);
       if (!text && res.blocks.length) {
@@ -499,7 +502,7 @@
       this.editor.lastIndex = -1;
       this._lastOpenMs = performance.now() - t0;
       this.dom.scroller.scrollTop = 0;
-      this.virt.setDocument(this.li, this.blocks);
+      this.virt.setDocument(this.li, this.blocks, true);
       if (this.filePath) {
         try {
           var scrollMap = JSON.parse(localStorage.getItem('markflow.scroll') || '{}') || {};
@@ -1192,6 +1195,50 @@
     changes.push(this._replaceBlocks(plan.idx, plan.count, plan.blocks, true).change);
   };
 
+  /**
+   * Apply a batch of block-level replacements as one atomic undoable transaction.
+   * Callback `replaceBlock(raw, block, idx)` returns `{ text, count }` when modified.
+   */
+  App.prototype.applyBatchReplace = function (replaceBlock) {
+    var beforeRevision = this._revision;
+    var savedScroll = this.dom.scroller ? this.dom.scroller.scrollTop : 0;
+    var batch = [];
+    var totalReplaced = 0;
+
+    for (var i = 0; i < this.blocks.length; i++) {
+      var b = this.blocks[i];
+      if (!b || b.type === 'blank' || b.empty) continue;
+      var raw = MF.blockText(this.li, b);
+      var res = replaceBlock(raw, b, i);
+      if (!res || !res.count) continue;
+      var nb = this._replaceRange(i, 1, res.text, true);
+      if (nb) {
+        batch.push(nb.change);
+        totalReplaced += res.count;
+        i += nb.length - 1;
+      }
+    }
+
+    if (!batch.length) return 0;
+
+    this._finishRangeBatch(batch);
+    var afterRevision = ++this._changeSeq;
+    this.undoStack.push({ batch: batch, beforeRevision: beforeRevision, afterRevision: afterRevision });
+    if (this.undoStack.length > 300) this.undoStack.shift();
+    this.redoStack.length = 0;
+    this._revision = afterRevision;
+    this.syncDirty();
+    this._outlineClean = false;
+
+    this.virt.setDocument(this.li, this.blocks);
+    if (this.dom.scroller) {
+      var topOff = this.virt.topOffset ? this.virt.topOffset() : 0;
+      this.dom.scroller.scrollTop = Math.min(savedScroll, Math.max(0, this.virt.heights.total + topOff - this.dom.scroller.clientHeight));
+    }
+    this.reportEdit(0);
+    return totalReplaced;
+  };
+
   App.prototype.scheduleAutoSave = function () {
     clearTimeout(this._autoSaveT);
     this._autoSaveT = null;
@@ -1326,7 +1373,7 @@
   App.prototype.refreshView = function () {
     if (this.editor && this.editor.isEditing() && !this.editor.commit(false)) return false;
     if (this.editor) this.editor.clearDocSelection(false);
-    this.virt.setDocument(this.li, this.blocks);
+    this.virt.setDocument(this.li, this.blocks, true);
     return true;
   };
 
@@ -1339,7 +1386,7 @@
     document.body.classList.toggle('source-mode', m === 'source');
     this.dom.stMode.textContent = m === 'source' ? '源码' : '实时';
     this.updateChrome();
-    this.virt.setDocument(this.li, this.blocks);
+    this.virt.setDocument(this.li, this.blocks, true);
     if (this.blocks.length && anchorBlock > 0) {
       this.virt.scrollToIndex(Math.min(anchorBlock, this.blocks.length - 1), 'start');
     }
@@ -1367,7 +1414,7 @@
     if (!THEME_NAMES[t] && !(t && t.indexOf('typora:') === 0 && this.typoraThemes && this.typoraThemes[t.slice(7)])) t = 'light';
     if (this.editor.isEditing() && !this.editor.commit(false)) return;
     this.editor.clearDocSelection(false);
-    this.settings.theme = t; this.applyTheme(t); this.saveSettings(); this.syncSettingsUI(); this.virt.setDocument(this.li, this.blocks);
+    this.settings.theme = t; this.applyTheme(t); this.saveSettings(); this.syncSettingsUI(); this.virt.setDocument(this.li, this.blocks, true);
   };
   App.prototype.applyTheme = function (t) {
     var root = document.documentElement;
@@ -1415,8 +1462,13 @@
       var id = parseInt(it.getAttribute('data-id'), 10);
       var idx = self.indexOfId(id); if (idx < 0) return;
       self.virt.scrollToIndex(idx, 'start');
-      var items = d.outlineList.querySelectorAll('.ol-item');
-      for (var i = 0; i < items.length; i++) items[i].classList.toggle('active', items[i] === it);
+      if (self._activeOutlineBtn && self._activeOutlineBtn !== it) {
+        self._activeOutlineBtn.classList.remove('active');
+        self._activeOutlineBtn.removeAttribute('aria-current');
+      }
+      it.classList.add('active');
+      it.setAttribute('aria-current', 'location');
+      self._activeOutlineBtn = it;
     });
     if (d.outlineFilter) {
       d.outlineFilter.addEventListener('input', function () {
@@ -1530,6 +1582,8 @@
 
   App.prototype.renderOutline = function () {
     var el = this.dom.outlineList;
+    this._outlineBtnById = null;
+    this._activeOutlineBtn = null;
     if (!this.outline.length) { el.innerHTML = '<div class="ol-empty">无标题</div>'; return; }
     var q = this.outlineQuery;
     var filtered = q ? this.outline.filter(function (o) { return (o.text || '').toLowerCase().indexOf(q) >= 0; }) : this.outline;
@@ -1544,25 +1598,34 @@
     }
     if (filtered.length > cap) h.push('<div class="ol-empty">… 其余 ' + (filtered.length - cap) + ' 个标题</div>');
     el.innerHTML = h.join('');
+    var map = new Map();
+    var btns = el.querySelectorAll('.ol-item');
+    for (var bIdx = 0; bIdx < btns.length; bIdx++) {
+      map.set(+btns[bIdx].getAttribute('data-id'), btns[bIdx]);
+    }
+    this._outlineBtnById = map;
     if (this.virt && this.blocks.length) this.updateOutlineActive(this.virt.visibleRange().first);
   };
 
   App.prototype.updateOutlineActive = function (first) {
-    if (!this.outline.length || !this.dom.outlineList) return;
+    if (!this.outline.length || !this.dom.outlineList || !this._outlineBtnById) return;
+    if (this.dom.outline && (this.dom.outline.classList.contains('hidden') || this.sidebarTab !== 'outline')) return;
     var lo = 0, hi = this.outline.length - 1, current = null;
     while (lo <= hi) {
       var mid = (lo + hi) >> 1;
       if (this.outline[mid].idx <= first) { current = this.outline[mid]; lo = mid + 1; } else hi = mid - 1;
     }
-    var items = this.dom.outlineList.querySelectorAll('.ol-item');
-    var activeBtn = null;
-    for (var i = 0; i < items.length; i++) {
-      var active = !!current && +items[i].getAttribute('data-id') === current.id;
-      items[i].classList.toggle('active', active);
-      if (active) { items[i].setAttribute('aria-current', 'location'); activeBtn = items[i]; }
-      else items[i].removeAttribute('aria-current');
+    var activeBtn = current ? (this._outlineBtnById.get(current.id) || null) : null;
+    if (this._activeOutlineBtn && this._activeOutlineBtn !== activeBtn) {
+      this._activeOutlineBtn.classList.remove('active');
+      this._activeOutlineBtn.removeAttribute('aria-current');
     }
-    if (activeBtn && !this.dom.outline.classList.contains('hidden') && this.sidebarTab === 'outline') {
+    if (activeBtn && this._activeOutlineBtn !== activeBtn) {
+      activeBtn.classList.add('active');
+      activeBtn.setAttribute('aria-current', 'location');
+    }
+    this._activeOutlineBtn = activeBtn;
+    if (activeBtn) {
       var listEl = this.dom.outlineList;
       var top = activeBtn.offsetTop - listEl.offsetTop;
       if (top < listEl.scrollTop || top + activeBtn.offsetHeight > listEl.scrollTop + listEl.clientHeight) {
@@ -1617,12 +1680,13 @@
   App.prototype.scheduleCounts = function () { var self = this; clearTimeout(this._cntT); this._cntT = setTimeout(function () { self.computeCounts(); }, 300); };
   App.prototype.computeCounts = function () {
     var blocks = this.blocks, li = this.li;
+    var docId = this._docId, revision = this._revision, token = ++this._countsToken;
     var chars = 0, n = blocks.length, i;
     for (i = 0; i < n; i++) if (!blocks[i].empty) chars += MF.blockCharLen(li, blocks[i]);
     this._charCount = chars;
     var self = this, idx = 0, words = 0;
     (function step() {
-      if (self.blocks !== blocks) return;
+      if (self._countsToken !== token || self._docId !== docId || self._revision !== revision || self.blocks !== blocks) return;
       var end = Math.min(n, idx + 5000);
       for (; idx < end; idx++) {
         var b = blocks[idx];
