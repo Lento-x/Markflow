@@ -13,7 +13,7 @@
   'use strict';
 
   var MF = global.MF || (global.MF = {});
-  var RAW_TYPES = { code: 1, math: 1, frontmatter: 1, html: 1 };
+  var RAW_TYPES = { code: 1, math: 1, frontmatter: 1, html: 1, refdef: 1 };
   var FORMAT_ACTION = /^(paragraph|bold|italic|underline|strike|code|link|footnote|mark|h[1-6]|list|olist|tasklist|quote|table|codeblock|image|hr|mathblock)$/;
   var CODE_LANGS = [
     'javascript', 'typescript', 'python', 'rust', 'go', 'c', 'cpp', 'csharp', 'java',
@@ -66,7 +66,7 @@
       self.stopDragScroll();
       var target = e.target;
       if (target.closest('.mf-table-tools')) { e.preventDefault(); return; }
-      if (target.closest('[data-copy], .mf-task, .mf-fn-back, button, input, textarea, select')) return;
+      if (target.closest('[data-copy], [data-refdef-edit], .mf-refdef > summary, .mf-frontmatter > summary, .mf-task, .mf-fn-back, button, input, textarea, select')) return;
       if (self.app.hideFloatingBar) self.app.hideFloatingBar();
 
       self.mouseSelecting = true;
@@ -120,6 +120,7 @@
     c.addEventListener('click', function (e) { self.onClick(e); });
     c.addEventListener('dblclick', function (e) {
       if (isShiftSelection(e) || self._shiftClicked) return;
+      if (e.target.closest('.mf-frontmatter > summary, .mf-refdef-data, .mf-refdef-url')) return;
       var mathInline = e.target && e.target.closest ? e.target.closest('.mf-view .katex, .mf-view .mf-math-inline') : null;
       if (mathInline && !e.target.closest('.mf-math-block')) {
         e.preventDefault();
@@ -1142,7 +1143,10 @@
         else if (tag === 'DEL' || tag === 'S' || tag === 'STRIKE') { formats.strike = true; inline = true; }
         else if (tag === 'MARK') { formats.mark = true; inline = true; }
         else if (tag === 'CODE' && !(current.parentElement && current.parentElement.tagName === 'PRE')) { formats.code = true; inline = true; }
-        else if (tag === 'A' && !current.closest('.mf-fnref')) { formats.link = true; inline = true; }
+        else if (tag === 'A' && !current.closest('.mf-fnref')) {
+          formats.link = true;
+          inline = !current.hasAttribute('data-mf-ref');
+        }
         else if (current.classList.contains('katex') || current.classList.contains('mf-math') || current.classList.contains('mf-math-inline')) { formats.mathblock = true; inline = true; }
         if (/^H[1-6]$/.test(tag)) formats[tag.toLowerCase()] = true;
         else if (tag === 'P') formats.paragraph = true;
@@ -1194,6 +1198,27 @@
    * Clicks, Footnote jumps, Task checkboxes, Table toolbar actions
    * ====================================================================== */
   Editor.prototype.onClick = function (e) {
+    var refEdit = e.target.closest('[data-refdef-edit]');
+    if (refEdit) {
+      var refIdx = this.blockIndexFrom(refEdit);
+      if (refIdx >= 0) this.enter(refIdx, { atStart: true });
+      return;
+    }
+
+    var summary = e.target.closest('.mf-frontmatter > summary, .mf-refdef > summary');
+    if (summary) {
+      var fIdx = this.blockIndexFrom(summary);
+      if (fIdx >= 0) {
+        var self = this;
+        setTimeout(function () {
+          if (summary.isConnected) self.app.virt.invalidate(self.blockIndexFrom(summary));
+        }, 20);
+      }
+      return;
+    }
+    if (e.target.closest('.mf-refdef-data')) return;
+    if (e.target.closest('.mf-refdef-url')) { e.preventDefault(); return; }
+
     var copy = e.target.closest('[data-copy]');
     if (copy) {
       var wrap = copy.closest('.mf-code-wrap,.mf-code-editor');
@@ -1282,17 +1307,6 @@
       if (ti >= 0) this.toggleTask(ti, task);
       e.preventDefault();
       return;
-    }
-
-    // Frontmatter <summary> toggle without immediately forcing raw textarea unless editing body
-    var summary = e.target.closest('.mf-frontmatter > summary');
-    if (summary && !e.detail || (summary && e.target === summary)) {
-      var fIdx = this.blockIndexFrom(summary);
-      if (fIdx >= 0 && fIdx !== this.editing) {
-        var self = this;
-        setTimeout(function () { if (fIdx >= 0) self.app.virt.invalidate(fIdx); }, 20);
-        return;
-      }
     }
 
     var idx = this.blockIndexFrom(e.target);
@@ -2627,7 +2641,7 @@
         ta.setAttribute('wrap', 'soft');
         el.appendChild(ta);
       }
-      ta.value = raw.replace(/\n$/, '');
+      ta.value = raw.replace(b.type === 'refdef' ? /\r?\n$/ : /\n$/, '');
       ta.dataset.hadNl = /\n$/.test(raw) ? '1' : '';
       el.classList.add('mf-editing', 'mf-raw-editing');
 
@@ -2651,8 +2665,11 @@
   };
 
   Editor.prototype.autoGrow = function (ta) {
+    var bounded = ta.value.length > 4000 || !!ta.closest('.mf-block-refdef');
     ta.style.height = 'auto';
-    ta.style.height = Math.max(36, ta.scrollHeight + 2) + 'px';
+    var height = Math.max(36, ta.scrollHeight + 2);
+    ta.style.height = (bounded ? Math.min(260, height) : height) + 'px';
+    ta.style.overflowY = bounded && height > 260 ? 'auto' : '';
   };
 
   Editor.prototype.markChanged = function () {
@@ -2760,6 +2777,10 @@
       return true;
     }
     newRaw = ta.value + (ta.dataset.hadNl === '1' || (!oldRaw && ta.value) ? '\n' : '');
+    if (b.type === 'refdef') {
+      if (newRaw === oldRaw.replace(/\r\n/g, '\n')) newRaw = oldRaw;
+      else if (oldRaw.includes('\r\n')) newRaw = newRaw.replace(/\n/g, '\r\n');
+    }
     if (newRaw === oldRaw) {
       var rawView = el.querySelector('.mf-view');
       if (rawView) {
@@ -3220,7 +3241,7 @@
 
   var EDITOR_CHROME_CLASSES = ['mf-delimiter', 'mf-quote-marker', 'mf-table-tools', 'mf-code-bar', 'mf-fn-label', 'mf-fn-back', 'mf-hash', 'mf-src-gutter'];
   var EDITOR_CHROME_SELECTOR = '.' + EDITOR_CHROME_CLASSES.join(', .');
-  var DOC_SELECTION_SKIP = EDITOR_CHROME_SELECTOR + ', .mf-frontmatter > summary, script, style';
+  var DOC_SELECTION_SKIP = EDITOR_CHROME_SELECTOR + ', .mf-frontmatter > summary, .mf-refdef > summary, .mf-refdef-edit, script, style';
   var SELECTION_ATOM = '.mf-math-block, .mf-math-inline, .katex, img, hr, br';
   var TIMAEUS_MARKDOWN = 'application/x-timaeus-markdown';
   var RICH_BLOCK_TAG_RE = /^(P|DIV|H[1-6]|BLOCKQUOTE|UL|OL|PRE|TABLE|HR|DETAILS)$/;
@@ -3406,7 +3427,7 @@
     var stop = this.app && this.app.content ? this.app.content : null;
     div.appendChild(this.cloneRangeWithInlineAncestors(range, stop));
 
-    var drop = div.querySelectorAll(DOC_SELECTION_SKIP + ', .mf-block-blank');
+    var drop = div.querySelectorAll(DOC_SELECTION_SKIP + ', .mf-block-blank, .mf-refdef');
     for (var i = 0; i < drop.length; i++) drop[i].remove();
 
     var wrappers = div.querySelectorAll('.mf-block, .mf-view');
@@ -3425,7 +3446,7 @@
       }
     }
 
-    var stripAttrs = ['data-mf-inline-id', 'data-mf-open', 'data-mf-close', 'data-mf-sep', 'contenteditable', 'spellcheck'];
+    var stripAttrs = ['data-mf-inline-id', 'data-mf-open', 'data-mf-close', 'data-mf-sep', 'data-mf-ref', 'data-mf-ref-style', 'contenteditable', 'spellcheck'];
     var els = div.querySelectorAll('*');
     for (var e = 0; e < els.length; e++) {
       var el = els[e];
@@ -3534,6 +3555,12 @@
       var bRaw = MF.blockRaw(li, b);
       var start = idx === first ? bounds.start.charOffset : 0;
       var end = idx === last ? bounds.end.charOffset : Infinity;
+      // A rendered definition is a single source block. Its preview has no
+      // character offsets that can be mapped back to the original Markdown.
+      if (b.type === 'refdef') {
+        if (end > start) md.push(bRaw);
+        continue;
+      }
       var root = null;
       if ((start > 0 || (end !== Infinity && end > 0)) && b.type !== 'blank') {
         root = this.docBlockRoot(idx, opts);
@@ -3954,6 +3981,9 @@
   };
 
   Editor.prototype.setLinkUrl = function (anchor, url) {
+    if (anchor.hasAttribute('data-mf-ref') && url === this.linkUrl(anchor)) return;
+    anchor.removeAttribute('data-mf-ref');
+    anchor.removeAttribute('data-mf-ref-style');
     anchor.href = url;
     anchor.setAttribute('data-mf-url', url);
     var id = anchor.getAttribute('data-mf-inline-id');
@@ -4682,7 +4712,7 @@
 
   Editor.prototype.isViewVisuallyEmpty = function (view) {
     if (!view) return true;
-    if (view.querySelector('h1,h2,h3,h4,h5,h6,ul,ol,blockquote,table,pre,hr,img,.katex,.mf-math-block,.mf-fnref,.mf-code-wrap,.mf-mermaid,.mf-html,.mf-frontmatter')) {
+    if (view.querySelector('h1,h2,h3,h4,h5,h6,ul,ol,blockquote,table,pre,hr,img,.katex,.mf-math-block,.mf-fnref,.mf-code-wrap,.mf-mermaid,.mf-html,.mf-frontmatter,.mf-refdef')) {
       return false;
     }
     return (view.textContent || '').replace(/\u200b/g, '').length === 0;

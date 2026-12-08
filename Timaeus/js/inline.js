@@ -21,11 +21,14 @@
 
   var DANGEROUS = /^(?:script|iframe|object|embed|applet|link|meta|base|form|input|button|textarea|select|style|frame|frameset|portal|svg|math|noscript)$/i;
 
+  function isBlockedUrl(url) {
+    return /^(?:javascript|vbscript|livescript):/i.test(url) ||
+           (/^data:/i.test(url) && !/^data:(?:font|video|audio)\//i.test(url) && !MF.isDataImageUrl(url));
+  }
+
   function safeUrl(u) {
     var t = String(u == null ? '' : u).replace(/[\u0000-\u0020]/g, '');
-    if (/^(?:javascript|vbscript|livescript):/i.test(t)) return '#';
-    if (/^data:(?!image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon)|font\/|video\/|audio\/)/i.test(t)) return '#';
-    return t;
+    return isBlockedUrl(t) ? '#' : t;
   }
 
   function sanitizeAttrs(s) {
@@ -35,8 +38,9 @@
         var val = dq !== undefined ? dq : sq !== undefined ? sq : bare;
         var decoded = val.replace(/&#x([0-9a-f]+);?/gi, function (_, h) { return String.fromCharCode(parseInt(h, 16)); })
                          .replace(/&#([0-9]+);?/g, function (_, d) { return String.fromCharCode(parseInt(d, 10)); })
+                         .replace(/&colon;/g, ':').replace(/&(?:Tab|NewLine);/g, '')
                          .replace(/[\u0000-\u0020]/g, '');
-        if (/^(?:javascript|vbscript|livescript):/i.test(decoded) || /^data:(?!image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon)|font\/|video\/|audio\/)/i.test(decoded)) {
+        if (isBlockedUrl(decoded)) {
           var attr = /^\s*([^\s=]+)/.exec(full)[1];
           return ' ' + attr + '="#"';
         }
@@ -50,6 +54,43 @@
     if (!opts || !opts.baseUrl) return s;
     if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|\/|mailto:|tel:)/i.test(s)) return s;
     return opts.baseUrl.replace(/\/$/, '') + '/' + s.replace(/^\.\//, '');
+  }
+
+  function titleAttr(title) {
+    return title == null ? '' : ' title="' + escapeHtml(title) + '"';
+  }
+
+  function image(alt, url, title, opts, refAttrs) {
+    if (opts && opts.forPlainText) return '<img alt="' + escapeHtml(alt) + '">';
+    var resolved = resolveUrl(url, opts);
+    var load = /^data:/i.test(resolved) ? '' : ' loading="lazy" decoding="async"';
+    return '<img class="mf-img"' + load + ' src="' + escapeHtml(resolved) + '" alt="' +
+           escapeHtml(alt) + '"' + titleAttr(title) + (refAttrs || '') + '>';
+  }
+
+  function link(body, url, title, opts, refAttrs) {
+    var content = render(body, refAttrs !== undefined ? Object.assign({}, opts, { inLink: true }) : opts);
+    if (opts && opts.forPlainText) return content;
+    return '<a class="mf-link" href="' + escapeHtml(resolveUrl(url, opts)) +
+           '" target="_blank" rel="noopener noreferrer"' + titleAttr(title) + (refAttrs || '') + '>' +
+           content + '</a>';
+  }
+
+  function reference(m, src, at, opts) {
+    var style = m[2] === undefined ? 'shortcut' : (m[2] === '' ? 'collapsed' : 'full');
+    var label = style === 'full' ? m[2] : m[1];
+    var refs = opts && opts.refs;
+    var key = MF.normalizeRefLabel(label);
+    var def = refs && Object.prototype.hasOwnProperty.call(refs, key) ? refs[key] : null;
+    // Consume both bracket pairs together, even if the first label could
+    // resolve on its own or the second pair resembles another inline token.
+    if (!def) return style === 'shortcut' ? null : escapeHtml(m[0]);
+    var attrs = opts.forClipboard || opts.forPlainText ? '' :
+      ' data-mf-ref="' + escapeHtml(label) + '" data-mf-ref-style="' + style + '"';
+    if (m[0].charAt(0) === '!') {
+      return image(m[1].replace(/\\([\\[\]])/g, '$1'), def.url, def.title, opts, attrs);
+    }
+    return link(m[1], def.url, def.title, opts, attrs);
   }
 
   /* ---------------------------------------------------------------------- *
@@ -86,10 +127,10 @@
 
     { n: 'img', re: /!\[([^\]]*)\]\(\s*<?([^\s>)]*)>?(?:\s+["']([^"']*)["'])?\s*\)/y,
       fn: function (m, src, at, opts) {
-        var u = escapeHtml(resolveUrl(m[2], opts));
-        var t = m[3] ? ' title="' + escapeHtml(m[3]) + '"' : '';
-        return '<img class="mf-img" loading="lazy" decoding="async" src="' + u + '" alt="' + escapeHtml(m[1]) + '"' + t + '>';
+        return image(m[1], m[2], m[3] || null, opts);
       } },
+
+    { n: 'refImg', re: /!\[((?:\\[\s\S]|[^\[\]\\])*)\](?:\[((?:\\[\s\S]|[^\[\]\\])*)\])?/y, fn: reference },
 
     { n: 'fnref', re: /\[\^([^\]\s]+)\]/y,
       fn: function (m) {
@@ -99,11 +140,10 @@
 
     { n: 'link', re: /\[([^\]]*)\]\(\s*<?([^\s>)]*)>?(?:\s+["']([^"']*)["'])?\s*\)/y,
       fn: function (m, src, at, opts) {
-        var u = escapeHtml(resolveUrl(m[2], opts));
-        var t = m[3] ? ' title="' + escapeHtml(m[3]) + '"' : '';
-        return '<a class="mf-link" href="' + u + '" target="_blank" rel="noopener noreferrer"' + t + '>' +
-               render(m[1], opts) + '</a>';
+        return link(m[1], m[2], m[3] || null, opts);
       } },
+
+    { n: 'refLink', re: /\[((?:\\[\s\S]|[^\[\]\\])*)\](?:\[((?:\\[\s\S]|[^\[\]\\])*)\])?/y, fn: reference },
 
     { n: 'autolink', re: /<((?:https?|ftp|mailto):[^\s>]+)>/y,
       fn: function (m) {
@@ -141,7 +181,7 @@
         return sp >= 2 ? '<br>' : '\n';
       } },
 
-    { n: 'html', re: /<!--[\s\S]*?-->|<\/?[a-zA-Z][a-zA-Z0-9-]*(?:"[^"]*"|'[^']*'|[^>"'])*>/y,
+    { n: 'html', re: /<!--[\s\S]*?-->|<\/?[a-zA-Z][a-zA-Z0-9-]*(?=[\s>]|\/>)(?:"[^"]*"|'[^']*'|[^>"'])*>/y,
       fn: function (m) {
         var raw = m[0];
         if (raw.charCodeAt(1) === 33) return raw;                    // comment: inert, pass through
@@ -170,12 +210,14 @@
         if (opts.footnotes === false && r.n === 'fnref') continue;
         if (opts.math === false && r.n === 'math') continue;
         if (opts.html === false && r.n === 'html') continue;
+        if (opts.inLink && /^(?:link|refLink|autolink|url|fnref)$/.test(r.n)) continue;
       }
       r.re.lastIndex = at;
       var m = r.re.exec(src);
       if (!m || !m[0].length) continue;
       if (r.guard && !r.guard(src, at, m, opts)) continue;
-      return { html: r.fn(m, src, at, opts), end: at + m[0].length, trim: !!r.trim };
+      var html = r.fn(m, src, at, opts);
+      if (html !== null) return { html: html, end: at + m[0].length, trim: !!r.trim };
     }
     return null;
   }

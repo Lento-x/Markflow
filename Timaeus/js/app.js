@@ -164,6 +164,7 @@
   function App() {
     this.li = new MF.LineIndex('');
     this.blocks = [];
+    this.refs = null;
     this.idIndex = new Map();
     this.originalText = '';
     this.filePath = null;
@@ -306,11 +307,12 @@
 
   /* ---------------- rendering ---------------- */
   App.prototype.renderOpts = function () {
-    return { baseUrl: this.baseUrl, katex: this.settings.math && !!global.katex, sanitize: this.settings.sanitize !== false, tables: this.settings.tables !== false, tasks: this.settings.tasks !== false, strike: this.settings.strike !== false, autolink: this.settings.autolink !== false, mark: this.settings.mark !== false, footnotes: this.settings.footnotes !== false, math: this.settings.math !== false, frontmatter: this.settings.frontmatter !== false, html: this.settings.html !== false };
+    return { baseUrl: this.baseUrl, refs: this.refs, katex: this.settings.math && !!global.katex, sanitize: this.settings.sanitize !== false, tables: this.settings.tables !== false, tasks: this.settings.tasks !== false, strike: this.settings.strike !== false, autolink: this.settings.autolink !== false, mark: this.settings.mark !== false, footnotes: this.settings.footnotes !== false, math: this.settings.math !== false, frontmatter: this.settings.frontmatter !== false, html: this.settings.html !== false };
   };
 
   App.prototype.createBlock = function (b, i, el) {
     el.classList.toggle('mf-empty-block', !!b.empty);
+    el.classList.toggle('mf-src-data-row', this.mode === 'source' && b.type === 'refdef' && b.isDataImg);
     if (this.mode === 'source') {
       if (b.empty && !b.raw && this.blocks.length > 1) { el.innerHTML = ''; return; }
       var srcText = b.empty ? '' : MF.blockText(this.li, b).replace(/\r?\n$/, '');
@@ -366,9 +368,14 @@
     var lines = Math.max(1, Math.ceil(len / cpl));
     if (this.mode === 'source') {
       var rawLines = Math.max(lines, (b.end || 1) - (b.start || 0));
-      return rawLines * (fs * 0.9 * 1.65) + 4;
+      var sourceHeight = rawLines * (fs * 0.9 * 1.65) + 4;
+      return b.type === 'refdef' && b.isDataImg ? Math.min(116, sourceHeight) : sourceHeight;
     }
     switch (b.type) {
+      case 'refdef': return b.isDataImg ? 44 : 30;
+      case 'paragraph':
+        if (len > 4000 && /data:image\//i.test(MF.blockText(this.li, b))) return 280;
+        return lines * lh + fs;
       case 'heading': {
         var lvl = b.level || 1;
         var hScale = lvl === 1 ? 4.8 : lvl === 2 ? 3.8 : lvl === 3 ? 3.0 : 2.5;
@@ -446,6 +453,7 @@
       }
       this.originalText = text;
       this.li = res.li; this.blocks = res.blocks;
+      this.refs = MF.collectRefDefs(this.li, this.blocks);
       this.rebuildIdIndex();
       this.filePath = doc.path || null; this.fileName = doc.name || '未命名.md'; this.fileMtime = doc.mtime == null ? null : doc.mtime;
       this.baseUrl = this.computeBaseUrl(this.filePath);
@@ -770,6 +778,8 @@
     return out.join('');
   };
 
+  function isRefDef(b) { return b.type === 'refdef'; }
+
   App.prototype._measureDeltaStats = function (slice) {
     var chars = 0, words = 0, hasHeading = false;
     for (var i = 0; i < slice.length; i++) {
@@ -777,7 +787,7 @@
       if (!b || b.empty) continue;
       if (b.type === 'heading') hasHeading = true;
       chars += MF.blockCharLen(this.li, b);
-      if (b.type !== 'blank') words += MF.countWords(MF.blockText(this.li, b));
+      if (b.type !== 'blank' && !(b.type === 'refdef' && b.isDataImg)) words += MF.countWords(MF.blockText(this.li, b));
     }
     return { chars: chars, words: words, hasHeading: hasHeading };
   };
@@ -797,6 +807,7 @@
     }
 
     var removedSlice = this.blocks.slice(idx, idx + count);
+    var touchesRefs = removedSlice.some(isRefDef) || nb.some(isRefDef);
     var beforeStats = this._countsReady ? this._measureDeltaStats(removedSlice) : null;
     var afterStats = this._countsReady ? this._measureDeltaStats(nb) : null;
 
@@ -828,6 +839,8 @@
       this._wordCount = Math.max(0, this._wordCount - beforeStats.words + afterStats.words);
     }
 
+    if (touchesRefs) this.refs = MF.collectRefDefs(this.li, this.blocks);
+
     // Incremental outline shift on huge documents when no headings changed
     var anyHeading = false;
     for (var h1 = 0; h1 < removedSlice.length; h1++) if (removedSlice[h1].type === 'heading') anyHeading = true;
@@ -842,7 +855,7 @@
     }
 
     if (!silent) {
-      if (this.virt.replaceRange) this.virt.replaceRange(this.blocks, idx, count, nb);
+      if (!touchesRefs && this.virt.replaceRange) this.virt.replaceRange(this.blocks, idx, count, nb);
       else this.virt.setDocument(this.li, this.blocks);
     }
     return nb;
@@ -1397,7 +1410,12 @@
     (function step() {
       if (self.blocks !== blocks) return;
       var end = Math.min(n, idx + 5000);
-      for (; idx < end; idx++) { var b = blocks[idx]; if (b && b.type !== 'blank' && !b.empty) words += MF.countWords(MF.blockText(li, b)); }
+      for (; idx < end; idx++) {
+        var b = blocks[idx];
+        if (b && b.type !== 'blank' && !b.empty && !(b.type === 'refdef' && b.isDataImg)) {
+          words += MF.countWords(MF.blockText(li, b));
+        }
+      }
       if (idx < n) setTimeout(step, 0);
       else { self._wordCount = words; self._countsReady = true; self.updateStatus(); }
     })();
@@ -1815,7 +1833,7 @@
   /* ---------------- export / print ---------------- */
   App.prototype.buildExportHtml = function () {
     if (this.editor && this.editor.isEditing() && !this.editor.commit(false)) return null;
-    var body = MF.renderDocument(this.li, this.blocks, this.renderOpts());
+    var body = MF.renderDocument(this.li, this.blocks, Object.assign(this.renderOpts(), { forExport: true }));
     var computed = getComputedStyle(document.documentElement);
     var names = ['--prose-font', '--heading-font', '--mono-font', '--font-size', '--line-height', '--line-width', '--bg', '--bg-image', '--fg', '--muted', '--accent', '--border', '--code-bg', '--code-bar', '--quote', '--quote-border-w', '--heading-rule', '--h1-size', '--h2-size', '--h3-size', '--h4-size', '--h5-size', '--h6-size', '--mark', '--link-underline', '--table-border-w', '--code-radius', '--tok-k', '--tok-s', '--tok-c', '--tok-n', '--tok-f', '--tok-t', '--tok-b', '--tok-a', '--tok-v', '--tok-d', '--tok-h'];
     var vars = names.map(function (name) { return name + ':' + computed.getPropertyValue(name).trim(); }).join(';');

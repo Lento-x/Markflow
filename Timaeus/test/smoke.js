@@ -3,12 +3,13 @@
  * docs, checks the virtualized DOM stays tiny, verifies lossless round-trips
  * and editing, measures large-file open time, and captures screenshots. */
 'use strict';
-const { app, BrowserWindow, Menu, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, dialog, clipboard, nativeImage } = require('electron');
+const { randomBytes } = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
-const SHOTS = path.join(__dirname, 'shots');
+const SHOTS = process.env.TIMAEUS_SMOKE_SHOTS || path.join(__dirname, 'shots');
 const results = [];
 let win = null;
 function rec(name, ok, detail) { results.push({ name, ok: !!ok, detail }); console.log((ok ? '  PASS ' : '  FAIL ') + name + (detail !== undefined ? ' :: ' + JSON.stringify(detail) : '')); }
@@ -62,6 +63,102 @@ async function runSmoke() {
   await wait(350); await shot('01-demo-light');
   await run('window.__app.setTheme("dark")'); await wait(250); await shot('02-demo-dark');
   await run('window.__app.setTheme("light")');
+
+  const png = (pixels, width, height) =>
+    nativeImage.createFromBitmap(pixels, { width, height }).toDataURL();
+  const tinyPng = png(Buffer.from([46, 100, 220, 255]), 1, 1);
+  const pixels = randomBytes(224 * 224 * 4);
+  for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
+  const largePng = png(pixels, 224, 224);
+  const refImages = await run(String.raw`(async () => {
+    const a = window.__app;
+    const tinyPng = ${JSON.stringify(tinyPng)};
+    const largePng = ${JSON.stringify(largePng)};
+    const body = '正文 ![][image1] ![说明][image2] ![行内](' + tinyPng + ')';
+    const definitions = '[image1]: <' + largePng + '>\r\n[image2]: <' + tinyPng + '>\r\n';
+    const md = body + '\r\n\r\n' + definitions;
+    await a.openText(md, 'reference-images.md', null);
+    const q = selector => a.dom.content.querySelector(selector);
+    const images = Array.from(a.dom.content.querySelectorAll('.mf-block-paragraph .mf-img'));
+    const decoded = await Promise.all(images.map(img => img.decode().then(
+      () => img.complete && img.naturalWidth > 0, () => false
+    )));
+    const card = q('details.mf-refdef-data');
+    const result = { imageCount: images.length, decoded, payloadSize: largePng.length, roundTrip: a.serialize() === md };
+    if (!card) return result;
+
+    a.computeCounts();
+    a.editor.selectDocument();
+    const clipboard = a.editor.extractDocSelectionPayload();
+    a.editor.clearDocSelection(true);
+    const clipDoc = new DOMParser().parseFromString(clipboard.html, 'text/html');
+    result.clipboard = clipboard.markdown === md && !clipboard.text.includes('data:image') &&
+      clipDoc.body.querySelectorAll('img').length === 3 &&
+      !clipDoc.body.querySelector('.mf-refdef, [data-mf-ref], [data-mf-ref-style]');
+    result.wordCount = a._wordCount === window.MF.countWords(body);
+
+    const summary = card.querySelector('summary');
+    const collapsed = card.getBoundingClientRect().height;
+    result.collapsed = !card.open && collapsed > 0 && collapsed < 70 && summary.textContent.length < 160;
+    summary.querySelector('.mf-refdef-label').click();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const preview = card.querySelector('.mf-refdef-preview');
+    const code = card.querySelector('.mf-refdef-code');
+    if (preview) await preview.decode().catch(() => {});
+    if (preview) preview.click();
+    result.expanded = card.open && !!preview && preview.naturalWidth > 0 && preview.getBoundingClientRect().height > 0 &&
+      !!code && code.textContent.length < 750 && parseFloat(getComputedStyle(code).fontSize) <= 12 &&
+      card.getBoundingClientRect().height > collapsed && !a.editor.isEditing();
+    card.querySelector('[data-refdef-edit]').click();
+    const editor = q('.mf-block-refdef textarea');
+    result.rawEditor = !!editor && editor.value === '[image1]: <' + largePng + '>' &&
+      editor.getBoundingClientRect().height <= 261 && editor.scrollHeight > editor.clientHeight &&
+      editor.selectionStart === 0;
+    a.editor.commit(false);
+    result.rawEditorRoundTrip = a.serialize() === md;
+
+    const bodyIdx = a.blocks.findIndex(block => block.type === 'paragraph');
+    a.editor.enter(bodyIdx, { atStart: true });
+    document.execCommand('insertText', false, '编辑 ');
+    a.editor.commit(false);
+    const after = a.serialize();
+    result.edit = after.startsWith('编辑 ' + body) && after.endsWith(definitions) &&
+      !window.MF.blockRaw(a.li, a.blocks[bodyIdx]).includes(largePng);
+
+    const exportDoc = new DOMParser().parseFromString(a.buildExportHtml(), 'text/html');
+    const exportImages = exportDoc.body.querySelectorAll('img');
+    result.exported = exportImages.length === 3 && exportImages[0].getAttribute('src') === largePng &&
+      !exportDoc.body.querySelector('.mf-refdef-data');
+
+    const defIdx = a.blocks.findIndex(block => block.type === 'refdef');
+    const currentSrc = () => q('.mf-block-paragraph img').getAttribute('src');
+    a.applyEdit(defIdx, '[image1]: <' + tinyPng + '>\r\n');
+    const updated = currentSrc() === tinyPng;
+    a.undo();
+    const undone = currentSrc() === largePng && a.serialize() === after;
+    a.redo();
+    const redone = currentSrc() === tinyPng;
+    a.undo();
+    result.refHistory = updated && undone && redone;
+
+    const t0 = performance.now();
+    a.setMode('source');
+    const src = q('.mf-block-refdef.mf-src-data-row .mf-source');
+    result.sourceMs = Math.round(performance.now() - t0);
+    result.compactSource = !!src && src.getBoundingClientRect().height <= 111 && src.scrollHeight > src.clientHeight &&
+      src.textContent === '[image1]: <' + largePng + '>';
+    a.setMode('live');
+    return result;
+  })()`);
+  rec('embedded references and inline PNGs decode immediately', refImages.imageCount === 3 && refImages.decoded.every(Boolean), refImages);
+  rec('reference image cards expand without entering the textarea', refImages.collapsed && refImages.expanded, refImages);
+  rec('reference source editor is bounded and round-trips CRLF intact', refImages.payloadSize > 150000 &&
+    refImages.roundTrip && refImages.rawEditor && refImages.rawEditorRoundTrip, refImages);
+  rec('rich editing keeps image references and the original definitions', refImages.edit, refImages);
+  rec('reference data stays in Markdown while rich copy and word count exclude definitions', refImages.clipboard && refImages.wordCount, refImages);
+  rec('HTML export resolves images and omits definition cards', refImages.exported, refImages);
+  rec('editing, undoing and redoing a definition updates mounted images', refImages.refHistory, refImages);
+  rec('source mode keeps a large definition compact and responsive', refImages.compactSource && refImages.sourceMs < 1500, refImages);
 
   for (const mb of [1, 5, 10]) {
     const text = makeDoc(mb * 1048576);

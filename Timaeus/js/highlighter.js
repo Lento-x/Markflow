@@ -305,7 +305,7 @@
     ['cm-def', '^ {0,3}(?:[-*+]|\\d{1,9}[.)])(?=[ \\t])']
   ];
   var SRC_RE = new RegExp(SRC_PARTS.map(function (p) { return '(' + p[1] + ')'; }).join('|'), 'gm');
-  function highlightSource(md) {
+  function highlightSourceTokens(md) {
     var out = [], last = 0, m;
     SRC_RE.lastIndex = 0;
     while ((m = SRC_RE.exec(md)) !== null) {
@@ -317,6 +317,37 @@
       last = m.index + m[0].length;
     }
     if (last < md.length) out.push(esc(md.slice(last)));
+    return out.join('');
+  }
+
+  var DATA_IMAGE_PREFIX = /data:image\/[a-z0-9.+-]{1,40};base64,/i;
+  function highlightSource(md) {
+    if (md.length <= 4000 || !DATA_IMAGE_PREFIX.test(md)) return highlightSourceTokens(md);
+
+    var out = [], pending = 0, start = 0;
+    while (start < md.length) {
+      var newline = md.indexOf('\n', start);
+      var end = newline < 0 ? md.length : newline;
+      if (end - start > 4000) {
+        var line = md.slice(start, end);
+        var image = DATA_IMAGE_PREFIX.exec(line);
+        if (image) {
+          out.push(highlightSourceTokens(md.slice(pending, start)));
+          var label = /^ {0,3}\[[^\]\r\n]{1,508}\]:/.exec(line.slice(0, 512));
+          var labelEnd = label ? label[0].length : 0;
+          if (label) out.push('<span class="cm-def">' + esc(label[0]) + '</span>');
+          var payload = image.index + image[0].length;
+          var prefixEnd = Math.min(payload, labelEnd + 512);
+          out.push(highlightSourceTokens(line.slice(labelEnd, prefixEnd)));
+          if (prefixEnd < payload) out.push(esc(line.slice(prefixEnd, payload)));
+          out.push('<span class="cm-string">' + esc(line.slice(payload)) + '</span>');
+          if (newline >= 0) out.push('\n');
+          pending = end + 1;
+        }
+      }
+      start = end + 1;
+    }
+    out.push(highlightSourceTokens(md.slice(pending)));
     return out.join('');
   }
 

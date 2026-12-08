@@ -18,6 +18,7 @@
       .replace(/==/g, '\\==');
     if (!ctx || ctx.math !== false) out = out.replace(/\$/g, '\\$');
     if (ctx && ctx.table) out = out.replace(/\|/g, '\\|');
+    if (ctx && ctx.referenceText) out = out.replace(/[\[\]]/g, '\\$&');
     out = out.replace(/(^|\n)( {0,3})(#{1,6}|>|[-+*])(?=[ \t]|$)/g, '$1$2\\$3');
     out = out.replace(/(^|\n)( {0,3})(\d{1,9})([.)])(?=[ \t]|$)/g, '$1$2$3\\$4');
     return out;
@@ -32,6 +33,15 @@
   function titleSuffix(node) {
     var title = node.getAttribute('title');
     return title ? ' "' + title.replace(/"/g, '\\"') + '"' : '';
+  }
+
+  function referenceMarkdown(el, text, prefix) {
+    var label = el.getAttribute('data-mf-ref');
+    if (label === null) return null;
+    var style = el.getAttribute('data-mf-ref-style');
+    if (style === 'shortcut') return prefix + '[' + label + ']';
+    if (style === 'collapsed') return prefix + '[' + label + '][]';
+    return prefix + '[' + text + '][' + label + ']';
   }
 
   function codeSpan(text) {
@@ -99,15 +109,24 @@
       return id ? ('[^' + id + ']') : '';
     }
     if (tag === 'BR') return terminalBreak(el) ? '' : '  \n';
-    if (tag === 'IMG') return '![' + clean(el.getAttribute('alt')).replace(/\]/g, '\\]') + '](' + sourceUrl(el.getAttribute('src'), ctx) + titleSuffix(el) + ')';
+    if (tag === 'IMG') {
+      var alt = clean(el.getAttribute('alt'));
+      var imageRef = referenceMarkdown(el, alt.replace(/[\\[\]]/g, '\\$&'), '!');
+      if (imageRef !== null) return imageRef;
+      return '![' + alt.replace(/\]/g, '\\]') + '](' + sourceUrl(el.getAttribute('src'), ctx) + titleSuffix(el) + ')';
+    }
     if (tag === 'CODE') return el.hasAttribute('data-mf-open') ? inlineDelimiters(el, clean(el.textContent), '`', '`') : codeSpan(el.textContent);
     if (tag === 'A') {
+      var isOpen = el.hasAttribute('data-mf-open');
+      if (!isOpen && el.hasAttribute('data-mf-ref')) {
+        return referenceMarkdown(el, inlineChildren(el, Object.assign({}, ctx, { referenceText: true })), '');
+      }
       var href = sourceUrl(el.getAttribute('href'), ctx);
       var customUrl = el.getAttribute('data-mf-url');
       if (customUrl !== null) href = customUrl;
-      if (el.classList.contains('mf-bare') && !el.hasAttribute('data-mf-open') && clean(el.textContent) === href) return href;
+      if (el.classList.contains('mf-bare') && !isOpen && clean(el.textContent) === href) return href;
       var content = inlineChildren(el, ctx);
-      if (el.hasAttribute('data-mf-open')) {
+      if (isOpen) {
         var open = el.getAttribute('data-mf-open'), sep = el.getAttribute('data-mf-sep'), close = el.getAttribute('data-mf-close');
         if (!open || !sep || !close) return content;
         return open + content + sep + href + titleSuffix(el) + close;
@@ -363,7 +382,7 @@
       if (el.classList.contains('mf-footnote-def') && el.getAttribute('data-fn-id')) {
         return '[^' + el.getAttribute('data-fn-id') + ']: ' + inlineChildren(el, ctx).trim() + '\n\n';
       }
-      if (!clean(el.textContent).trim() && !el.querySelector('img,input,svg,math')) return '';
+      if (!clean(el.textContent).trim() && !el.querySelector('img,input,svg,math,a[data-mf-ref]')) return '';
       return inlineChildren(el, ctx) + '\n\n';
     }
     if (tag === 'BLOCKQUOTE') return quote(el, ctx);

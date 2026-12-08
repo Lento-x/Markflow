@@ -1,5 +1,5 @@
 {
-  "pass": 136,
+  "pass": 144,
   "fail": 0,
   "results": [
     {
@@ -91,6 +91,206 @@
       }
     },
     {
+      "name": "embedded references and inline PNGs decode immediately",
+      "ok": true,
+      "detail": {
+        "imageCount": 3,
+        "decoded": [
+          true,
+          true,
+          true
+        ],
+        "payloadSize": 201466,
+        "roundTrip": true,
+        "clipboard": true,
+        "wordCount": true,
+        "collapsed": true,
+        "expanded": true,
+        "rawEditor": true,
+        "rawEditorRoundTrip": true,
+        "edit": true,
+        "exported": true,
+        "refHistory": true,
+        "sourceMs": 87,
+        "compactSource": true
+      }
+    },
+    {
+      "name": "reference image cards expand without entering the textarea",
+      "ok": true,
+      "detail": {
+        "imageCount": 3,
+        "decoded": [
+          true,
+          true,
+          true
+        ],
+        "payloadSize": 201466,
+        "roundTrip": true,
+        "clipboard": true,
+        "wordCount": true,
+        "collapsed": true,
+        "expanded": true,
+        "rawEditor": true,
+        "rawEditorRoundTrip": true,
+        "edit": true,
+        "exported": true,
+        "refHistory": true,
+        "sourceMs": 87,
+        "compactSource": true
+      }
+    },
+    {
+      "name": "reference source editor is bounded and round-trips CRLF intact",
+      "ok": true,
+      "detail": {
+        "imageCount": 3,
+        "decoded": [
+          true,
+          true,
+          true
+        ],
+        "payloadSize": 201466,
+        "roundTrip": true,
+        "clipboard": true,
+        "wordCount": true,
+        "collapsed": true,
+        "expanded": true,
+        "rawEditor": true,
+        "rawEditorRoundTrip": true,
+        "edit": true,
+        "exported": true,
+        "refHistory": true,
+        "sourceMs": 87,
+        "compactSource": true
+      }
+    },
+    {
+      "name": "rich editing keeps image references and the original definitions",
+      "ok": true,
+      "detail": {
+        "imageCount": 3,
+        "decoded": [
+          true,
+          true,
+          true
+        ],
+        "payloadSize": 201466,
+        "roundTrip": true,
+        "clipboard": true,
+        "wordCount": true,
+        "collapsed": true,
+        "expanded": true,
+        "rawEditor": true,
+        "rawEditorRoundTrip": true,
+        "edit": true,
+        "exported": true,
+        "refHistory": true,
+        "sourceMs": 87,
+        "compactSource": true
+      }
+    },
+    {
+      "name": "reference data stays in Markdown while rich copy and word count exclude definitions",
+      "ok": true,
+      "detail": {
+        "imageCount": 3,
+        "decoded": [
+          true,
+          true,
+          true
+        ],
+        "payloadSize": 201466,
+        "roundTrip": true,
+        "clipboard": true,
+        "wordCount": true,
+        "collapsed": true,
+        "expanded": true,
+        "rawEditor": true,
+        "rawEditorRoundTrip": true,
+        "edit": true,
+        "exported": true,
+        "refHistory": true,
+        "sourceMs": 87,
+        "compactSource": true
+      }
+    },
+    {
+      "name": "HTML export resolves images and omits definition cards",
+      "ok": true,
+      "detail": {
+        "imageCount": 3,
+        "decoded": [
+          true,
+          true,
+          true
+        ],
+        "payloadSize": 201466,
+        "roundTrip": true,
+        "clipboard": true,
+        "wordCount": true,
+        "collapsed": true,
+        "expanded": true,
+        "rawEditor": true,
+        "rawEditorRoundTrip": true,
+        "edit": true,
+        "exported": true,
+        "refHistory": true,
+        "sourceMs": 87,
+        "compactSource": true
+      }
+    },
+    {
+      "name": "editing, undoing and redoing a definition updates mounted images",
+      "ok": true,
+      "detail": {
+        "imageCount": 3,
+        "decoded": [
+          true,
+          true,
+          true
+        ],
+        "payloadSize": 201466,
+        "roundTrip": true,
+        "clipboard": true,
+        "wordCount": true,
+        "collapsed": true,
+        "expanded": true,
+        "rawEditor": true,
+        "rawEditorRoundTrip": true,
+        "edit": true,
+        "exported": true,
+        "refHistory": true,
+        "sourceMs": 87,
+        "compactSource": true
+      }
+    },
+    {
+      "name": "source mode keeps a large definition compact and responsive",
+      "ok": true,
+      "detail": {
+        "imageCount": 3,
+        "decoded": [
+          true,
+          true,
+          true
+        ],
+        "payloadSize": 201466,
+        "roundTrip": true,
+        "clipboard": true,
+        "wordCount": true,
+        "collapsed": true,
+        "expanded": true,
+        "rawEditor": true,
+        "rawEditorRoundTrip": true,
+        "edit": true,
+        "exported": true,
+        "refHistory": true,
+        "sourceMs": 87,
+        "compactSource": true
+      }
+    },
+    {
       "name": "1MB opens (no ceiling)",
       "ok": true,
       "detail": {
@@ -98,7 +298,7 @@
         "blocks": 31175,
         "nodes": 28,
         "roundTrip": true,
-        "openMs": 36
+        "openMs": 35
       }
     },
     {
@@ -113,7 +313,7 @@
       "name": "1MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 36
+        "openMs": 35
       }
     },
     {
@@ -122,7 +322,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 36,
+        "scrollMs": 38,
         "pct": 100
       }
     },
@@ -134,7 +334,7 @@
         "blocks": 155871,
         "nodes": 28,
         "roundTrip": true,
-        "openMs": 119
+        "openMs": 147
       }
     },
     {
@@ -149,7 +349,7 @@
       "name": "5MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 119
+        "openMs": 147
       }
     },
     {
@@ -158,7 +358,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 32,
+        "scrollMs": 33,
         "pct": 100
       }
     },
@@ -170,7 +370,7 @@
         "blocks": 311741,
         "nodes": 28,
         "roundTrip": true,
-        "openMs": 249
+        "openMs": 291
       }
     },
     {
@@ -185,7 +385,7 @@
       "name": "10MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 249
+        "openMs": 291
       }
     },
     {
@@ -608,7 +808,7 @@
               "raw": ""
             }
           ],
-          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499445\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499446\" style=\"transform: translateY(43px);\"></div>"
+          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499455\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499456\" style=\"transform: translateY(43px);\"></div>"
         },
         "editing": {
           "calls": [
@@ -628,7 +828,7 @@
               "raw": ""
             }
           ],
-          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499450\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499451\" style=\"transform: translateY(43px);\"></div>"
+          "html": "<div class=\"mf-block mf-block-list\" data-idx=\"0\" data-id=\"499460\" style=\"transform: translateY(0px);\"><div class=\"mf-view\"><ul class=\"mf-list mf-tight\"><li class=\"mf-li mf-li-task\"><input type=\"checkbox\" class=\"mf-task\" data-task=\"1\" checked=\"\"></li></ul></div></div><div class=\"mf-block mf-block-blank\" data-idx=\"1\" data-id=\"499461\" style=\"transform: translateY(43px);\"></div>"
         }
       }
     },
@@ -1366,8 +1566,8 @@
       "name": "CLI argument parser collects multiple Markdown files and deduplicates",
       "ok": true,
       "detail": [
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-i5pYXY\\alpha.md",
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-i5pYXY\\beta.md"
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-lEo0q3\\alpha.md",
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-lEo0q3\\beta.md"
       ]
     },
     {
@@ -1448,7 +1648,7 @@
           "bounds": null,
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500619,
+            "blockId": 500629,
             "charOffset": 6
           },
           "editing": 2,
@@ -1460,7 +1660,7 @@
           "bounds": null,
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500619,
+            "blockId": 500629,
             "charOffset": 6
           },
           "editing": 2,
@@ -1472,19 +1672,19 @@
           "bounds": {
             "start": {
               "blockIdx": 2,
-              "blockId": 500619,
+              "blockId": 500629,
               "charOffset": 6
             },
             "end": {
               "blockIdx": 4,
-              "blockId": 500621,
+              "blockId": 500631,
               "charOffset": 14
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500619,
+            "blockId": 500629,
             "charOffset": 6
           },
           "editing": -1,
@@ -1496,19 +1696,19 @@
           "bounds": {
             "start": {
               "blockIdx": 2,
-              "blockId": 500619,
+              "blockId": 500629,
               "charOffset": 6
             },
             "end": {
               "blockIdx": 6,
-              "blockId": 500623,
+              "blockId": 500633,
               "charOffset": 11
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500619,
+            "blockId": 500629,
             "charOffset": 6
           },
           "editing": -1,
@@ -1520,19 +1720,19 @@
           "bounds": {
             "start": {
               "blockIdx": 2,
-              "blockId": 500619,
+              "blockId": 500629,
               "charOffset": 6
             },
             "end": {
               "blockIdx": 4,
-              "blockId": 500621,
+              "blockId": 500631,
               "charOffset": 14
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500619,
+            "blockId": 500629,
             "charOffset": 6
           },
           "editing": -1,
@@ -1544,19 +1744,19 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 500617,
+              "blockId": 500627,
               "charOffset": 0
             },
             "end": {
               "blockIdx": 2,
-              "blockId": 500619,
+              "blockId": 500629,
               "charOffset": 6
             },
             "reversed": true
           },
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500619,
+            "blockId": 500629,
             "charOffset": 6
           },
           "editing": -1,
@@ -1587,7 +1787,7 @@
           "bounds": null,
           "anchor": {
             "blockIdx": 0,
-            "blockId": 500625,
+            "blockId": 500635,
             "charOffset": 7
           },
           "editing": 0,
@@ -1600,19 +1800,19 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 500625,
+              "blockId": 500635,
               "charOffset": 7
             },
             "end": {
               "blockIdx": 1980,
-              "blockId": 501615,
+              "blockId": 501625,
               "charOffset": 589
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 500625,
+            "blockId": 500635,
             "charOffset": 7
           },
           "editing": -1,
@@ -1624,19 +1824,19 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 500625,
+              "blockId": 500635,
               "charOffset": 7
             },
             "end": {
               "blockIdx": 1980,
-              "blockId": 501615,
+              "blockId": 501625,
               "charOffset": 589
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 500625,
+            "blockId": 500635,
             "charOffset": 7
           },
           "editing": -1,
@@ -1665,19 +1865,19 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 500625,
+              "blockId": 500635,
               "charOffset": 7
             },
             "end": {
               "blockIdx": 1980,
-              "blockId": 501615,
+              "blockId": 501625,
               "charOffset": 589
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 500625,
+            "blockId": 500635,
             "charOffset": 7
           },
           "editing": -1,
@@ -1699,43 +1899,43 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 507468,
+              "blockId": 507478,
               "charOffset": 0
             },
             "end": {
-              "blockIdx": 676,
-              "blockId": 507806,
-              "charOffset": 556
+              "blockIdx": 686,
+              "blockId": 509624,
+              "charOffset": 0
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 507468,
+            "blockId": 507478,
             "charOffset": 0
           },
           "editing": -1,
           "collapsed": false,
-          "text": "P0138: The argument and its premises. A belief asks for reasons, and our reasons in turn i",
+          "text": "P0140: The argument and its premises. A belief asks for reasons, and our reasons in turn i",
           "nodes": 33
         },
         "dragSelection": {
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 507468,
+              "blockId": 507478,
               "charOffset": 0
             },
             "end": {
               "blockIdx": 1484,
-              "blockId": 508210,
+              "blockId": 508220,
               "charOffset": 589
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 507468,
+            "blockId": 507478,
             "charOffset": 0
           },
           "editing": -1,
@@ -1755,25 +1955,25 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 507468,
+              "blockId": 507478,
               "charOffset": 0
             },
             "end": {
               "blockIdx": 3260,
-              "blockId": 509098,
+              "blockId": 509108,
               "charOffset": null
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 507468,
+            "blockId": 507478,
             "charOffset": 0
           },
           "editing": -1,
           "collapsed": false,
-          "text": "```js\nconst evidence = true;\n```\n1186\n1187\n1188\n1189\n1190\n| Claim | Reason |\n|---|---|\n| t",
-          "nodes": 36
+          "text": "| Claim | Reason |\n|---|---|\n| true | _test_ |\n1191\n1192\n1193\n1194\n1195\n$$\nx^2 + y^2\n$$\n11",
+          "nodes": 35
         },
         "cutLength": 399901,
         "restoredLength": 399901
@@ -2252,7 +2452,7 @@
       "name": "5MB live Enter paragraph split stays < 80ms and keeps DOM tiny",
       "ok": true,
       "detail": {
-        "dt": 32.10000002384186,
+        "dt": 21.5,
         "nodes": 26,
         "blocks": 155873
       }

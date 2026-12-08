@@ -77,6 +77,98 @@
     footnoteDef:/^ {0,3}\[\^([^\]\s]+)\]:[ \t]*/
   };
 
+  function normalizeRefLabel(label) {
+    return String(label || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  }
+
+  var RASTER_IMAGE_TYPE = 'png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\\.microsoft\\.icon|tiff?';
+  var DATA_IMAGE_URI = new RegExp('^data:image/(?:' + RASTER_IMAGE_TYPE + ')(?:;[^,]*)?,', 'i');
+  var BASE64_IMAGE_URI = new RegExp('^data:image/(' + RASTER_IMAGE_TYPE + ');base64,', 'i');
+  var REF_LABEL = /^ {0,3}\[((?:\\[^\r\n]|[^\[\]\\\r\n])+)\]:/;
+  var REF_BARE_URL = /[^\s<>]+/y;
+
+  function skipHorizontalSpace(line, at) {
+    while (line.charAt(at) === ' ' || line.charAt(at) === '\t') at++;
+    return at;
+  }
+
+  function parseRefDestination(line, at) {
+    var start = skipHorizontalSpace(line, at);
+    var url, end;
+    if (line.charAt(start) === '<') {
+      var closeAngle = line.indexOf('>', start + 1);
+      if (closeAngle === -1) return null;
+      url = line.slice(start + 1, closeAngle);
+      if (/[<\r\n]/.test(url)) return null;
+      end = closeAngle + 1;
+    } else {
+      REF_BARE_URL.lastIndex = start;
+      var urlMatch = REF_BARE_URL.exec(line);
+      if (!urlMatch || !/[:/#.\\]/.test(urlMatch[0])) return null;
+      url = urlMatch[0];
+      end = REF_BARE_URL.lastIndex;
+    }
+
+    var titleStart = skipHorizontalSpace(line, end);
+    var title = null;
+    if (titleStart < line.length) {
+      if (titleStart === end) return null;
+      var opening = line.charAt(titleStart);
+      if (opening !== '"' && opening !== "'" && opening !== '(') return null;
+      var closing = opening === '(' ? ')' : opening;
+      var pos = titleStart + 1;
+      while (pos < line.length && line.charAt(pos) !== closing) {
+        var ch = line.charAt(pos);
+        if (ch === '\r' || ch === '\n' || (opening === '(' && ch === '(')) return null;
+        pos += ch === '\\' ? 2 : 1;
+      }
+      if (line.charAt(pos) !== closing || skipHorizontalSpace(line, pos + 1) !== line.length) return null;
+      title = line.slice(titleStart + 1, pos)
+        .replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~])/g, '$1');
+    }
+    return { url: url, title: title };
+  }
+
+  function parseRefDefLine(li, i, line) {
+    if (!/^ {0,3}\[(?!\^)/.test(line)) return null;
+    var match = REF_LABEL.exec(line.slice(0, 512));
+    if (!match) return null;
+    var label = match[1];
+    var labelKey = normalizeRefLabel(label);
+    if (!labelKey) return null;
+
+    var at = skipHorizontalSpace(line, match[0].length);
+    var end = i + 1;
+    if (at === line.length && end < li.count) {
+      line = li.get(end++);
+      // A second definition cannot supply the first one's destination.
+      if (REF_LABEL.test(line.slice(0, 512))) return null;
+      at = 0;
+    }
+    var dest = parseRefDestination(line, at);
+    if (!dest) return null;
+
+    var url = dest.url;
+    var isDataUri = /^data:/i.test(url);
+    var image = isDataUri ? BASE64_IMAGE_URI.exec(url) : null;
+    var mime = image ? image[1].toUpperCase() : '';
+    if (mime === 'JPG') mime = 'JPEG';
+    if (mime === 'TIF') mime = 'TIFF';
+    if (mime === 'X-ICON' || mime === 'VND.MICROSOFT.ICON') mime = 'ICO';
+    return {
+      end: end,
+      label: label, labelKey: labelKey, url: url, title: dest.title,
+      isDataUri: isDataUri, isDataImg: !!image,
+      mime: mime, dataBytes: image ? Math.round((url.length - image[0].length) * 3 / 4) : 0
+    };
+  }
+
+  function scanRefDef(li, i, hardTo, line) {
+    var def = parseRefDefLine(li, i, line);
+    if (!def || def.end > hardTo) return null;
+    return { end: def.end, block: mkBlock('refdef', i, def.end, def) };
+  }
+
   /** Visual indent width of a line, expanding tabs to 4-column stops. */
   function indentOf(line) {
     var n = 0;
@@ -234,7 +326,8 @@
         break;
       }
       if (RE.quote.test(l)) { j++; continue; }
-      if (!startsNewBlock(l) && !RE.bullet.test(l) && !RE.ordered.test(l) && !RE.setext.test(l)) { j++; continue; }
+      if (!startsNewBlock(l) && !RE.bullet.test(l) && !RE.ordered.test(l) &&
+          !RE.setext.test(l) && !parseRefDefLine(li, j, l)) { j++; continue; }
       break;
     }
     if (j === i) j = i + 1;
@@ -293,7 +386,7 @@
         continue;
       }
 
-      if (!startsNewBlock(l) && !RE.setext.test(l)) { j++; continue; }
+      if (!startsNewBlock(l) && !RE.setext.test(l) && !parseRefDefLine(li, j, l)) { j++; continue; }
       break;
     }
 
@@ -315,7 +408,11 @@
 
   function scanTable(li, i, hardTo) {
     var j = i + 2;
-    while (j < hardTo && !RE.blank.test(li.get(j)) && !startsNewBlock(li.get(j))) j++;
+    while (j < hardTo) {
+      var line = li.get(j);
+      if (startsNewBlock(line) || parseRefDefLine(li, j, line)) break;
+      j++;
+    }
     return { end: j, block: mkBlock('table', i, j) };
   }
 
@@ -359,7 +456,7 @@
       }
       if (RE.atx.test(l) || RE.fence.test(l) || RE.hr.test(l) ||
           RE.quote.test(l) || RE.mathFence.test(l) || RE.html.test(l) ||
-          RE.footnoteDef.test(l)) break;
+          RE.footnoteDef.test(l) || parseRefDefLine(li, j, l)) break;
       if (indentOf(l) < 4) {
         if (RE.bullet.test(l)) break;
         // Only a list opening at 1 may interrupt a running paragraph.
@@ -411,6 +508,7 @@
       }
       if (!res && RE.quote.test(line)) res = scanQuote(li, i, hardTo);
       if (!res && (RE.bullet.test(line) || RE.ordered.test(line))) res = scanList(li, i, hardTo);
+      if (!res) res = scanRefDef(li, i, hardTo, line);
       if (!res && !RE.footnoteDef.test(line) && i + 1 < hardTo) {
         var d = li.get(i + 1);
         // A bare "---" underline is a setext heading, not a one-column table.
@@ -467,6 +565,20 @@
     return { li: li, blocks: scan(li, 0, li.count) };
   }
 
+  function collectRefDefs(li, blocks) {
+    var refs = Object.create(null);
+    for (var i = 0; i < blocks.length; i++) {
+      var b = blocks[i];
+      if (b.type === 'refdef' && refs[b.labelKey] === undefined) {
+        refs[b.labelKey] = {
+          label: b.label, url: b.url, title: b.title,
+          isDataImg: b.isDataImg, mime: b.mime, dataBytes: b.dataBytes
+        };
+      }
+    }
+    return refs;
+  }
+
   /**
    * Cooperative lex that yields to the event loop every chunkLines lines, so the
    * UI keeps painting and stays responsive even on tens of megabytes.
@@ -505,6 +617,7 @@
     for (var k = 0; k < bs.length; k++) {
       var b = bs[k];
       b.raw = sub.sliceLines(b.start, b.end);
+      var lineCount = b.end - b.start;
       b.start = line;
       if (b.items) {
         for (var itemIndex = 0; itemIndex < b.items.length; itemIndex++) {
@@ -512,12 +625,10 @@
           b.items[itemIndex].end += line;
         }
       }
-      var n = 0;
-      for (var q = 0; q < b.raw.length; q++) { if (b.raw.charCodeAt(q) === 10) n++; }
-      b.end = line + Math.max(n, 1);
+      b.end = line + lineCount;
       line = b.end;
     }
-    if (bs.length && hadNL && !/\n$/.test(bs[bs.length - 1].raw)) bs[bs.length - 1].raw += '\n';
+    if (bs.length && hadNL) bs[bs.length - 1].raw += '\n';
     return bs;
   }
 
@@ -586,6 +697,9 @@
 
   MF.LineIndex = LineIndex;
   MF.lex = lex;
+  MF.normalizeRefLabel = normalizeRefLabel;
+  MF.collectRefDefs = collectRefDefs;
+  MF.isDataImageUrl = function (url) { return DATA_IMAGE_URI.test(url); };
   MF.lexChunked = lexChunked;
   MF.relex = relex;
   MF.expandBlankBlocks = expandBlankBlocks;

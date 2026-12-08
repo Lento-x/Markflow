@@ -239,6 +239,43 @@
            esc(raw.replace(/^---\s*\n?/, '').replace(/\n?---\s*$/, '')) + '</pre></details>';
   }
 
+  function dataSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function renderRefDef(li, b, opts) {
+    if (opts && (opts.forExport || opts.forClipboard)) return '';
+
+    var label = '<span class="mf-refdef-label">[' + esc(b.label) + ']</span>';
+    var url = esc(inline.resolveUrl(b.url, opts));
+    if (!b.isDataImg) {
+      var title = b.title == null ? '' : '<span class="mf-refdef-title">' + esc(b.title) + '</span>';
+      return '<div class="mf-refdef mf-refdef-link" contenteditable="false">' + label +
+             '<a class="mf-link mf-refdef-url" href="' + url + '" target="_blank" rel="noopener noreferrer">' +
+             esc(b.url) + '</a>' + title + '</div>';
+    }
+
+    var codeLimit = 600;
+    var sourceLength = MF.blockCharLen(li, b);
+    var start = li.lineStart(b.start);
+    var prefix = b.raw == null
+      ? li.text.slice(start, start + Math.min(sourceLength, codeLimit))
+      : b.raw.slice(0, codeLimit);
+    var notice = sourceLength > codeLimit
+      ? '<p class="mf-refdef-truncated">仅显示源码的前 600 个字符，图片共 ' + dataSize(b.dataBytes) +
+        '。点击「编辑源码」查看完整内容。</p>' : '';
+    return '<details class="mf-refdef mf-refdef-data" contenteditable="false">' +
+           '<summary><img class="mf-refdef-thumb" src="' + url + '" alt="">' + label +
+           '<span class="mf-refdef-meta">内嵌图片 · ' + esc(b.mime) + ' · ' + dataSize(b.dataBytes) + '</span>' +
+           '<span class="mf-refdef-snippet">' + esc(b.url.slice(0, 72)) + (b.url.length > 72 ? '…' : '') + '</span>' +
+           '</summary><div class="mf-refdef-body">' +
+           '<img class="mf-refdef-preview" src="' + url + '" alt="' + esc(b.label) + '">' +
+           '<pre class="mf-refdef-code">' + esc(prefix) + '</pre>' + notice +
+           '<button type="button" class="mf-refdef-edit" data-refdef-edit="1">编辑源码</button></div></details>';
+  }
+
   /* ------------------------------- headings ----------------------------- */
 
   function headingText(li, b) {
@@ -284,6 +321,7 @@
         return '<p class="mf-p">' + inline.render(text, opts) + '</p>';
       }
       case 'code':        return renderCode(li, b, opts);
+      case 'refdef':      return renderRefDef(li, b, opts);
       case 'quote':       return renderQuote(li, b, opts, depth);
       case 'list':        return renderList(li, b, opts, depth);
       case 'table':       return renderTable(li, b, opts);
@@ -327,13 +365,14 @@
   function plainLines(lines, opts, depth, separator) {
     if (depth > MAX_DEPTH) return lines.join('\n');
     var sub = new MF.LineIndex(lines.join('\n'));
-    return MF.scan(sub, 0, sub.count).filter(function (b) { return b.type !== 'blank'; })
+    return MF.scan(sub, 0, sub.count).filter(function (b) { return b.type !== 'blank' && b.type !== 'refdef'; })
       .map(function (b) { return plainBlock(sub, b, opts, depth); }).join(separator);
   }
 
   function plainBlock(li, b, opts, depth) {
     switch (b.type) {
       case 'blank': return '';
+      case 'refdef': return '';
       case 'hr': return '---';
       case 'code': return codeBody(li, b);
       case 'math': return mathBody(li, b);
@@ -372,15 +411,19 @@
   }
 
   function blockToPlainText(li, b, opts) {
-    return plainBlock(li, b, opts && opts.katex ? Object.assign({}, opts, { katex: false }) : (opts || {}), 0);
+    return plainBlock(li, b, Object.assign({}, opts, { katex: false, forPlainText: true }), 0);
   }
 
   /** Render a whole document - used only for export/print, never for the live view. */
   function renderDocument(li, blocks, opts) {
+    opts = Object.assign({}, opts);
+    if (opts.forExport === undefined) opts.forExport = true;
+    if (opts.refs === undefined) opts.refs = MF.collectRefDefs(li, blocks);
     var out = [];
     for (var i = 0; i < blocks.length; i++) {
       if (blocks[i].type === 'blank') continue;
-      out.push(renderBlock(li, blocks[i], opts, 0));
+      var html = renderBlock(li, blocks[i], opts, 0);
+      if (html) out.push(html);
     }
     return out.join('\n');
   }

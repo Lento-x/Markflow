@@ -239,6 +239,180 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   ok('baseUrl resolves relative img',
      I.render('![a](img/p.png)', { baseUrl: 'file:///D:/docs/' }).includes('file:///D:/docs/img/p.png'));
 
+  /* ============ Reference definitions and inline references ============ */
+  const dataPayload = 'ABCD'.repeat(550);
+  const dataImage = 'data:IMAGE/PNG;base64,' + dataPayload;
+  const referenceSource = [
+    'Read [**the *guide* here**][ Read \t ME ] ![][SNAP] [Read   ME][] ![snap] [Read ME].',
+    '   [Read \t Me]: <./guide> "A \\"title\\""  ',
+    '[snap]: \t',
+    "  <" + dataImage + "> 'Image title'",
+    '[read me]: /duplicate (Later)',
+    'After [^n].',
+    '[^n]: ./footnote.md',
+    '[__proto__]: //example.test/a',
+    '[constructor]: #mark',
+    ''
+  ].join('\r\n');
+  const refDoc = MF.lex(referenceSource);
+  const refBlocks = refDoc.blocks.filter(b => b.type === 'refdef');
+  const refDefs = MF.collectRefDefs(refDoc.li, refDoc.blocks);
+  const refOpts = { refs: refDefs, baseUrl: 'file:///D:/docs/' };
+  const [refGuide, refImage, refDuplicate] = refBlocks;
+  eq('reference definition block partition', refDoc.blocks.map(b => b.type).join(' '),
+    'paragraph refdef refdef refdef paragraph paragraph refdef refdef blank');
+  eq('reference blocks preserve CRLF before caching', refDoc.blocks.map(b => MF.blockText(refDoc.li, b)).join(''), referenceSource);
+  eq('reference blocks preserve CRLF after raw materialization', refDoc.blocks.map(b => MF.blockRaw(refDoc.li, b)).join(''), referenceSource);
+  eq('reference definition keeps exact label', refGuide.label, 'Read \t Me');
+  eq('reference definition normalizes its key', refGuide.labelKey, 'read me');
+  eq('angle destination need not look like a bare URL', refGuide.url, './guide');
+  eq('escaped quotes inside title', refGuide.title, 'A "title"');
+  eq('parenthesized title', refDuplicate.title, 'Later');
+  eq('single-quoted title', refImage.title, 'Image title');
+  eq('two-line definition spans both lines', refImage.end - refImage.start, 2);
+  ok('data image metadata', refImage.isDataUri && refImage.isDataImg &&
+    refImage.mime === 'PNG' && refImage.dataBytes === Math.round(dataPayload.length * 3 / 4));
+  ok('normal link has no data metadata', !refGuide.isDataUri && !refGuide.isDataImg &&
+    refGuide.mime === '' && refGuide.dataBytes === 0);
+  eq('label normalization collapses whitespace', MF.normalizeRefLabel('  Two \t\n Words '), 'two words');
+  eq('definition map has no prototype', Object.getPrototypeOf(refDefs), null);
+  eq('first reference definition wins', refDefs['read me'].url, refGuide.url);
+  eq('prototype names can be valid reference labels', refDefs.__proto__.url, '//example.test/a');
+  eq('constructor reference resolves through own key', refDefs.constructor.url, '#mark');
+  eq('footnote definitions do not enter the map', refDefs['^n'], undefined);
+  const twoLineRaw = MF.blockRaw(refDoc.li, refImage);
+  const relexedRef = MF.relex(twoLineRaw, 10)[0];
+  eq('two-line relex keeps source bytes', relexedRef.raw, twoLineRaw);
+  eq('two-line relex keeps the end line', relexedRef.end, 12);
+  const chunkedRefs = await MF.lexChunked(referenceSource, null, 1);
+  eq('chunked reference lex keeps block boundaries', chunkedRefs.blocks.map(b => b.type + ':' + b.end).join(' '),
+    refDoc.blocks.map(b => b.type + ':' + b.end).join(' '));
+
+  for (const bad of [
+    '[x]: photo.png trailing words',
+    '[x]: photo.png "title" extra',
+    '[x]: photo.png "unterminated',
+    '[x]: photo.png (unterminated',
+    '[x]: <photo.png>"no separating space"',
+    '[x]: <photo<name.png>',
+    '[x]: <photo\nname.png>',
+    '[x]: not-a-path',
+    '[x]:\n\n./too-far',
+    '[x]:\n[y]: /next',
+    '    [x]: /code',
+    '\t[x]: /code',
+    '[ ]: /blank-label',
+    '[' + 'x'.repeat(510) + ']: /past-lookahead'
+  ]) {
+    ok('malformed definition stays in existing block grammar: ' + bad.slice(0, 65),
+      !MF.lex(bad).blocks.some(b => b.type === 'refdef' && b.start === 0));
+  }
+  eq('definition marker ending at character 512 is accepted',
+    MF.lex('[' + 'x'.repeat(509) + ']: /path').blocks[0].type, 'refdef');
+  eq('angle URL permits an extensionless destination', MF.lex('[x]: <name>').blocks[0].url, 'name');
+  eq('Windows-style relative path is recognized', MF.lex('[x]: assets\\icon').blocks[0].url, 'assets\\icon');
+  eq('malformed definition does not interrupt a paragraph',
+    MF.lex('before\n[x]: /path "title" extra\nafter').blocks.length, 1);
+  for (const preceding of ['> quote', '- list item', '| h |\n|---|\n| cell |']) {
+    eq('definition interrupts unindented continuation after ' + preceding.split('\n')[0],
+      MF.lex(preceding + '\n[x]: /path').blocks[1].type, 'refdef');
+  }
+  eq('fenced code does not contribute definitions',
+    Object.keys(MF.collectRefDefs(null, MF.lex(F + '\n[x]: /path\n' + F).blocks)).length, 0);
+
+  const referenceHtml = MF.renderBlock(refDoc.li, refDoc.blocks[0], refOpts);
+  ok('full reference preserves exact label and renders nested formatting',
+    referenceHtml.includes('href="file:///D:/docs/guide"') &&
+    referenceHtml.includes('title="A &quot;title&quot;" data-mf-ref=" Read \t ME " data-mf-ref-style="full"') &&
+    referenceHtml.includes('<strong>the <em>guide</em> here</strong>'), referenceHtml.slice(0, 185));
+  ok('full reference image keeps empty alt and optional title',
+    referenceHtml.includes('alt="" title="Image title" data-mf-ref="SNAP" data-mf-ref-style="full"'));
+  ok('collapsed and shortcut references preserve source styles',
+    referenceHtml.includes('data-mf-ref="Read   ME" data-mf-ref-style="collapsed"') &&
+    referenceHtml.includes('data-mf-ref="Read ME" data-mf-ref-style="shortcut"') &&
+    I.render('![snap][]', refOpts).includes('data-mf-ref="snap" data-mf-ref-style="collapsed"'));
+  ok('both referenced data images load without lazy loading', !referenceHtml.includes('loading='));
+  ok('inline data image loads without lazy loading',
+    I.render('![alt](' + dataImage + ')').startsWith('<img class="mf-img" src="data:'));
+  ok('ordinary referenced image uses lazy and async',
+    I.render('![alt][Read ME]', refOpts).includes('loading="lazy" decoding="async"'));
+  ok('inline image and link take precedence over shortcut references',
+    I.render('![snap](other.png) [snap](another.md)', refOpts).includes('href="file:///D:/docs/another.md"') &&
+    !I.render('![snap](other.png) [snap](another.md)', refOpts).includes('data-mf-ref='));
+  ok('footnote references still render as footnotes', I.render('[^n]', refOpts).includes('class="mf-fnref"'));
+  for (const literal of ['[Read ME][missing]', '![Read ME][missing]', '[unknown][^n]', '![unknown][]', '[unknown]']) {
+    eq('unresolved reference stays literal: ' + literal, I.render(literal, refOpts), literal);
+  }
+  eq('unresolved reference suppresses formatting inside its bracket pairs',
+    I.render('[*unknown*][**missing**]', refOpts), '[*unknown*][**missing**]');
+  eq('inherited names in a caller map do not resolve', I.render('[toString]', { refs: {} }), '[toString]');
+  eq('data-looking angle text stays literal',
+    I.render('<data:image/png;base64,AAAA>'), '&lt;data:image/png;base64,AAAA&gt;');
+  for (const mime of ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'x-icon', 'vnd.microsoft.icon', 'tif', 'tiff']) {
+    const url = 'data:image/' + mime + ';base64,AAAA';
+    ok('raster MIME accepted consistently: ' + mime,
+      I.safeUrl(url) === url && I.sanitizeAttrs('<img src="' + url + '">').includes(url) &&
+      MF.lex('[x]: ' + url).blocks[0].isDataImg);
+  }
+  const nonBase64Image = 'data:image/png,%00';
+  const nonBase64Def = MF.lex('[encoded]: ' + nonBase64Image).blocks[0];
+  ok('only Base64 images get Base64 metadata', nonBase64Def.isDataUri && !nonBase64Def.isDataImg &&
+    nonBase64Def.dataBytes === 0 && I.safeUrl(nonBase64Image) === nonBase64Image);
+  for (const url of ['javascript:alert(1)', 'vbscript:alert(1)', 'data:image/svg+xml;base64,AAAA',
+    'data:image/png-extra;base64,AAAA', 'data:text/html;base64,AAAA']) {
+    const badDoc = MF.lex('[unsafe]: ' + url);
+    const badDef = badDoc.blocks[0];
+    const badOpts = { refs: MF.collectRefDefs(badDoc.li, badDoc.blocks) };
+    ok('unsafe definition destination is neutralized: ' + url,
+      !badDef.isDataImg && I.safeUrl(url) === '#' && I.sanitizeAttrs('<img src="' + url + '">') === '<img src="#">' &&
+      I.render('[x][unsafe] ![x][unsafe]', badOpts).includes('href="#"') &&
+      I.render('![x][unsafe]', badOpts).includes('src="#"') &&
+      MF.renderBlock(badDoc.li, badDef, {}).includes('href="#"'));
+  }
+  eq('named character references cannot hide an unsafe scheme',
+    I.sanitizeAttrs('<a href="java&Tab;script&colon;alert(1)">'), '<a href="#">');
+
+  const dataCard = MF.renderBlock(refDoc.li, refImage, refOpts);
+  ok('data definition is closed by default and includes thumbnail and preview',
+    /^<details class="mf-refdef mf-refdef-data"[^>]*><summary>/.test(dataCard) &&
+    !/^<details[^>]*\sopen(?:[=>\s])/.test(dataCard) && dataCard.includes('class="mf-refdef-thumb"') &&
+    dataCard.includes('class="mf-refdef-body"') && dataCard.includes('class="mf-refdef-preview"'));
+  ok('data definition shows Chinese metadata and a rounded size',
+    dataCard.includes('[snap]</span>') && dataCard.includes('内嵌图片 · PNG · 1.6 KB'));
+  eq('data definition summary snippet is bounded',
+    /class="mf-refdef-snippet">([^<]*)</.exec(dataCard)?.[1], dataImage.slice(0, 72) + '…');
+  eq('data definition code preview is bounded',
+    /class="mf-refdef-code">([\s\S]*?)<\/pre>/.exec(dataCard)?.[1], MF.escapeHtml(twoLineRaw.slice(0, 600)));
+  ok('truncated data definition explains how to view full source',
+    dataCard.includes('仅显示源码的前 600 个字符') && dataCard.includes('data-refdef-edit="1">编辑源码'));
+  const smallImage = MF.lex('[icon]: data:image/x-icon;base64,AAAA');
+  const smallCard = MF.renderBlock(smallImage.li, smallImage.blocks[0], {});
+  ok('short definition shows bytes and the entire source without caching raw',
+    smallCard.includes('ICO · 3 B') && smallCard.includes(MF.escapeHtml(smallImage.li.text) + '</pre>') &&
+    !smallCard.includes('mf-refdef-truncated') && smallImage.blocks[0].raw === null);
+  ok('large definition formats size in megabytes',
+    MF.renderBlock(smallImage.li, { ...smallImage.blocks[0], dataBytes: 1572864 }, {}).includes('1.5 MB'));
+  ok('normal definition shows a safe link and its title',
+    /class="mf-refdef mf-refdef-link"[\s\S]*class="mf-link mf-refdef-url" href="file:\/\/\/D:\/docs\/guide"[\s\S]*A &quot;title&quot;/.test(
+      MF.renderBlock(refDoc.li, refGuide, refOpts)));
+  for (const block of [refImage, refGuide]) {
+    eq('definitions are hidden in export: ' + block.label, MF.renderBlock(refDoc.li, block, { forExport: true }), '');
+    eq('definitions are hidden in HTML clipboard: ' + block.label, MF.renderBlock(refDoc.li, block, clipOpts), '');
+    eq('definitions are empty in plain text: ' + block.label, MF.blockToPlainText(refDoc.li, block, refOpts), '');
+  }
+  eq('inline references expose only visible text and alt on clipboard',
+    MF.blockToPlainText(refDoc.li, refDoc.blocks[0], refOpts), 'Read the guide here  Read   ME snap Read ME.');
+  const referenceClip = MF.renderBlock(refDoc.li, refDoc.blocks[0], { ...refOpts, forClipboard: true });
+  ok('clipboard HTML resolves reference images without editor metadata',
+    referenceClip.includes(dataImage) && !referenceClip.includes('data-mf-ref'));
+  const exportedRefs = MF.renderDocument(refDoc.li, refDoc.blocks);
+  ok('document export collects references and hides definition cards by default',
+    exportedRefs.includes('src="' + dataImage + '"') && exportedRefs.includes('href="./guide"') &&
+    !exportedRefs.includes('mf-refdef') && !exportedRefs.includes('/duplicate'));
+  ok('renderDocument honors an explicit reference map and live-view flag',
+    MF.renderDocument(refDoc.li, refDoc.blocks, { refs: {}, forExport: false }).includes('mf-refdef-data') &&
+    MF.renderDocument(refDoc.li, refDoc.blocks, { refs: {} }).includes('![][SNAP]'));
+
   /* ============ 6. Highlighter ============ */
   const H = MF.highlight;
   ok('js keyword', H('const a = 1;', 'js').includes('t-k'));
@@ -256,6 +430,11 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   eq('plaintext never coloured', H('const x = 1;', 'text'), 'const x = 1;');
   ok('unknown lang falls back', H('if (x) return 1;', 'cobol').includes('t-k'));
   eq('oversize code skips highlighting', H('a'.repeat(200001), 'js'), 'a'.repeat(200001));
+  const largeSourcePayload = 'A1b2'.repeat(50000);
+  const sourceDataRow = MF.highlightSource('[image]: <data:image/png;base64,' + largeSourcePayload + '>');
+  ok('large Base64 source keeps the definition label and one escaped payload span',
+    sourceDataRow.includes('<span class="cm-def">[image]:</span>') &&
+    sourceDataRow.endsWith('<span class="cm-string">' + largeSourcePayload + '&gt;</span>'));
   ok('highlight output is well-formed spans',
      (H('const a = "x"; // c', 'js').match(/<span/g) || []).length ===
      (H('const a = "x"; // c', 'js').match(/<\/span>/g) || []).length);
@@ -616,6 +795,42 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   eq('serializer preserves valid custom bold delimiters after stripping zero-width spaces',
     MF.viewToMarkdown({ childNodes: [makeInlineP([makeInlineEl('STRONG', 'XXX', { 'data-mf-open': '\u200b__', 'data-mf-close': '__\u200b' })])] }, { hadNewline: true }),
     '__XXX__\n');
+
+  const makeRefNode = (tag, text, label, style, extra = {}) => makeInlineEl(tag, text, {
+    'data-mf-ref': label,
+    'data-mf-ref-style': style,
+    [tag === 'IMG' ? 'src' : 'href']: dataImage,
+    title: 'Resolved title',
+    ...extra
+  });
+  const boldRef = makeRefNode('A', 'details', ' Read \t ME ', 'full');
+  boldRef.childNodes = [makeInlineEl('STRONG', 'details')];
+  const refMarkdown = MF.viewToMarkdown({ childNodes: [makeInlineP([
+    boldRef,
+    { nodeType: 3, nodeValue: ' ' },
+    makeRefNode('IMG', '', 'SNAP', 'full', { alt: '' }),
+    { nodeType: 3, nodeValue: ' ' },
+    makeRefNode('IMG', '', 'sNaP', 'collapsed', { alt: 'sNaP' }),
+    { nodeType: 3, nodeValue: ' ' },
+    makeRefNode('IMG', '', 'snap', 'shortcut', { alt: 'snap' }),
+    { nodeType: 3, nodeValue: ' ' },
+    makeRefNode('A', 'Read ME', 'Read ME', 'collapsed'),
+    { nodeType: 3, nodeValue: ' ' },
+    makeRefNode('A', 'Read ME', 'Read ME', 'shortcut')
+  ])] }, { hadNewline: false });
+  eq('serializer writes all reference styles without resolved data or title', refMarkdown,
+    '[**details**][ Read \t ME ] ![][SNAP] ![sNaP][] ![snap] [Read ME][] [Read ME]');
+  const serializeInline = node => MF.viewToMarkdown({ childNodes: [node] }, { hadNewline: false });
+  eq('serializer preserves original markup in a collapsed label',
+    serializeInline(makeRefNode('A', 'text', '__text__', 'collapsed')), '[__text__][]');
+  eq('serializer re-escapes brackets in full reference text',
+    serializeInline(makeRefNode('A', 'a]b', 'snap', 'full')), '[a\\]b][snap]');
+  eq('serializer re-escapes brackets in full reference alt',
+    serializeInline(makeRefNode('IMG', '', 'snap', 'full', { alt: 'a]b' })), '![a\\]b][snap]');
+  eq('serializer honors anchor editor delimiters when a reference is explicitly opened',
+    serializeInline(makeRefNode('A', 'details', 'snap', 'full', {
+      'data-mf-open': '[', 'data-mf-sep': '](', 'data-mf-close': ')', 'data-mf-url': './edited.md', title: null
+    })), '[details](./edited.md)');
 
   /* ============ 7k. Inline-run grouping in blockquote/list/fragment & nested bold dedup ============ */
   const makeDelimSpan = (role, txt) => ({
