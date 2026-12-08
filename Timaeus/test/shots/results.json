@@ -1,5 +1,5 @@
 {
-  "pass": 144,
+  "pass": 160,
   "fail": 0,
   "results": [
     {
@@ -111,7 +111,7 @@
         "edit": true,
         "exported": true,
         "refHistory": true,
-        "sourceMs": 87,
+        "sourceMs": 86,
         "compactSource": true
       }
     },
@@ -136,7 +136,7 @@
         "edit": true,
         "exported": true,
         "refHistory": true,
-        "sourceMs": 87,
+        "sourceMs": 86,
         "compactSource": true
       }
     },
@@ -161,7 +161,7 @@
         "edit": true,
         "exported": true,
         "refHistory": true,
-        "sourceMs": 87,
+        "sourceMs": 86,
         "compactSource": true
       }
     },
@@ -186,7 +186,7 @@
         "edit": true,
         "exported": true,
         "refHistory": true,
-        "sourceMs": 87,
+        "sourceMs": 86,
         "compactSource": true
       }
     },
@@ -211,7 +211,7 @@
         "edit": true,
         "exported": true,
         "refHistory": true,
-        "sourceMs": 87,
+        "sourceMs": 86,
         "compactSource": true
       }
     },
@@ -236,7 +236,7 @@
         "edit": true,
         "exported": true,
         "refHistory": true,
-        "sourceMs": 87,
+        "sourceMs": 86,
         "compactSource": true
       }
     },
@@ -261,7 +261,7 @@
         "edit": true,
         "exported": true,
         "refHistory": true,
-        "sourceMs": 87,
+        "sourceMs": 86,
         "compactSource": true
       }
     },
@@ -286,7 +286,7 @@
         "edit": true,
         "exported": true,
         "refHistory": true,
-        "sourceMs": 87,
+        "sourceMs": 86,
         "compactSource": true
       }
     },
@@ -298,7 +298,7 @@
         "blocks": 31175,
         "nodes": 28,
         "roundTrip": true,
-        "openMs": 35
+        "openMs": 29
       }
     },
     {
@@ -313,7 +313,7 @@
       "name": "1MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 35
+        "openMs": 29
       }
     },
     {
@@ -322,7 +322,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 38,
+        "scrollMs": 44,
         "pct": 100
       }
     },
@@ -334,7 +334,7 @@
         "blocks": 155871,
         "nodes": 28,
         "roundTrip": true,
-        "openMs": 147
+        "openMs": 161
       }
     },
     {
@@ -349,7 +349,7 @@
       "name": "5MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 147
+        "openMs": 161
       }
     },
     {
@@ -358,7 +358,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 33,
+        "scrollMs": 38,
         "pct": 100
       }
     },
@@ -370,7 +370,7 @@
         "blocks": 311741,
         "nodes": 28,
         "roundTrip": true,
-        "openMs": 291
+        "openMs": 299
       }
     },
     {
@@ -385,7 +385,7 @@
       "name": "10MB open < 6000ms",
       "ok": true,
       "detail": {
-        "openMs": 291
+        "openMs": 299
       }
     },
     {
@@ -394,7 +394,7 @@
       "detail": {
         "midNodes": 36,
         "endNodes": 16,
-        "scrollMs": 39,
+        "scrollMs": 36,
         "pct": 100
       }
     },
@@ -895,7 +895,7 @@
       }
     },
     {
-      "name": "native undo/redo works during an uncommitted rich edit",
+      "name": "undo/redo works during an uncommitted rich edit",
       "ok": true,
       "detail": {
         "bold": true,
@@ -1566,8 +1566,8 @@
       "name": "CLI argument parser collects multiple Markdown files and deduplicates",
       "ok": true,
       "detail": [
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-lEo0q3\\alpha.md",
-        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-lEo0q3\\beta.md"
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-z8m9Gw\\alpha.md",
+        "C:\\Users\\29408\\AppData\\Local\\Temp\\markflow-multiwin-z8m9Gw\\beta.md"
       ]
     },
     {
@@ -1629,6 +1629,991 @@
       }
     },
     {
+      "name": "加粗文本 native menu IPC uses the same rich history",
+      "ok": true,
+      "detail": {
+        "menuUndo": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": false,
+          "text": "前置文本**加粗文本*后续",
+          "formatted": null,
+          "marker": null
+        },
+        "menuRedo": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "前置文本**加粗文本后续",
+          "formatted": null,
+          "marker": null
+        }
+      }
+    },
+    {
+      "name": "Windows Ctrl+Y redoes both rich delimiter edits",
+      "ok": true,
+      "detail": {
+        "ctrlYFirst": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": false,
+          "text": "前置文本**加粗文本*后续",
+          "formatted": null,
+          "marker": null
+        },
+        "ctrlYSecond": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "前置文本**加粗文本后续",
+          "formatted": null,
+          "marker": null
+        }
+      }
+    },
+    {
+      "name": "rich history restores the close ** delimiter, style, caret and saved state",
+      "ok": true,
+      "detail": {
+        "initial": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": true,
+          "text": "前置文本加粗文本后续",
+          "formatted": "加粗文本",
+          "marker": {
+            "role": "close",
+            "text": "**",
+            "offset": 2,
+            "visible": true
+          }
+        },
+        "deleted": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本**加粗文本*后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本**加粗文本后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "undone": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": false,
+            "text": "前置文本**加粗文本*后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": false,
+            "changed": false,
+            "undoDisabled": true,
+            "redoDisabled": false,
+            "text": "前置文本加粗文本后续",
+            "formatted": "加粗文本",
+            "marker": {
+              "role": "close",
+              "text": "**",
+              "offset": 2,
+              "visible": true
+            }
+          }
+        ],
+        "clean": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": false,
+          "text": "前置文本加粗文本后续",
+          "formatted": "加粗文本",
+          "marker": {
+            "role": "close",
+            "text": "**",
+            "offset": 2,
+            "visible": true
+          }
+        },
+        "redone": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": false,
+            "text": "前置文本**加粗文本*后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本**加粗文本后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "serialized": "前置文本**加粗文本**后续\n"
+      }
+    },
+    {
+      "name": "rich history restores the open ** delimiter, style, caret and saved state",
+      "ok": true,
+      "detail": {
+        "initial": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": true,
+          "text": "前置文本开头加粗后续",
+          "formatted": "开头加粗",
+          "marker": {
+            "role": "open",
+            "text": "**",
+            "offset": 2,
+            "visible": true
+          }
+        },
+        "deleted": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本*开头加粗**后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本开头加粗**后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "undone": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": false,
+            "text": "前置文本*开头加粗**后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": false,
+            "changed": false,
+            "undoDisabled": true,
+            "redoDisabled": false,
+            "text": "前置文本开头加粗后续",
+            "formatted": "开头加粗",
+            "marker": {
+              "role": "open",
+              "text": "**",
+              "offset": 2,
+              "visible": true
+            }
+          }
+        ],
+        "clean": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": false,
+          "text": "前置文本开头加粗后续",
+          "formatted": "开头加粗",
+          "marker": {
+            "role": "open",
+            "text": "**",
+            "offset": 2,
+            "visible": true
+          }
+        },
+        "redone": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": false,
+            "text": "前置文本*开头加粗**后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本开头加粗**后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "serialized": "前置文本**开头加粗**后续\n"
+      }
+    },
+    {
+      "name": "rich history restores the close * delimiter, style, caret and saved state",
+      "ok": true,
+      "detail": {
+        "initial": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": true,
+          "text": "前置文本text后续",
+          "formatted": "text",
+          "marker": {
+            "role": "close",
+            "text": "*",
+            "offset": 1,
+            "visible": true
+          }
+        },
+        "deleted": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本*text后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "undone": [
+          {
+            "editing": 0,
+            "dirty": false,
+            "changed": false,
+            "undoDisabled": true,
+            "redoDisabled": false,
+            "text": "前置文本text后续",
+            "formatted": "text",
+            "marker": {
+              "role": "close",
+              "text": "*",
+              "offset": 1,
+              "visible": true
+            }
+          }
+        ],
+        "clean": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": false,
+          "text": "前置文本text后续",
+          "formatted": "text",
+          "marker": {
+            "role": "close",
+            "text": "*",
+            "offset": 1,
+            "visible": true
+          }
+        },
+        "redone": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本*text后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "serialized": "前置文本*text*后续\n"
+      }
+    },
+    {
+      "name": "rich history restores the close ~~ delimiter, style, caret and saved state",
+      "ok": true,
+      "detail": {
+        "initial": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": true,
+          "text": "前置文本text后续",
+          "formatted": "text",
+          "marker": {
+            "role": "close",
+            "text": "~~",
+            "offset": 2,
+            "visible": true
+          }
+        },
+        "deleted": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本~~text~后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本~~text后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "undone": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": false,
+            "text": "前置文本~~text~后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": false,
+            "changed": false,
+            "undoDisabled": true,
+            "redoDisabled": false,
+            "text": "前置文本text后续",
+            "formatted": "text",
+            "marker": {
+              "role": "close",
+              "text": "~~",
+              "offset": 2,
+              "visible": true
+            }
+          }
+        ],
+        "clean": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": false,
+          "text": "前置文本text后续",
+          "formatted": "text",
+          "marker": {
+            "role": "close",
+            "text": "~~",
+            "offset": 2,
+            "visible": true
+          }
+        },
+        "redone": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": false,
+            "text": "前置文本~~text~后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本~~text后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "serialized": "前置文本~~text~~后续\n"
+      }
+    },
+    {
+      "name": "rich history restores the close == delimiter, style, caret and saved state",
+      "ok": true,
+      "detail": {
+        "initial": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": true,
+          "text": "前置文本text后续",
+          "formatted": "text",
+          "marker": {
+            "role": "close",
+            "text": "==",
+            "offset": 2,
+            "visible": true
+          }
+        },
+        "deleted": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本==text=后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本==text后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "undone": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": false,
+            "text": "前置文本==text=后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": false,
+            "changed": false,
+            "undoDisabled": true,
+            "redoDisabled": false,
+            "text": "前置文本text后续",
+            "formatted": "text",
+            "marker": {
+              "role": "close",
+              "text": "==",
+              "offset": 2,
+              "visible": true
+            }
+          }
+        ],
+        "clean": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": false,
+          "text": "前置文本text后续",
+          "formatted": "text",
+          "marker": {
+            "role": "close",
+            "text": "==",
+            "offset": 2,
+            "visible": true
+          }
+        },
+        "redone": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": false,
+            "text": "前置文本==text=后续",
+            "formatted": null,
+            "marker": null
+          },
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本==text后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "serialized": "前置文本==text==后续\n"
+      }
+    },
+    {
+      "name": "rich history restores the close ` delimiter, style, caret and saved state",
+      "ok": true,
+      "detail": {
+        "initial": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": true,
+          "text": "前置文本text后续",
+          "formatted": "text",
+          "marker": {
+            "role": "close",
+            "text": "`",
+            "offset": 1,
+            "visible": true
+          }
+        },
+        "deleted": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本`text后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "undone": [
+          {
+            "editing": 0,
+            "dirty": false,
+            "changed": false,
+            "undoDisabled": true,
+            "redoDisabled": false,
+            "text": "前置文本text后续",
+            "formatted": "text",
+            "marker": {
+              "role": "close",
+              "text": "`",
+              "offset": 1,
+              "visible": true
+            }
+          }
+        ],
+        "clean": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": false,
+          "text": "前置文本text后续",
+          "formatted": "text",
+          "marker": {
+            "role": "close",
+            "text": "`",
+            "offset": 1,
+            "visible": true
+          }
+        },
+        "redone": [
+          {
+            "editing": 0,
+            "dirty": true,
+            "changed": true,
+            "undoDisabled": false,
+            "redoDisabled": true,
+            "text": "前置文本`text后续",
+            "formatted": null,
+            "marker": null
+          }
+        ],
+        "serialized": "前置文本`text`后续\n"
+      }
+    },
+    {
+      "name": "live bold trigger has a separate literal Markdown undo step",
+      "ok": true,
+      "detail": {
+        "liveFormatted": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "起始实时加粗",
+          "formatted": "实时加粗",
+          "marker": null
+        },
+        "liveLiteral": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": false,
+          "text": "起始**实时加粗**",
+          "formatted": null,
+          "marker": null
+        },
+        "liveRedone": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "起始实时加粗",
+          "formatted": "实时加粗",
+          "marker": null
+        }
+      }
+    },
+    {
+      "name": "rich history restores a backward selection spanning split text nodes",
+      "ok": true,
+      "detail": {
+        "rangeBold": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "abcdef",
+          "formatted": "bcd",
+          "marker": null
+        },
+        "rangeUndo": {
+          "selected": "bcd",
+          "anchor": 4,
+          "focus": 1,
+          "sameNode": true,
+          "dirty": false
+        },
+        "rangeRedo": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "abcdef",
+          "formatted": "bcd",
+          "marker": null
+        }
+      }
+    },
+    {
+      "name": "rich history keeps custom inline delimiter attributes",
+      "ok": true,
+      "detail": {
+        "body": "自定义",
+        "open": "__",
+        "close": "__"
+      }
+    },
+    {
+      "name": "rich IME composition is one undo step between ordinary input",
+      "ok": true,
+      "detail": {
+        "imeTyped": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "a数据b",
+          "formatted": "a数据b​",
+          "marker": null
+        },
+        "imeUndoTyping": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": false,
+          "text": "a数据",
+          "formatted": "a数据",
+          "marker": null
+        },
+        "imeUndoCommit": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": false,
+          "text": "a",
+          "formatted": "a",
+          "marker": null
+        },
+        "imeRedoCommit": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": false,
+          "text": "a数据",
+          "formatted": "a数据",
+          "marker": null
+        }
+      }
+    },
+    {
+      "name": "beforeinput undo and redo restore literal heading prefixes and their formatted blocks",
+      "ok": true,
+      "detail": {
+        "headingFormatted": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "",
+          "formatted": "​",
+          "marker": null
+        },
+        "headingLiteral": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": false,
+          "text": "# ",
+          "formatted": null,
+          "marker": null
+        },
+        "headingRedone": {
+          "editing": 0,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "",
+          "formatted": "​",
+          "marker": null
+        },
+        "caughtUndo": true,
+        "caughtRedo": true
+      }
+    },
+    {
+      "name": "rich history falls through to document undo and redo for an Enter split",
+      "ok": true,
+      "detail": {
+        "splitRich": {
+          "editing": 2,
+          "dirty": true,
+          "changed": false,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "第二段",
+          "formatted": "​第二段",
+          "marker": null
+        },
+        "typedRich": {
+          "editing": 2,
+          "dirty": true,
+          "changed": true,
+          "undoDisabled": false,
+          "redoDisabled": true,
+          "text": "新增第二段",
+          "formatted": "新增​第二段",
+          "marker": null
+        },
+        "localUndo": {
+          "editing": 2,
+          "dirty": true,
+          "changed": false,
+          "undoDisabled": false,
+          "redoDisabled": false,
+          "text": "第二段",
+          "formatted": "第二段",
+          "marker": null
+        },
+        "splitUndo": {
+          "raw": "第一段第二段\n",
+          "dirty": false,
+          "editing": -1
+        },
+        "splitCanRedo": {
+          "editing": 0,
+          "dirty": false,
+          "changed": false,
+          "undoDisabled": true,
+          "redoDisabled": false,
+          "text": "第一段第二段",
+          "formatted": "​第一段第二段",
+          "marker": null
+        },
+        "splitRedo": {
+          "raw": "第一段\n\n第二段\n",
+          "dirty": true,
+          "editing": -1
+        }
+      }
+    },
+    {
+      "name": "rich history preserves nested quote depth, editable markers and empty lines",
+      "ok": true,
+      "detail": {
+        "quoteBefore": {
+          "raw": "> 第一层\n>\n> > 内层\n> >\n> >\n> > 尾段\n",
+          "markers": [
+            [
+              "> ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ]
+          ],
+          "nested": 1,
+          "empty": 1,
+          "dirty": false
+        },
+        "quoteEdited": {
+          "raw": "> 第一层\n>\n> > 内层\n> >\n> >\n> > 尾段\n> >\n",
+          "markers": [
+            [
+              "> ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ]
+          ],
+          "nested": 1,
+          "empty": 2,
+          "dirty": true
+        },
+        "quoteUndo": {
+          "raw": "> 第一层\n>\n> > 内层\n> >\n> >\n> > 尾段\n",
+          "markers": [
+            [
+              "> ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ]
+          ],
+          "nested": 1,
+          "empty": 1,
+          "dirty": false
+        },
+        "quoteRedo": {
+          "raw": "> 第一层\n>\n> > 内层\n> >\n> >\n> > 尾段\n> >\n",
+          "markers": [
+            [
+              "> ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ],
+            [
+              "> > ",
+              "true"
+            ]
+          ],
+          "nested": 1,
+          "empty": 2,
+          "dirty": true
+        }
+      }
+    },
+    {
+      "name": "source textarea native history restores its baseline and falls through to document undo",
+      "ok": true,
+      "detail": {
+        "rawUndo": {
+          "value": "baseline",
+          "changed": false,
+          "dirty": true
+        },
+        "rawRedo": "baselineX",
+        "rawDocumentUndo": {
+          "editing": -1,
+          "dirty": false,
+          "raw": "start\n"
+        }
+      }
+    },
+    {
       "name": "cross-paragraph mouse drag from active editing block selects across paragraphs (down, multi, up, dirty, link, fnref)",
       "ok": true,
       "detail": {
@@ -1648,7 +2633,7 @@
           "bounds": null,
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500629,
+            "blockId": 500677,
             "charOffset": 6
           },
           "editing": 2,
@@ -1660,7 +2645,7 @@
           "bounds": null,
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500629,
+            "blockId": 500677,
             "charOffset": 6
           },
           "editing": 2,
@@ -1672,19 +2657,19 @@
           "bounds": {
             "start": {
               "blockIdx": 2,
-              "blockId": 500629,
+              "blockId": 500677,
               "charOffset": 6
             },
             "end": {
               "blockIdx": 4,
-              "blockId": 500631,
+              "blockId": 500679,
               "charOffset": 14
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500629,
+            "blockId": 500677,
             "charOffset": 6
           },
           "editing": -1,
@@ -1696,19 +2681,19 @@
           "bounds": {
             "start": {
               "blockIdx": 2,
-              "blockId": 500629,
+              "blockId": 500677,
               "charOffset": 6
             },
             "end": {
               "blockIdx": 6,
-              "blockId": 500633,
+              "blockId": 500681,
               "charOffset": 11
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500629,
+            "blockId": 500677,
             "charOffset": 6
           },
           "editing": -1,
@@ -1720,19 +2705,19 @@
           "bounds": {
             "start": {
               "blockIdx": 2,
-              "blockId": 500629,
+              "blockId": 500677,
               "charOffset": 6
             },
             "end": {
               "blockIdx": 4,
-              "blockId": 500631,
+              "blockId": 500679,
               "charOffset": 14
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500629,
+            "blockId": 500677,
             "charOffset": 6
           },
           "editing": -1,
@@ -1744,19 +2729,19 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 500627,
+              "blockId": 500675,
               "charOffset": 0
             },
             "end": {
               "blockIdx": 2,
-              "blockId": 500629,
+              "blockId": 500677,
               "charOffset": 6
             },
             "reversed": true
           },
           "anchor": {
             "blockIdx": 2,
-            "blockId": 500629,
+            "blockId": 500677,
             "charOffset": 6
           },
           "editing": -1,
@@ -1787,7 +2772,7 @@
           "bounds": null,
           "anchor": {
             "blockIdx": 0,
-            "blockId": 500635,
+            "blockId": 500683,
             "charOffset": 7
           },
           "editing": 0,
@@ -1800,19 +2785,19 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 500635,
+              "blockId": 500683,
               "charOffset": 7
             },
             "end": {
               "blockIdx": 1980,
-              "blockId": 501625,
+              "blockId": 501673,
               "charOffset": 589
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 500635,
+            "blockId": 500683,
             "charOffset": 7
           },
           "editing": -1,
@@ -1824,19 +2809,19 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 500635,
+              "blockId": 500683,
               "charOffset": 7
             },
             "end": {
               "blockIdx": 1980,
-              "blockId": 501625,
+              "blockId": 501673,
               "charOffset": 589
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 500635,
+            "blockId": 500683,
             "charOffset": 7
           },
           "editing": -1,
@@ -1865,19 +2850,19 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 500635,
+              "blockId": 500683,
               "charOffset": 7
             },
             "end": {
               "blockIdx": 1980,
-              "blockId": 501625,
+              "blockId": 501673,
               "charOffset": 589
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 500635,
+            "blockId": 500683,
             "charOffset": 7
           },
           "editing": -1,
@@ -1899,43 +2884,43 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 507478,
+              "blockId": 507526,
               "charOffset": 0
             },
             "end": {
-              "blockIdx": 686,
-              "blockId": 509624,
-              "charOffset": 0
+              "blockIdx": 680,
+              "blockId": 507866,
+              "charOffset": 556
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 507478,
+            "blockId": 507526,
             "charOffset": 0
           },
           "editing": -1,
           "collapsed": false,
-          "text": "P0140: The argument and its premises. A belief asks for reasons, and our reasons in turn i",
+          "text": "P0139: The argument and its premises. A belief asks for reasons, and our reasons in turn i",
           "nodes": 33
         },
         "dragSelection": {
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 507478,
+              "blockId": 507526,
               "charOffset": 0
             },
             "end": {
               "blockIdx": 1484,
-              "blockId": 508220,
+              "blockId": 508268,
               "charOffset": 589
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 507478,
+            "blockId": 507526,
             "charOffset": 0
           },
           "editing": -1,
@@ -1955,19 +2940,19 @@
           "bounds": {
             "start": {
               "blockIdx": 0,
-              "blockId": 507478,
+              "blockId": 507526,
               "charOffset": 0
             },
             "end": {
               "blockIdx": 3260,
-              "blockId": 509108,
+              "blockId": 509156,
               "charOffset": null
             },
             "reversed": false
           },
           "anchor": {
             "blockIdx": 0,
-            "blockId": 507478,
+            "blockId": 507526,
             "charOffset": 0
           },
           "editing": -1,
@@ -2452,7 +3437,7 @@
       "name": "5MB live Enter paragraph split stays < 80ms and keeps DOM tiny",
       "ok": true,
       "detail": {
-        "dt": 21.5,
+        "dt": 20.19999998807907,
         "nodes": 26,
         "blocks": 155873
       }

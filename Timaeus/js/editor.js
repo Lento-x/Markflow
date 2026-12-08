@@ -15,6 +15,10 @@
   var MF = global.MF || (global.MF = {});
   var RAW_TYPES = { code: 1, math: 1, frontmatter: 1, html: 1, refdef: 1 };
   var FORMAT_ACTION = /^(paragraph|bold|italic|underline|strike|code|link|footnote|mark|h[1-6]|list|olist|tasklist|quote|table|codeblock|image|hr|mathblock)$/;
+  var STRUCTURAL_HISTORY = { kind: 'structural', forceNew: true };
+  var RICH_HISTORY_LIMIT = 200;
+  var RICH_HISTORY_SKIP = '.mf-delimiter, .mf-table-tools';
+  var RICH_FIXED_CONTENT = '.katex, .mf-math-inline, .mf-math-block, .mf-fn-label, .mf-fn-back';
   var CODE_LANGS = [
     'javascript', 'typescript', 'python', 'rust', 'go', 'c', 'cpp', 'csharp', 'java',
     'kotlin', 'swift', 'bash', 'shell', 'powershell', 'json', 'yaml', 'toml', 'html',
@@ -30,6 +34,11 @@
     this.changed = false;
     this.dirtyBefore = false;
     this.composing = false;
+    this._richHistory = null;
+    this._applyingRichHistory = false;
+    this._pendingInputType = null;
+    this._executingRichCommand = false;
+    this._rawHistoryStart = null;
     this.downX = 0;
     this.downY = 0;
     this.dragged = false;
@@ -142,35 +151,32 @@
     });
 
     c.addEventListener('compositionstart', function () {
-      self.composing = true;
       if (self.editing >= 0 && self.rich) {
+        self.syncRichHistoryCaret(self.activeView());
         var compEl = self.app.virt.nodes.get(self.editing);
         if (compEl) compEl.classList.remove('mf-empty-block');
       }
+      self.composing = true;
     });
     c.addEventListener('compositionend', function (e) {
       self.composing = false;
-      if (self.rich) {
-        var view = e.target && e.target.closest ? e.target.closest('.mf-view') : null;
-        if (view && self.blockIndexFrom(view) === self.editing) {
-          requestAnimationFrame(function () {
-            if (self.composing || !self.rich || self.blockIndexFrom(view) !== self.editing) return;
-            self.handleLiveTriggers(view);
-            if (self.editing >= 0 && self.rich) {
-              self.syncMarkerState();
-              self.reconcileInlineMarkers(view);
-              var selEnd = global.getSelection();
-              var ancEnd = selEnd && selEnd.anchorNode && (selEnd.anchorNode.nodeType === 1 ? selEnd.anchorNode : selEnd.anchorNode.parentElement);
-              var fnEnd = ancEnd && ancEnd.closest ? ancEnd.closest('.mf-fnref') : null;
-              if (fnEnd) self.syncFootnoteRef(fnEnd);
-              self.ensureRichViewContainer(view);
-              self.syncEmptyBlockState(self.editing, view);
-              self.markChanged();
-              self.keepTypewriterScroll();
-            }
-          });
-        }
+      self._pendingInputType = null;
+      var view = self.rich && self.activeView();
+      if (view && view.contains(e.target)) self.finishRichInput(view, STRUCTURAL_HISTORY);
+    });
+
+    c.addEventListener('beforeinput', function (e) {
+      if (self.editing < 0 || !self.rich || self._executingRichCommand) return;
+      var view = self.activeView();
+      if (!view || !view.contains(e.target)) return;
+      if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+        e.preventDefault();
+        if (e.inputType === 'historyUndo') self.app.undo();
+        else self.app.redo();
+        return;
       }
+      self._pendingInputType = e.inputType;
+      if (!self.composing) self.syncRichHistoryCaret(view);
     });
 
     c.addEventListener('input', function (e) {
@@ -182,27 +188,13 @@
         self.onCodeWidgetInput(t);
       } else if (t.classList.contains('mf-math-area')) {
         self.onMathWidgetInput(t);
-      } else if (self.rich && !(t.classList && t.classList.contains('mf-task'))) {
-        var view = t.closest ? t.closest('.mf-view') : null;
-        if (view && self.blockIndexFrom(view) === self.editing) {
-          self.syncEmptyBlockState(self.editing, view);
-          if (!self.composing) self.handleLiveTriggers(view);
-          if (self.editing >= 0 && self.rich) {
-            self.syncMarkerState();
-            if (!self.composing) self.reconcileInlineMarkers(view);
-            var fnActive = t.closest ? t.closest('.mf-fnref') : null;
-            if (!fnActive) {
-              var selIn = global.getSelection();
-              var ancIn = selIn && selIn.anchorNode && (selIn.anchorNode.nodeType === 1 ? selIn.anchorNode : selIn.anchorNode.parentElement);
-              fnActive = ancIn && ancIn.closest ? ancIn.closest('.mf-fnref') : null;
-            }
-            if (fnActive && !self.composing) self.syncFootnoteRef(fnActive, true);
-            if (!self.composing) self.ensureRichViewContainer(view);
-            self.syncEmptyBlockState(self.editing, view);
-            self.markChanged();
-            self.keepTypewriterScroll();
-          }
-        }
+      } else if (self.rich && !self._executingRichCommand && !t.classList.contains('mf-task')) {
+        var view = self.activeView();
+        if (!view || !view.contains(t)) return;
+        var inputType = e.inputType || self._pendingInputType;
+        self._pendingInputType = null;
+        if (self.composing) self.markChanged();
+        else self.finishRichInput(view, richInputHistory(inputType));
       }
     });
 
@@ -302,12 +294,7 @@
             e.preventDefault();
             self.exec('insertText', e.key);
             var activeView = self.activeView();
-            if (activeView) {
-              self.handleLiveTriggers(activeView);
-              self.syncEmptyBlockState(self.editing, activeView);
-            }
-            self.markChanged();
-            self.keepTypewriterScroll();
+            if (activeView && self.rich) self.finishRichInput(activeView, { kind: 'insert' });
           }
         }
       }
@@ -512,7 +499,9 @@
       for (var j = 0; j < roles.length; j++) {
         var role = roles[j], span = group.spans[role];
         if (!span) continue;
-        owner.setAttribute('data-mf-' + role, span.isConnected ? cleanDelimiterVal(span.textContent) : '');
+        var attr = 'data-mf-' + role;
+        var value = span.isConnected ? cleanDelimiterVal(span.textContent) : '';
+        if (owner.hasAttribute(attr) || value !== group.defaults[role]) owner.setAttribute(attr, value);
       }
     }
   };
@@ -521,6 +510,7 @@
     if (!owner || !owner.parentNode) return false;
     opts = opts || {};
     var view = owner.closest ? owner.closest('.mf-view') : null;
+    if (!opts.quiet) this.syncRichHistoryCaret(view);
     var group = this.inlineMarkerGroupFor(owner);
     var defaults = inlineDefaultDelimiters(owner);
     var openTxt = opts.openTxt !== undefined
@@ -768,6 +758,7 @@
 
   Editor.prototype.convertInlineOwner = function (owner, newTag, openTxt, closeTxt) {
     if (!owner || !owner.parentNode) return false;
+    this.syncRichHistoryCaret(owner.closest('.mf-view'));
     var group = this.inlineMarkerGroupFor(owner);
     var sel = global.getSelection();
     var savedNode = sel && sel.rangeCount ? sel.anchorNode : null;
@@ -806,6 +797,7 @@
   Editor.prototype.unwrapRawInlineOwner = function (owner, text, caretOffset) {
     if (!owner || !owner.parentNode) return false;
     var view = owner.closest ? owner.closest('.mf-view') : null;
+    this.syncRichHistoryCaret(view);
     var group = this.inlineMarkerGroupFor(owner);
     if (group) {
       var roles = Object.keys(group.spans);
@@ -990,7 +982,7 @@
         var aSep = group.spans.sep && group.spans.sep.isConnected ? cleanDelimiterVal(group.spans.sep.textContent) : '';
         var aClose = group.spans.close && group.spans.close.isConnected ? cleanDelimiterVal(group.spans.close.textContent) : '';
         var aUrl = group.spans.url && group.spans.url.isConnected ? cleanDelimiterVal(group.spans.url.textContent) : '';
-        owner.setAttribute('data-mf-url', aUrl);
+        if (aUrl !== this.linkUrl(owner)) owner.setAttribute('data-mf-url', aUrl);
         if (aOpen === '' || aSep === '' || aClose === '') {
           var aText = (owner.textContent || '').replace(/\u200b/g, '');
           this.unwrapRawInlineOwner(owner, aOpen + aText + aSep + aUrl + aClose, (aOpen + aText).length);
@@ -1035,7 +1027,7 @@
     else if (tag === 'A') defaults = { open: '[', sep: '](', url: this.linkUrl(owner), close: ')' };
     else defaults = { open: '$', close: '$' };
     function value(name) { var current = owner.getAttribute('data-mf-' + name); return current === null ? defaults[name] : current; }
-    var group = { owner: owner, spans: {} };
+    var group = { owner: owner, spans: {}, defaults: defaults };
     var parent = owner.parentNode;
     group.spans.open = this.makeDelimiter(owner, 'open', value('open'));
     parent.insertBefore(group.spans.open, owner);
@@ -1355,6 +1347,7 @@
     if (nextTex === null) return;
     var trimmed = nextTex.trim();
     var view = this.activeView();
+    this.syncRichHistoryCaret(view);
     if (!trimmed) {
       mathEl.remove();
     } else if (global.katex && this.app.settings.math !== false) {
@@ -1559,7 +1552,8 @@
     var paragraphs = view.querySelectorAll('blockquote p');
     for (var i = 0; i < paragraphs.length; i++) {
       var p = paragraphs[i];
-      if (p.querySelector(':scope > .mf-quote-marker')) continue;
+      var marker = p.querySelector(':scope > .mf-quote-marker');
+      if (marker) { marker.contentEditable = 'true'; continue; }
       var depth = 0, parent = p.parentElement;
       while (parent && parent !== view) { if (parent.tagName === 'BLOCKQUOTE') depth++; parent = parent.parentElement; }
       p.insertBefore(createQuoteMarker(new Array(depth + 1).join('> ')), p.firstChild);
@@ -1727,6 +1721,7 @@
     var edgeNode = after !== false ? (spans.close || fnref) : (spans.open || fnref);
     var parent = edgeNode.parentNode;
     if (!parent) return false;
+    this.syncRichHistoryCaret(view);
     var targetNode, offset;
     if (after !== false) {
       var next = edgeNode.nextSibling;
@@ -1774,6 +1769,7 @@
     var sel = global.getSelection();
     if (sel) { sel.removeAllRanges(); sel.addRange(range); }
     this.updateContext();
+    this.markChanged();
     return true;
   };
 
@@ -1905,12 +1901,12 @@
             e.preventDefault();
             delimiter.textContent = '';
             this.syncMarkerState();
-            this.markChanged();
             var bodyNow = (anchor.textContent || '').replace(/\u200b/g, '');
             if (!bodyNow) {
               this.unwrapFootnoteRef(fnref, 0);
             } else {
               this.focusFootnoteRef(fnref, { atStart: true });
+              this.markChanged();
             }
             return true;
           }
@@ -2038,14 +2034,16 @@
         if (spans.open && spans.open.textContent.length > 0) {
           spans.open.textContent = spans.open.textContent.slice(0, -1);
           this.syncMarkerState();
-          this.markChanged();
+          if (!spans.open.textContent.length && !rawText) {
+            this.unwrapFootnoteRef(fnref, 0);
+            return true;
+          }
           if (spans.open.textContent.length > 0) {
             this.placeCaretInSpan(spans.open, spans.open.textContent.length);
-          } else if (!rawText) {
-            this.unwrapFootnoteRef(fnref, 0);
           } else {
             this.focusFootnoteRef(fnref, { atStart: true });
           }
+          this.markChanged();
           return true;
         }
         // Open delimiter is already empty -> unwrap and backspace into preceding text if any
@@ -2299,6 +2297,7 @@
     if (!tbl || !tbl.rows.length) return;
     var cell = this._activeCell && tbl.contains(this._activeCell) ? this._activeCell : tbl.rows[0].cells[0];
     if (!cell) return;
+    this.syncRichHistoryCaret(wrap.closest('.mf-view'));
     var row = cell.parentElement;
     var rIdx = row.rowIndex;
     var cIdx = cell.cellIndex;
@@ -2613,11 +2612,11 @@
 
     if (this.rich) {
       var view = el.querySelector('.mf-view');
-      if (!view) { this.editing = -1; this.rich = false; return; }
+      if (!view) { this.endEditSession(); return; }
       el.classList.add('mf-editing', 'mf-rich-editing');
       view.contentEditable = 'true';
       view.spellcheck = false;
-      var fixed = view.querySelectorAll('.katex, .mf-math-block, .mf-fn-label, .mf-fn-back');
+      var fixed = view.querySelectorAll(RICH_FIXED_CONTENT);
       for (var i = 0; i < fixed.length; i++) fixed[i].contentEditable = 'false';
       this.prepareFootnoteRefs(view);
       this.prepareQuoteMarkers(view);
@@ -2631,6 +2630,7 @@
         }
       }
       this.syncEmptyBlockState(idx, view);
+      this._richHistory = { idx: idx, entries: [this.captureRichSnapshot(view)], pos: 0, lastAt: 0, lastKind: null };
     } else {
       var raw = MF.blockRaw(app.li, b);
       var ta = el.querySelector('.mf-src');
@@ -2657,6 +2657,9 @@
           ta.setSelectionRange(caret, caret);
         } catch (e2) { if (opts.focus !== false) ta.focus(); }
       }
+      var input = this.rawHistoryInput(el);
+      var language = el.querySelector('.mf-lang-input');
+      this._rawHistoryStart = { value: input.value, source: ta.value, language: language && language.value };
     }
     app.virt.invalidate(idx);
     app.updateChrome();
@@ -2672,18 +2675,281 @@
     ta.style.overflowY = bounded && height > 260 ? 'auto' : '';
   };
 
-  Editor.prototype.markChanged = function () {
+  // HTML serialization joins adjacent text nodes and drops empty ones. Use the
+  // same logical children for caret paths, even when a live marker splits text.
+  function richHistoryChildren(parent) {
+    var children = [];
+    for (var node = parent.firstChild, i = 0; node; node = node.nextSibling, i++) {
+      if (node.nodeType === 1 && node.matches(RICH_HISTORY_SKIP)) continue;
+      var child = children[children.length - 1];
+      if (node.nodeType === 3) {
+        if (!child || !child.text) {
+          child = { node: node, start: i, end: i + 1, text: [], length: 0 };
+          children.push(child);
+        }
+        child.text.push({ node: node, index: i, start: child.length });
+        child.end = i + 1;
+        child.length += visibleTextLength(node.nodeValue);
+      } else {
+        children.push({ node: node, start: i, end: i + 1 });
+      }
+    }
+    return children.filter(function (child) { return !child.text || child.length > 0; });
+  }
+
+  function richHistoryPath(view, node) {
+    var path = [];
+    while (node !== view) {
+      var parent = node && node.parentNode;
+      if (!parent) return null;
+      var index = richHistoryChildren(parent).findIndex(function (child) { return child.node === node; });
+      if (index < 0) return null;
+      path.unshift(index);
+      node = parent;
+    }
+    return path;
+  }
+
+  function richHistoryNode(view, path) {
+    var node = view;
+    for (var i = 0; path && i < path.length && node; i++) {
+      var child = richHistoryChildren(node)[path[i]];
+      node = child && child.node;
+    }
+    return path && node;
+  }
+
+  Editor.prototype.captureRichHtml = function (view) {
+    var clone = view.cloneNode(true);
+    clone.querySelectorAll(RICH_HISTORY_SKIP).forEach(function (el) { el.remove(); });
+    var structure = [], indices = new Map([[clone, -1]]);
+    clone.querySelectorAll('*').forEach(function (el, i) {
+      el.removeAttribute('data-mf-inline-id');
+      el.removeAttribute('contenteditable');
+      el.classList.remove('mf-has-markers', 'mf-inline-context');
+      if (!el.classList.length) el.removeAttribute('class');
+      if (isPairedInlineOwner(el) || el.classList.contains('mf-fnref')) {
+        var defaults = inlineDefaultDelimiters(el);
+        if (el.getAttribute('data-mf-open') === defaults.open) el.removeAttribute('data-mf-open');
+        if (el.getAttribute('data-mf-close') === defaults.close) el.removeAttribute('data-mf-close');
+      }
+      if (el.matches('input.mf-task')) el.toggleAttribute('checked', el.checked);
+      // Quote markers carry the serializer's per-paragraph depth, including
+      // edited markers and empty lines. Only their editability is transient.
+      structure.push(indices.get(el.parentNode) + ':' + el.tagName);
+      indices.set(el, i);
+    });
+    var walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue.indexOf('\u200b') >= 0) node.nodeValue = node.nodeValue.replace(/\u200b/g, '');
+    }
+    return { html: clone.innerHTML, structure: structure.join(','), text: clone.textContent };
+  };
+
+  Editor.prototype.captureRichCaret = function (view) {
+    var sel = global.getSelection();
+    if (!sel || !sel.rangeCount || !view.contains(sel.anchorNode) || !view.contains(sel.focusNode)) return null;
+    var self = this;
+    function point(node, offset) {
+      var charOffset = self.charOffsetAtPoint(view, node, offset);
+      var isText = node.nodeType === 3;
+      var parent = isText ? node.parentNode : node;
+      var path = richHistoryPath(view, parent);
+      if (!path) return { charOffset: charOffset };
+      var liveOffset = isText ? Array.prototype.indexOf.call(parent.childNodes, node) : offset;
+      var children = richHistoryChildren(parent);
+      var i = 0;
+      for (; i < children.length; i++) {
+        var child = children[i];
+        if (child.text && (isText ? liveOffset >= child.start && liveOffset < child.end :
+          liveOffset > child.start && liveOffset < child.end)) {
+          var textOffset = 0;
+          for (var j = 0; j < child.text.length; j++) {
+            var part = child.text[j];
+            if (part.index >= liveOffset) {
+              if (part.node === node) textOffset += visibleTextLength(node.nodeValue.slice(0, offset));
+              break;
+            }
+            textOffset += visibleTextLength(part.node.nodeValue);
+          }
+          return { path: path, child: i, offset: textOffset, charOffset: charOffset };
+        }
+        if (child.start >= liveOffset) break;
+      }
+      return { path: path, offset: i, charOffset: charOffset,
+        placeholder: isText && !visibleTextLength(node.nodeValue) && node.nodeValue.length > 0 };
+    }
+    var anchor = point(sel.anchorNode, sel.anchorOffset);
+    var focus = sel.isCollapsed ? anchor : point(sel.focusNode, sel.focusOffset);
+    var el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+    var delimiter = el && el.closest('.mf-delimiter');
+    if (delimiter && delimiter.contains(sel.focusNode)) {
+      var id = delimiter.getAttribute('data-mf-for');
+      var owner = id && view.querySelector('[data-mf-inline-id="' + id + '"]');
+      var ownerPath = owner && richHistoryPath(view, owner);
+      if (ownerPath) {
+        var range = document.createRange();
+        range.selectNodeContents(delimiter);
+        range.setEnd(sel.anchorNode, sel.anchorOffset);
+        var offset = cleanDelimiterVal(range.toString()).length;
+        range.setEnd(sel.focusNode, sel.focusOffset);
+        return { kind: 'delimiter', ownerPath: ownerPath, role: delimiter.getAttribute('data-mf-role'),
+          offset: offset, focusOffset: cleanDelimiterVal(range.toString()).length, anchor: anchor, focus: focus };
+      }
+    }
+    return { kind: 'range', anchor: anchor, focus: focus };
+  };
+
+  Editor.prototype.restoreRichCaret = function (view, caret) {
+    if (!caret) { this.placeCaret(view, false); return; }
+    var sel = global.getSelection();
+    if (caret.kind === 'delimiter') {
+      var owner = richHistoryNode(view, caret.ownerPath);
+      if (owner && owner.nodeType === 1) {
+        this.placeCaretInInlineOwner(owner, true);
+        var group = this.inlineMarkerGroupFor(owner);
+        var span = group && group.spans[caret.role];
+        if (this.placeCaretInSpan(span, caret.offset)) {
+          if (span.firstChild && caret.focusOffset !== caret.offset) {
+            var max = span.firstChild.nodeValue.length;
+            restoreSelectionPoints(sel, span.firstChild, Math.min(caret.offset, max),
+              span.firstChild, Math.min(caret.focusOffset, max));
+          }
+          return;
+        }
+      }
+    }
+    var self = this;
+    function resolve(point) {
+      var parent = richHistoryNode(view, point.path);
+      if (parent) {
+        var children = richHistoryChildren(parent);
+        if (point.child === undefined && point.offset <= children.length) {
+          var offset = point.offset < children.length ? children[point.offset].start : parent.childNodes.length;
+          if (point.placeholder && caret.anchor === caret.focus) {
+            var placeholder = document.createTextNode('\u200b');
+            parent.insertBefore(placeholder, parent.childNodes[offset] || null);
+            return { node: placeholder, offset: 1 };
+          }
+          return { node: parent, offset: offset };
+        }
+        var child = children[point.child];
+        if (child && child.text && point.offset <= child.length) {
+          for (var i = 0; i < child.text.length; i++) {
+            var part = child.text[i], value = part.node.nodeValue;
+            var remaining = point.offset - part.start;
+            if (remaining > visibleTextLength(value)) continue;
+            var textOffset = 0;
+            while (remaining > 0 && textOffset < value.length) {
+              if (value.charAt(textOffset++) !== '\u200b') remaining--;
+            }
+            return { node: part.node, offset: textOffset };
+          }
+        }
+      }
+      return self.pointAtCharOffset(view, point.charOffset);
+    }
+    var anchor = resolve(caret.anchor);
+    var focus = caret.anchor === caret.focus ? anchor : resolve(caret.focus);
+    restoreSelectionPoints(sel, anchor.node, anchor.offset, focus.node, focus.offset);
+  };
+
+  Editor.prototype.captureRichSnapshot = function (view) {
+    var snapshot = this.captureRichHtml(view);
+    snapshot.caret = this.captureRichCaret(view);
+    return snapshot;
+  };
+
+  Editor.prototype.syncRichHistoryCaret = function (view) {
+    var hist = this._richHistory;
+    if (!view || !hist || hist.idx !== this.editing || this._applyingRichHistory || this.composing) return;
+    var entry = hist.entries[hist.pos];
+    if (this.captureRichHtml(view).html !== entry.html) return;
+    var caret = this.captureRichCaret(view);
+    if (!caret) return;
+    if (hist.lastKind && JSON.stringify(entry.caret) !== JSON.stringify(caret)) hist.lastKind = null;
+    entry.caret = caret;
+  };
+
+  function richInputHistory(type) {
+    if (type === 'insertText') return { kind: 'insert' };
+    if (type === 'deleteContentBackward' || type === 'deleteContentForward') return { kind: 'delete' };
+    return STRUCTURAL_HISTORY;
+  }
+
+  function richTextCrossesBoundary(before, after) {
+    var start = 0, endBefore = before.length, endAfter = after.length;
+    while (start < endBefore && start < endAfter && before[start] === after[start]) start++;
+    while (start < endBefore && start < endAfter && before[endBefore - 1] === after[endAfter - 1]) {
+      endBefore--; endAfter--;
+    }
+    return /[\s\p{P}]/u.test(before.slice(start, endBefore) + after.slice(start, endAfter));
+  }
+
+  Editor.prototype.recordRichHistory = function (opts) {
+    var hist = this._richHistory;
+    if (!hist || hist.idx !== this.editing || this._applyingRichHistory || this.composing) return;
+    var view = this.activeView();
+    if (!view) return;
+    opts = opts || STRUCTURAL_HISTORY;
+    var snap = this.captureRichSnapshot(view);
+    var cur = hist.entries[hist.pos];
+    if (snap.html === cur.html) {
+      if (snap.caret && JSON.stringify(cur.caret) !== JSON.stringify(snap.caret)) {
+        cur.caret = snap.caret;
+        hist.lastKind = null;
+      }
+      return;
+    }
+    var kind = opts.kind;
+    var ordinary = kind === 'insert' || kind === 'delete';
+    var boundary = ordinary && richTextCrossesBoundary(cur.text, snap.text);
+    var now = Date.now();
+    var atTip = hist.pos === hist.entries.length - 1;
+    hist.entries.length = hist.pos + 1;
+    if (atTip && hist.pos > 0 && ordinary && kind === hist.lastKind && now - hist.lastAt < 450 &&
+        !opts.forceNew && !boundary && cur.structure === snap.structure) {
+      hist.entries[hist.pos] = snap;
+    } else {
+      hist.entries.push(snap);
+      hist.pos++;
+      if (hist.entries.length > RICH_HISTORY_LIMIT) {
+        hist.entries.splice(1, 1);
+        hist.pos--;
+      }
+    }
+    hist.lastKind = boundary ? null : kind;
+    hist.lastAt = now;
+  };
+
+  Editor.prototype.markChanged = function (historyOpts) {
     if (this.editing < 0) return;
-    var firstChange = !this.changed;
-    this.changed = true;
-    if (firstChange) {
-      this.app.dirty = true;
+    if (this._applyingRichHistory) return;
+    var view = this.rich && this.activeView();
+    var hist = this._richHistory;
+    if (view && !this.composing) this.recordRichHistory(historyOpts);
+    this.changed = view && hist && !this.composing ? hist.pos !== 0 : true;
+    var dirty = this.changed || this.dirtyBefore;
+    if (dirty !== this.app.dirty) {
+      this.app.dirty = dirty;
       this.app.updateTitle();
     }
-    if (this.rich) this.syncEmptyBlockState(this.editing, this.activeView());
+    this.app.updateChrome();
+    if (view) this.syncEmptyBlockState(this.editing, view);
     if (this.app.scheduleAutoSave) this.app.scheduleAutoSave();
     this.app.virt.invalidate(this.editing);
     this.scheduleContext();
+  };
+
+  Editor.prototype.endEditSession = function () {
+    this.editing = -1;
+    this.rich = false;
+    this.changed = false;
+    this.composing = false;
+    this._richHistory = null;
+    this._pendingInputType = null;
+    this._rawHistoryStart = null;
   };
 
   Editor.prototype.cleanupWidgets = function (el) {
@@ -2702,7 +2968,7 @@
     var app = this.app;
     var el = app.virt.nodes.get(idx);
     var b = app.blocks[idx];
-    if (!el || !b) { this.editing = -1; this.rich = false; this.changed = false; return false; }
+    if (!el || !b) { this.endEditSession(); return false; }
 
     var wasRich = this.rich;
     var wasChanged = this.changed;
@@ -2721,9 +2987,7 @@
       }
     }
 
-    this.editing = -1;
-    this.rich = false;
-    this.changed = false;
+    this.endEditSession();
     this.scheduleContext();
     this.cleanupWidgets(el);
 
@@ -2735,6 +2999,7 @@
         view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(app.li, b, app.renderOpts(), 0);
         app.dirty = this.dirtyBefore;
         app.updateTitle();
+        app.updateChrome();
       } else if (wasChanged && newRaw !== oldRaw) {
         var isNowEmpty = newRaw === '' || newRaw === '\n';
         if (b.empty && isNowEmpty) {
@@ -2742,6 +3007,7 @@
           el.classList.add('mf-empty-block');
           app.dirty = this.dirtyBefore;
           app.updateTitle();
+          app.updateChrome();
           app.virt.invalidate(idx);
           return true;
         }
@@ -2757,6 +3023,7 @@
         app.dirty = wasChanged ? this.dirtyBefore : app.dirty;
         view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(app.li, b, app.renderOpts(), 0);
         app.updateTitle();
+        app.updateChrome();
       }
       app.virt.invalidate(idx);
       return true;
@@ -2773,6 +3040,7 @@
       }
       app.dirty = this.dirtyBefore;
       app.updateTitle();
+      app.updateChrome();
       app.virt.invalidate(idx);
       return true;
     }
@@ -2787,7 +3055,7 @@
         rawView.innerHTML = MF.renderBlock(app.li, b, app.renderOpts(), 0);
         if (b.type === 'code' && b.lang === 'mermaid') app.renderMermaid(el, b, idx);
       }
-      app.dirty = this.dirtyBefore; app.updateTitle();
+      app.dirty = this.dirtyBefore; app.updateTitle(); app.updateChrome();
       app.virt.invalidate(idx);
       return true;
     }
@@ -2798,7 +3066,26 @@
   /* ====================================================================== *
    * Live Markdown Input Triggers (Typora Instant Rendering)
    * ====================================================================== */
-  Editor.prototype.handleLiveTriggers = function (view) {
+  Editor.prototype.finishRichInput = function (view, historyOpts, recordLiteral) {
+    var triggered = this.handleLiveTriggers(view, recordLiteral === false ? null : historyOpts);
+    this.syncMarkerState();
+    var reconciled = this.reconcileInlineMarkers(view);
+    var sel = global.getSelection();
+    var node = sel && sel.anchorNode;
+    var anchor = node && (node.nodeType === 1 ? node : node.parentElement);
+    var fnref = anchor && anchor.closest('.mf-fnref');
+    if (fnref) this.syncFootnoteRef(fnref, true);
+    this.ensureRichViewContainer(view);
+    if (triggered || reconciled || historyOpts === STRUCTURAL_HISTORY) {
+      this.normalizeRichView(view);
+      this.prepareQuoteMarkers(view);
+      historyOpts = STRUCTURAL_HISTORY;
+    }
+    this.markChanged(historyOpts);
+    this.keepTypewriterScroll();
+  };
+
+  Editor.prototype.handleLiveTriggers = function (view, inputHistory) {
     var sel = global.getSelection();
     if (!sel || !sel.rangeCount || !sel.isCollapsed) return false;
     var node = sel.anchorNode;
@@ -2812,10 +3099,10 @@
       var blockHost = parentEl.closest('p,h1,h2,h3,h4,h5,h6,li');
       if (blockHost && view.contains(blockHost) && this.isFirstEditableTextNode(blockHost, node)) {
         var rawLead = node.nodeValue.slice(0, offset).replace(/\u200b/g, '');
-        if (this.tryBlockPrefixTrigger(view, blockHost, node, offset, rawLead)) return true;
+        if (this.tryBlockPrefixTrigger(view, blockHost, node, offset, rawLead, inputHistory)) return true;
       }
       // 2. Inline delimiter triggers right before caret
-      if (this.tryInlineTrigger(view, node, offset)) return true;
+      if (this.tryInlineTrigger(view, node, offset, inputHistory)) return true;
     }
     return false;
   };
@@ -2834,13 +3121,14 @@
     return false;
   };
 
-  Editor.prototype.tryBlockPrefixTrigger = function (view, host, textNode, offset, lead) {
+  Editor.prototype.tryBlockPrefixTrigger = function (view, host, textNode, offset, lead, inputHistory) {
     var tag = host.tagName;
 
     // Inside <li>: typing "[ ] " or "[x] " turns bullet item into a task item!
     if (tag === 'LI' && !host.classList.contains('mf-li-task') && this.app.settings.tasks !== false) {
       var taskInLi = /^\[([ xX])\][ \u00a0]$/.exec(lead);
       if (taskInLi) {
+        if (inputHistory) this.recordRichHistory(inputHistory);
         textNode.nodeValue = textNode.nodeValue.slice(offset) || '\u200b';
         host.classList.add('mf-li-task');
         var cb = document.createElement('input');
@@ -2863,6 +3151,7 @@
     // Heading: "# " .. "###### "
     var hm = /^(#{1,6})[ \u00a0]$/.exec(lead);
     if (hm) {
+      if (inputHistory) this.recordRichHistory(inputHistory);
       var lvl = hm[1].length;
       textNode.nodeValue = textNode.nodeValue.slice(offset) || '\u200b';
       var hEl = document.createElement('h' + lvl);
@@ -2881,6 +3170,7 @@
     if (this.app.settings.tasks !== false) {
       var tm = /^[-*+][ \u00a0]\[([ xX])\][ \u00a0]$/.exec(lead);
       if (tm) {
+        if (inputHistory) this.recordRichHistory(inputHistory);
         textNode.nodeValue = textNode.nodeValue.slice(offset) || '\u200b';
         var ulT = document.createElement('ul'); ulT.className = 'mf-list mf-tight';
         var liT = document.createElement('li'); liT.className = 'mf-li mf-li-task';
@@ -2898,6 +3188,7 @@
 
     // Bullet list: "- " / "* " / "+ "
     if (/^[-*+][ \u00a0]$/.test(lead)) {
+      if (inputHistory) this.recordRichHistory(inputHistory);
       textNode.nodeValue = textNode.nodeValue.slice(offset) || '\u200b';
       var ul = document.createElement('ul'); ul.className = 'mf-list mf-tight';
       var li = document.createElement('li'); li.className = 'mf-li';
@@ -2912,6 +3203,7 @@
     // Ordered list: "1. " / "2) "
     var om = /^(\d{1,9})[.)][ \u00a0]$/.exec(lead);
     if (om) {
+      if (inputHistory) this.recordRichHistory(inputHistory);
       textNode.nodeValue = textNode.nodeValue.slice(offset) || '\u200b';
       var ol = document.createElement('ol'); ol.className = 'mf-list mf-tight';
       var startN = parseInt(om[1], 10);
@@ -2927,6 +3219,7 @@
 
     // Blockquote: "> "
     if (/^>[ \u00a0]$/.test(lead)) {
+      if (inputHistory) this.recordRichHistory(inputHistory);
       textNode.nodeValue = textNode.nodeValue.slice(offset) || '\u200b';
       var bq = document.createElement('blockquote'); bq.className = 'mf-quote';
       var qp = document.createElement('p'); qp.className = 'mf-p';
@@ -2942,7 +3235,7 @@
     return false;
   };
 
-  Editor.prototype.tryInlineTrigger = function (view, node, offset) {
+  Editor.prototype.tryInlineTrigger = function (view, node, offset, inputHistory) {
     var full = node.nodeValue;
     var sub = full.slice(0, offset);
     if (!/[*_~=`$)\]]/.test(sub)) return false;
@@ -3034,6 +3327,7 @@
     }
 
     if (!el) return false;
+    if (inputHistory) this.recordRichHistory(inputHistory);
     var parent = node.parentNode;
     if (prefixText) parent.insertBefore(document.createTextNode(prefixText), node);
     parent.insertBefore(el, node);
@@ -3122,6 +3416,7 @@
   Editor.prototype.insertSmartPlainText = function (view, text) {
     var normalized = String(text || '').replace(/\r\n?/g, '\n');
     if (!normalized) return;
+    this.syncRichHistoryCaret(view);
     var sel = global.getSelection();
     var range = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
     var adj = this.adjacentChars(view, range);
@@ -3129,7 +3424,7 @@
       ? computePasteSpaces(adj.prev, normalized, adj.next)
       : { before: '', after: '' };
     this.exec('insertText', pad.before + normalized + pad.after);
-    this.markChanged();
+    this.finishRichInput(view, STRUCTURAL_HISTORY, false);
   };
 
   Editor.prototype.onPaste = function (e) {
@@ -3138,6 +3433,8 @@
     var replacingDocSelection = this.editing < 0 && this.activeDocSelectionBounds();
     if (replacingDocSelection && !this.deleteContentSelection()) return;
     if (this.editing < 0) return;
+    var view = this.rich && this.activeView();
+    if (view) this.syncRichHistoryCaret(view);
 
     // 1. Clipboard image paste -> save to <doc>.assets/ (Typora convention)
     var items = cd.items || [];
@@ -3171,7 +3468,6 @@
       return;
     }
     var html = cd.getData('text/html') || '';
-    var view = this.activeView();
     if (!view) return;
     var sel = global.getSelection();
     if (!sel || !sel.rangeCount) return;
@@ -3674,7 +3970,6 @@
       }
       expandBoundary(true);
       expandBoundary(false);
-      this.updateInlineMarkers(null, []);
       this.deleteRangeInRichView(view, delRange);
       this.reconcileInlineMarkers(view);
       this.updateContext();
@@ -3777,7 +4072,7 @@
       return;
     }
     this.clearDocSelection(false);
-    this.editing = -1; this.rich = false; this.changed = false;
+    this.endEditSession();
     var el = app.virt.nodes.get(idx);
     this.cleanupWidgets(el);
     app.applyEdit(idx, combined);
@@ -3799,6 +4094,7 @@
         var view = self.activeView();
         if (view) {
           view.focus({ preventScroll: true });
+          self.syncRichHistoryCaret(view);
           var imgHtml = '<img class="mf-img" src="' + MF.escapeHtml(resolved) + '" data-mf-raw-src="' + MF.escapeHtml(saved.src) + '" alt="图片">';
           self.exec('insertHTML', imgHtml);
           var inserted = view.querySelector('img[data-mf-raw-src]');
@@ -3851,8 +4147,16 @@
   };
 
   Editor.prototype.exec = function (command, value) {
-    document.execCommand('styleWithCSS', false, false);
-    return document.execCommand(command, false, value);
+    // Structural callers record the finished operation after any synchronous
+    // input event from execCommand and the caller's follow-up DOM changes.
+    var wasExecuting = this._executingRichCommand;
+    this._executingRichCommand = this.rich;
+    try {
+      document.execCommand('styleWithCSS', false, false);
+      return document.execCommand(command, false, value);
+    } finally {
+      this._executingRichCommand = wasExecuting;
+    }
   };
 
   Editor.prototype.insertInline = function (range, tag, className, plainText) {
@@ -4008,9 +4312,9 @@
 
     var view = this.activeView();
     if (!view) return false;
-    if (range) this.restoreRange(view, range);
     range = this.ensureViewSelection(view);
     if (!range) return false;
+    this.syncRichHistoryCaret(view);
     var selected = range.toString();
     var collapsed = range.collapsed;
     var blockChange = true;
@@ -4056,6 +4360,7 @@
           if (self.editing < 0) self.enter(idx);
           view.focus({ preventScroll: true });
           self.restoreRange(view, savedRange);
+          self.syncRichHistoryCaret(view);
           if (existing && existing.isConnected) {
             self.setLinkUrl(existing, url);
             var linkRange = document.createRange(); linkRange.selectNodeContents(existing);
@@ -4183,6 +4488,7 @@
           if (selfImg.editing < 0) selfImg.enter(idx);
           view.focus({ preventScroll: true });
           selfImg.restoreRange(view, savedImgRange);
+          selfImg.syncRichHistoryCaret(view);
           var resolvedImg = MF.inline.resolveUrl(src, selfImg.app.renderOpts());
           selfImg.exec('insertHTML', '<img class="mf-img" src="' + MF.escapeHtml(resolvedImg) + '" alt="' + MF.escapeHtml(selected || '图片') + '">');
           selfImg.normalizeRichView(view);
@@ -4554,11 +4860,9 @@
     for (var q = 0; q < qMarkers.length; q++) qMarkers[q].remove();
     this.removeTableTools(view);
     view.removeAttribute('contenteditable');
-    var editableChildren = view.querySelectorAll('.katex, .mf-math-block, .mf-fnref');
+    var editableChildren = view.querySelectorAll(RICH_FIXED_CONTENT + ', .mf-fnref');
     for (var i = 0; i < editableChildren.length; i++) editableChildren[i].removeAttribute('contenteditable');
-    this.editing = -1;
-    this.rich = false;
-    this.changed = false;
+    this.endEditSession();
     this.cleanupWidgets(el);
     if (document.activeElement && el.contains(document.activeElement) && document.activeElement.blur) {
       document.activeElement.blur();
@@ -4767,12 +5071,14 @@
     }
   };
 
-  Editor.prototype.clearRichView = function (view) {
+  Editor.prototype.clearRichView = function (view, range) {
     if (!view) return;
+    this.syncRichHistoryCaret(view);
+    var sel = global.getSelection();
+    if (range && sel) { sel.removeAllRanges(); sel.addRange(range); }
     var first = view.children.length === 1 ? view.firstElementChild : null;
     var keepHeadingTag = first && /^H[1-6]$/.test(first.tagName) ? first.tagName.toLowerCase() : null;
     this.updateInlineMarkers(null, []);
-    var sel = global.getSelection();
     if (sel && sel.rangeCount && !sel.isCollapsed) {
       this.exec('delete');
     }
@@ -4799,13 +5105,13 @@
   Editor.prototype.deleteRangeInRichView = function (view, range) {
     if (!view || !range || range.collapsed) return false;
     if (this.isFullViewSelection(view, range)) {
-      var selFull = global.getSelection();
-      if (selFull) { selFull.removeAllRanges(); selFull.addRange(range); }
-      this.clearRichView(view);
+      this.clearRichView(view, range);
       return true;
     }
     var sel = global.getSelection();
+    this.syncRichHistoryCaret(view);
     if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+    this.updateInlineMarkers(null, []);
     this.exec('delete');
     this.ensureRichViewContainer(view);
     this.normalizeRichView(view);
@@ -4954,6 +5260,7 @@
     this.clearDocSelection(false);
     var targetIdx = app.mergeBlocks(startIdx, endIdx, mergedRaw);
     if (targetIdx >= 0) {
+      this.endEditSession();
       app.virt.scrollToIndex(targetIdx, 'nearest');
       this.enter(targetIdx, mergedRaw ? { caretOffset: seamOffset } : { atStart: true });
       this.keepTypewriterScroll();
@@ -5060,6 +5367,20 @@
 
     if (!richView && !rawSrc && !codeArea && !langInput && !mathArea) return;
     if (e.key === 'Escape' && this.app.openMenu) return;
+
+    if (!langInput && (e.ctrlKey || e.metaKey) && !e.altKey) {
+      var low = e.key.toLowerCase();
+      if (!e.shiftKey && low === 'z') {
+        e.preventDefault();
+        this.app.undo();
+        return;
+      }
+      if ((e.shiftKey && low === 'z') || (!e.shiftKey && low === 'y')) {
+        e.preventDefault();
+        this.app.redo();
+        return;
+      }
+    }
 
     // Ctrl+Enter: inside a table inserts row below; otherwise commits block or inserts paragraph below code/math
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -5183,7 +5504,7 @@
     if (e.key === 'Backspace' && ta.value === '' && ta.selectionStart === 0 && ta.selectionEnd === 0) {
       e.preventDefault();
       var bIdx = this.editing;
-      this.editing = -1; this.rich = false; this.changed = false;
+      this.endEditSession();
       this.cleanupWidgets(this.app.virt.nodes.get(bIdx));
       this.app.convertBlockToEmptyParagraph(bIdx);
       this.enter(bIdx, { atStart: true });
@@ -5577,6 +5898,10 @@
     var anchor = sel && sel.anchorNode;
     var anchorEl = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement);
 
+    // The key handlers below can edit delimiters, selections and block
+    // structure without dispatching beforeinput.
+    if (/^(Backspace|Delete|Enter|Tab|\[|\])$/.test(e.key)) this.syncRichHistoryCaret(richView);
+
     // Inline editing inside a footnote reference [^id] or paired inline delimiters (**bold**, *em*, etc.)
     var activeFnDelim = anchorEl && anchorEl.closest ? anchorEl.closest('.mf-delimiter') : null;
     if (activeFnDelim && richView.contains(activeFnDelim) &&
@@ -5722,6 +6047,7 @@
         var rWrap = sel.getRangeAt(0);
         if (e.key === '`') {
           e.preventDefault();
+          this.syncRichHistoryCaret(richView);
           this.insertInline(rWrap, 'code', 'mf-code', true);
           this.markChanged();
           return;
@@ -5729,6 +6055,7 @@
         var bracketPairs = { '(': ')', '[': ']', '{': '}', '"': '"', '（': '）', '【': '】', '《': '》', '「': '」', '『': '』', '“': '”' };
         if (bracketPairs[e.key]) {
           e.preventDefault();
+          this.syncRichHistoryCaret(richView);
           var wrappedText = e.key + rWrap.toString() + bracketPairs[e.key];
           this.exec('insertText', wrappedText);
           this.markChanged();
@@ -5874,7 +6201,7 @@
         li.remove();
         var remainingItems = parentList ? parentList.querySelectorAll('li').length : 0;
         if (!remainingItems) {
-          this.editing = -1; this.rich = false; this.changed = false;
+          this.endEditSession();
           this.cleanupWidgets(this.app.virt.nodes.get(idx));
           this.app.convertBlockToEmptyParagraph(idx);
           this.enter(idx, { atStart: true });
@@ -5946,7 +6273,7 @@
           }
           qP.remove();
           if (!bq.querySelector('p')) {
-            this.editing = -1; this.rich = false; this.changed = false;
+            this.endEditSession();
             this.cleanupWidgets(this.app.virt.nodes.get(qIdx));
             this.app.convertBlockToEmptyParagraph(qIdx);
             this.enter(qIdx, { atStart: true });
@@ -6031,7 +6358,7 @@
         e.preventDefault();
         var cIdx = this.editing;
         var fChars = fenceM[1], fLang = fenceM[2] || '';
-        this.editing = -1; this.rich = false; this.changed = false;
+        this.endEditSession();
         this.cleanupWidgets(this.app.virt.nodes.get(cIdx));
         this.app.blocks[cIdx].empty = false;
         this.app.applyEdit(cIdx, fChars + fLang + '\n\n' + fChars + '\n');
@@ -6042,7 +6369,7 @@
       if (fullLine === '$$' && this.app.settings.math !== false) {
         e.preventDefault();
         var mIdx = this.editing;
-        this.editing = -1; this.rich = false; this.changed = false;
+        this.endEditSession();
         this.cleanupWidgets(this.app.virt.nodes.get(mIdx));
         this.app.blocks[mIdx].empty = false;
         this.app.applyEdit(mIdx, '$$\n\n$$\n');
@@ -6053,7 +6380,7 @@
       if (/^(?:---|___|\*\*\*|——+|—{2,})$/.test(fullLine)) {
         e.preventDefault();
         var hrIdx = this.editing;
-        this.editing = -1; this.rich = false; this.changed = false;
+        this.endEditSession();
         this.cleanupWidgets(this.app.virt.nodes.get(hrIdx));
         this.app.blocks[hrIdx].empty = false;
         this.app.applyEdit(hrIdx, '---\n');
@@ -6070,7 +6397,7 @@
           var headLine = '| ' + cols.map(function (c) { return c || '列'; }).join(' | ') + ' |';
           var sepLine = '| ' + cols.map(function () { return '---'; }).join(' | ') + ' |';
           var rowLine = '| ' + cols.map(function () { return ''; }).join(' | ') + ' |';
-          this.editing = -1; this.rich = false; this.changed = false;
+          this.endEditSession();
           this.cleanupWidgets(this.app.virt.nodes.get(tIdx));
           this.app.blocks[tIdx].empty = false;
           this.app.applyEdit(tIdx, headLine + '\n' + sepLine + '\n' + rowLine + '\n');
@@ -6108,7 +6435,7 @@
 
     var splitIdx = this.editing;
     var el = this.app.virt.nodes.get(splitIdx);
-    this.editing = -1; this.rich = false; this.changed = false;
+    this.endEditSession();
     this.cleanupWidgets(el);
 
     // Heading with empty left side -> user pressed Enter at start of Heading: insert empty paragraph BEFORE heading!
@@ -6281,7 +6608,7 @@
 
     // If previous block is HR, Backspace deletes the HR!
     if (prevBlock.type === 'hr') {
-      this.editing = -1; this.rich = false; this.changed = false;
+      this.endEditSession();
       this.cleanupWidgets(app.virt.nodes.get(curIdx));
       var newCurIdx = app.mergeBlocks(prevIdx, curIdx, curMd ? curMd + '\n' : '');
       if (newCurIdx >= 0) this.enter(newCurIdx, { atStart: true });
@@ -6290,7 +6617,7 @@
 
     if (prevBlock.type !== 'paragraph' && prevBlock.type !== 'heading') {
       if (!curMd) {
-        this.editing = -1; this.rich = false; this.changed = false;
+        this.endEditSession();
         this.cleanupWidgets(app.virt.nodes.get(curIdx));
         app.removeEmptyBlockAt(curIdx);
         this.enter(prevIdx, { atStart: false });
@@ -6308,7 +6635,7 @@
     var prevRaw = prevBlock.empty ? '' : MF.blockText(app.li, prevBlock).replace(/\n+$/, '');
     var mergedRaw = (prevRaw || curMd) ? (prevRaw + curMd) + '\n' : '';
 
-    this.editing = -1; this.rich = false; this.changed = false;
+    this.endEditSession();
     this.cleanupWidgets(app.virt.nodes.get(curIdx));
     var targetIdx = app.mergeBlocks(prevIdx, curIdx, mergedRaw);
     if (targetIdx >= 0) {
@@ -6332,7 +6659,7 @@
     var curMd = MF.viewToMarkdown(view, Object.assign(app.renderOpts(), { hadNewline: false })).trim();
     if (!curMd && nextBlock.type !== 'paragraph' && nextBlock.type !== 'hr') {
       var keepNextRaw = MF.blockText(app.li, nextBlock);
-      this.editing = -1; this.rich = false; this.changed = false;
+      this.endEditSession();
       this.cleanupWidgets(app.virt.nodes.get(curIdx));
       var pulledIdx = app.mergeBlocks(curIdx, nextIdx, keepNextRaw);
       if (pulledIdx >= 0) {
@@ -6347,7 +6674,7 @@
     var nextMd = (nextBlock.type === 'hr' || nextBlock.empty) ? '' : MF.blockText(app.li, nextBlock).trim();
     var mergedRaw = (curMd || nextMd) ? (curMd + nextMd) + '\n' : '';
 
-    this.editing = -1; this.rich = false; this.changed = false;
+    this.endEditSession();
     this.cleanupWidgets(app.virt.nodes.get(curIdx));
     var targetIdx = app.mergeBlocks(curIdx, nextIdx, mergedRaw);
     if (targetIdx >= 0) {
@@ -6417,23 +6744,94 @@
     return true;
   };
 
-  Editor.prototype.nativeHistory = function (command) {
-    if (this.editing < 0) return false;
-    if (this.rich) {
-      var view = this.activeView();
-      if (!view) return false;
-      view.focus();
-      this.exec(command);
-      this.normalizeRichView(view);
-      this.markChanged();
-      return true;
+  Editor.prototype.canUndo = function () {
+    if (!this.rich) return true;
+    return !!((this._richHistory && this._richHistory.pos > 0) || this.app.undoStack.length);
+  };
+
+  Editor.prototype.canRedo = function () {
+    if (!this.rich) return true;
+    var hist = this._richHistory;
+    return !!((hist && hist.pos < hist.entries.length - 1) || (!this.changed && this.app.redoStack.length));
+  };
+
+  Editor.prototype.applyRichHistory = function (command) {
+    var idx = this.editing;
+    var hist = this._richHistory;
+    var view = this.activeView();
+    var app = this.app;
+    if (!hist || hist.idx !== idx || !view || this.composing) return false;
+    var next = hist.pos + (command === 'undo' ? -1 : 1);
+    if (next < 0 || next >= hist.entries.length) {
+      var stack = command === 'undo' ? app.undoStack : app.redoStack;
+      if (this.changed || !stack.length) return false;
+      this.exitRichInPlace(app.virt.nodes.get(idx), view);
+      return app[command]();
     }
-    var el = this.app.virt.nodes.get(this.editing);
-    var ta = el && (el.querySelector('.mf-code-area') || el.querySelector('.mf-math-area') || el.querySelector('.mf-src'));
+
+    this.syncRichHistoryCaret(view);
+    hist.pos = next;
+    hist.lastKind = null;
+    this._pendingInputType = null;
+    var entry = hist.entries[next];
+    this._applyingRichHistory = true;
+    try {
+      this.updateInlineMarkers(null, []);
+      this.removeTableTools(view);
+      this._activeCell = null;
+      view.innerHTML = entry.html;
+      view.querySelectorAll(RICH_FIXED_CONTENT).forEach(function (el) { el.contentEditable = 'false'; });
+      this.normalizeRichView(view); // Rebuilds footnote anchors and table tools.
+      this.prepareQuoteMarkers(view);
+      this.syncEmptyBlockState(idx, view);
+      view.focus({ preventScroll: true });
+      this.suppressMarkers = false;
+      this.restoreRichCaret(view, entry.caret);
+      this.updateContext();
+      this.updateFloatingTableTools();
+      app.virt.invalidate(idx);
+    } finally {
+      this._applyingRichHistory = false;
+    }
+    this.changed = next !== 0;
+    app.dirty = this.changed || this.dirtyBefore;
+    app.updateTitle();
+    app.updateChrome();
+    app.scheduleAutoSave();
+    return true;
+  };
+
+  Editor.prototype.rawHistoryInput = function (el) {
+    return el && (el.querySelector('.mf-code-area, .mf-math-area') || el.querySelector('.mf-src'));
+  };
+
+  Editor.prototype.nativeHistory = function (command) {
+    if (this.editing < 0 || this.composing) return false;
+    if (this.rich) return this.applyRichHistory(command);
+    var app = this.app;
+    var el = app.virt.nodes.get(this.editing);
+    var ta = this.rawHistoryInput(el);
     if (!ta) return false;
-    ta.focus();
+    var before = ta.value;
+    ta.focus({ preventScroll: true });
     document.execCommand(command);
-    if (ta.classList.contains('mf-src')) this.autoGrow(ta);
+    if (ta.value === before) {
+      var stack = command === 'undo' ? app.undoStack : app.redoStack;
+      if (this.changed || !stack.length || !this.commit(false)) return false;
+      ta.blur();
+      return app[command]();
+    }
+    var initial = this._rawHistoryStart;
+    var language = el.querySelector('.mf-lang-input');
+    if (initial && ta.value === initial.value && (language && language.value) === initial.language) {
+      var source = el.querySelector('.mf-src');
+      if (source && source !== ta) source.value = initial.source;
+      this.changed = false;
+      app.dirty = this.dirtyBefore;
+      app.updateTitle();
+      app.scheduleAutoSave();
+    }
+    app.updateChrome();
     return true;
   };
 

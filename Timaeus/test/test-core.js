@@ -993,7 +993,59 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   const exOnlyNl = expandAndRoundTrip('\n');
   eq('single-newline blank doc expands to 2 empty paragraphs and round-trips', exOnlyNl.emptyCount === 2 && exOnlyNl.roundTrip === '\n', true);
 
-  /* ============ 8. No artificial size ceiling ============ */
+  /* ============ 8. Rich history grouping and branch handling ============ */
+  const editor = Object.create(MF.Editor.prototype);
+  editor.editing = 0;
+  editor.rich = true;
+  const view = {};
+  const entry = (text, structure = 'P') => ({ html: structure + ':' + text, text, structure, caret: null });
+  editor.activeView = () => view;
+  const history = { idx: 0, entries: [entry('')], pos: 0, lastAt: 0, lastKind: null };
+  editor._richHistory = history;
+  let nextEntry;
+  editor.captureRichSnapshot = () => nextEntry;
+  const record = (text, kind = 'insert', structure = 'P', forceNew = false) => {
+    nextEntry = entry(text, structure);
+    editor.recordRichHistory({ kind, forceNew });
+  };
+  const originalNow = Date.now;
+  let now = 1000;
+  Date.now = () => now;
+  try {
+    record('a');
+    record('ab');
+    eq('rapid typing coalesces without overwriting the initial rich snapshot', history.entries.map(e => e.text).join('|'), '|ab');
+    record('ab，');
+    record('ab，c');
+    record('ab，cd');
+    eq('punctuation breaks rich typing groups on both sides', history.entries.map(e => e.text).join('|'), '|ab|ab，|ab，cd');
+    record('ab，cd ');
+    record('ab，cd e');
+    eq('whitespace breaks rich typing groups', history.entries.map(e => e.text).slice(-2).join('|'), 'ab，cd |ab，cd e');
+    now += 450;
+    record('ab，cd ef');
+    eq('a 450ms pause starts a new rich typing group', history.entries.map(e => e.text).slice(-2).join('|'), 'ab，cd e|ab，cd ef');
+    record('ab，cd efg', 'insert', 'P,STRONG');
+    eq('DOM structure changes force a new history entry', history.entries[history.pos - 1].structure, 'P');
+    record('ab，cd ef', 'structural', 'P', true);
+    record('ab，cd e', 'delete');
+    record('ab，cd ', 'delete');
+    eq('rapid deletion coalesces separately from structural edits', history.entries.map(e => e.text).slice(-2).join('|'), 'ab，cd ef|ab，cd ');
+    record('ab，cd ', 'delete');
+    eq('identical rich HTML does not add another entry', history.entries.map(e => e.text).slice(-2).join('|'), 'ab，cd ef|ab，cd ');
+    history.pos--;
+    record('ab，cd efZ', 'insert');
+    eq('editing after undo discards the rich redo branch', history.entries.map(e => e.text).slice(-2).join('|'), 'ab，cd ef|ab，cd efZ');
+    eq('new rich branch is positioned at its tip', history.pos, history.entries.length - 1);
+    for (let i = 0; i < 210; i++) record(String(i), 'structural', 'P', true);
+    eq('rich history is bounded at 200 entries', history.entries.length, 200);
+    eq('rich history cap preserves the clean baseline', history.entries[0].text, '');
+    eq('rich history cap keeps the newest entry current', history.entries[history.pos].text, '209');
+  } finally {
+    Date.now = originalNow;
+  }
+
+  /* ============ 9. No artificial size ceiling ============ */
   // A representative section: heading, prose, list, code, table, quote.
   const unit = [
     '## Section heading', '',

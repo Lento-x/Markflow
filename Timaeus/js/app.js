@@ -1529,8 +1529,8 @@
     var d = this.dom;
     if (!d.btnUndo) return;
     var editing = this.editor && this.editor.isEditing();
-    d.btnUndo.disabled = !this.undoStack.length && !editing;
-    d.btnRedo.disabled = !this.redoStack.length && !editing;
+    d.btnUndo.disabled = editing ? !this.editor.canUndo() : !this.undoStack.length;
+    d.btnRedo.disabled = editing ? !this.editor.canRedo() : !this.redoStack.length;
     d.btnSave.disabled = !!this._savePromise;
     d.btnSave.title = this._savePromise ? '正在保存…' : (this.dirty ? '保存未保存的修改 (Ctrl+S)' : '保存 (Ctrl+S)');
     d.btnSave.setAttribute('aria-label', this.dirty ? '保存（有未保存修改）' : '保存');
@@ -1746,6 +1746,7 @@
       var view = this.editor.activeView();
       if (view) {
         view.focus({ preventScroll: true });
+        this.editor.syncRichHistoryCaret(view);
         this.editor.exec('insertHTML', '<img class="mf-img" src="' + MF.escapeHtml(resolved) + '" alt="' + MF.escapeHtml(alt) + '">');
         this.editor.markChanged();
         return true;
@@ -2322,8 +2323,8 @@
       [function (e) { return mod(e) && !e.shiftKey && low(e) === 'b'; }, fmt('bold')],
       [function (e) { return mod(e) && !e.shiftKey && low(e) === 'i'; }, fmt('italic')],
       [function (e) { return mod(e) && !e.shiftKey && low(e) === 'u'; }, fmt('underline')],
-      [function (e) { return mod(e) && !e.shiftKey && low(e) === 'z' && !editing(); }, function () { self.undo(); }],
-      [function (e) { return mod(e) && (low(e) === 'y' || (e.shiftKey && low(e) === 'z')) && !editing(); }, function () { self.redo(); }],
+      [function (e) { return mod(e) && !e.altKey && !e.shiftKey && low(e) === 'z' && !editing(); }, function () { self.undo(); }],
+      [function (e) { return mod(e) && !e.altKey && ((!e.shiftKey && low(e) === 'y') || (e.shiftKey && low(e) === 'z')) && !editing(); }, function () { self.redo(); }],
       [byCode('KeyT'), fmt('table')],
       [byCode('KeyK', true), fmt('codeblock')],
       [byCode('KeyQ', true), fmt('quote')],

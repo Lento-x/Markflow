@@ -282,7 +282,7 @@ async function runSmoke() {
   const scrollEdit = await run('(async()=>{const a=window.__app;await a.openDemo();var idx=a.blocks.findIndex(b=>b.type==="paragraph");a.editor.enter(idx);var view=a.virt.nodes.get(idx).querySelector(".mf-view");a.editor.placeCaret(view,false);document.execCommand("insertText",false," 保留");a.virt.scrollToIndex(a.blocks.length-1);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));var kept=a.virt.nodes.has(idx);var raw=a.serialize();return {kept:kept,ok:raw.indexOf("保留")>=0};})()');
   rec('scrolling retains the active edited block and its changes', scrollEdit.kept && scrollEdit.ok, scrollEdit);
   const nativeHistory = await run('(async()=>{const a=window.__app;var nl=String.fromCharCode(10);await a.openText("撤销 文本"+nl,"history.md",null);var view=a.dom.content.querySelector(".mf-view");a.editor.selectText(view,"文本");a.action("bold");var bold=!!view.querySelector("strong,b");a.undo();var undone=!view.querySelector("strong,b");a.redo();var redone=!!view.querySelector("strong,b");var raw=a.serialize();return {bold:bold,undone:undone,redone:redone,raw:raw};})()');
-  rec('native undo/redo works during an uncommitted rich edit', nativeHistory.bold && nativeHistory.undone && nativeHistory.redone && nativeHistory.raw.indexOf("**文本**") >= 0, nativeHistory);
+  rec('undo/redo works during an uncommitted rich edit', nativeHistory.bold && nativeHistory.undone && nativeHistory.redone && nativeHistory.raw.indexOf("**文本**") >= 0, nativeHistory);
   const clickEdit = await run('(async()=>{const a=window.__app;var nl=String.fromCharCode(10);await a.openText("鼠标 点击 文本"+nl,"click.md",null);var view=a.dom.content.querySelector(".mf-view");var r=view.getBoundingClientRect();var init={bubbles:true,cancelable:true,clientX:r.left+20,clientY:r.top+10};view.dispatchEvent(new MouseEvent("mousedown",init));view.dispatchEvent(new MouseEvent("mouseup",init));view.querySelector("p").dispatchEvent(new MouseEvent("click",init));var rich=a.editor.isEditing()&&view.contentEditable==="true"&&!a.dom.content.querySelector(".mf-src");a.editor.commit(true);return {rich:rich};})()');
   rec('real click event enters in-place editing without a source box', clickEdit.rich, clickEdit);
   const context = await run('(async()=>{const a=window.__app;var nl=String.fromCharCode(10);await a.openText(["# 标题","","普通 **粗体** *斜体* ~~删除~~ <u>下划线</u> `代码` ==高亮== [链接](https://example.com) $x^2$",""].join(nl),"context.md",null);function caret(node,offset){var r=document.createRange();r.setStart(node,offset);r.collapse(true);var s=getSelection();s.removeAllRanges();s.addRange(r);a.editor.updateContext();}var hv=a.virt.nodes.get(0).querySelector(".mf-view");a.editor.enter(0);var h=hv.querySelector("h1"),heading=true;for(var i=0;i<3;i++){var pos=[0,1,h.firstChild.nodeValue.length][i];caret(h.firstChild,pos);heading=heading&&document.querySelector("[data-act=h1]").classList.contains("active")&&document.getElementById("block-format-label").textContent==="H1"&&getComputedStyle(h,"::before").content.indexOf("H1")>=0;}var pi=a.blocks.findIndex(b=>b.type==="paragraph");var view=a.virt.nodes.get(pi).querySelector(".mf-view");a.editor.enter(pi);var specs=[["strong","bold","**"],["em","italic","*"],["del","strike","~~"],["u","underline","<u>"],["code.mf-code","code","`"],["mark","mark","=="],["a.mf-link","link","["]],checks={},unique={};for(var j=0;j<specs.length;j++){var sp=specs[j],el=view.querySelector(sp[0]),ok=true;for(var k=0;k<3;k++){var p=[0,1,el.firstChild.nodeValue.length][k];caret(el.firstChild,p);var markerId=el.getAttribute("data-mf-inline-id"),markers=Array.from(el.parentElement.querySelectorAll(".mf-delimiter")).filter(function(x){return x.getAttribute("data-mf-for")===markerId;});ok=ok&&document.querySelector("[data-act="+sp[1]+"]").classList.contains("active")&&el.classList.contains("mf-inline-context")&&markers.length>=2&&markers[0].contentEditable==="true"&&markers[0].textContent.indexOf(sp[2])>=0;var uniqueHere=markers.length===(sp[1]==="link"?4:2)&&markers.every(function(m){return m.contentEditable==="true";})&&getComputedStyle(el,"::before").content==="none"&&getComputedStyle(el,"::after").content==="none";unique[sp[1]]=unique[sp[1]]!==false&&uniqueHere;}checks[sp[1]]=ok;}var math=view.querySelector(".katex"),mr=document.createRange();mr.selectNodeContents(math);var ms=getSelection();ms.removeAllRanges();ms.addRange(mr);a.editor.updateContext();var mathId=math.getAttribute("data-mf-inline-id"),mathMarkers=Array.from(math.parentElement.querySelectorAll(".mf-delimiter")).filter(function(x){return x.getAttribute("data-mf-for")===mathId;});var mathActive=document.querySelector("[data-act=mathblock]").classList.contains("active")&&math.classList.contains("mf-inline-context")&&mathMarkers.length===2&&mathMarkers[0].textContent==="$";var mathUnique=mathMarkers.every(function(m){return m.contentEditable==="true";})&&getComputedStyle(math,"::before").content==="none"&&getComputedStyle(math,"::after").content==="none";return {heading:heading,checks:checks,mathActive:mathActive,unique:unique,mathUnique:mathUnique};})()');
@@ -655,6 +655,295 @@ async function runSmoke() {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: modifiers || [] });
     await wait(25);
   }
+
+  async function richHistoryState(tag) {
+    return run(`((tag) => {
+      const a = window.__app, editor = a.editor, view = editor.activeView();
+      const sel = getSelection(), node = sel.anchorNode;
+      const anchor = node && (node.nodeType === 1 ? node : node.parentElement);
+      const marker = anchor && anchor.closest('.mf-delimiter');
+      const owner = view && view.querySelector(tag);
+      const clean = view && view.cloneNode(true);
+      if (clean) clean.querySelectorAll('.mf-delimiter, .mf-table-tools').forEach(el => el.remove());
+      return {
+        editing: editor.editing, dirty: a.dirty, changed: editor.changed,
+        undoDisabled: document.getElementById('btn-undo').disabled,
+        redoDisabled: document.getElementById('btn-redo').disabled,
+        text: clean && clean.textContent.replace(/\u200b/g, ''),
+        formatted: owner ? owner.textContent : null,
+        marker: marker && { role: marker.dataset.mfRole, text: marker.textContent, offset: sel.anchorOffset,
+          visible: marker.getBoundingClientRect().width > 0 }
+      };
+    })(${JSON.stringify(tag)})`);
+  }
+
+  async function checkDelimiterHistory(tag, delimiter, role, label = 'text') {
+    const prefix = '前置文本', suffix = '后续';
+    const md = prefix + delimiter + label + delimiter + suffix + '\n';
+    const coords = await run(`(async () => {
+      const a = window.__app;
+      await a.openText(${JSON.stringify(md)}, 'rich-history.md', null);
+      const rect = a.content.querySelector(${JSON.stringify(tag)}).getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+    await sendMouseClick(coords.x, coords.y);
+    await run(`(() => {
+      const editor = window.__app.editor;
+      const owner = editor.activeView().querySelector(${JSON.stringify(tag)});
+      editor.placeCaretInInlineOwner(owner, true);
+      const span = editor.inlineMarkerGroupFor(owner).spans[${JSON.stringify(role)}];
+      editor.placeCaretInSpan(span, span.textContent.length);
+    })()`);
+    const initial = await richHistoryState(tag);
+    const deleted = [], undone = [], redone = [];
+    for (const _ of delimiter) {
+      await sendKey('Backspace');
+      deleted.push(await richHistoryState(tag));
+    }
+    for (const _ of delimiter) {
+      await sendKey('Z', ['control']);
+      undone.push(await richHistoryState(tag));
+    }
+    const restored = undone[undone.length - 1];
+    await sendKey('Z', ['control']); // A no-op on a clean document.
+    const clean = await richHistoryState(tag);
+    for (const _ of delimiter) {
+      await sendKey('Z', ['control', 'shift']);
+      redone.push(await richHistoryState(tag));
+    }
+    if (tag === 'strong' && role === 'close') {
+      win.webContents.send('menu:action', { action: 'undo' });
+      await wait(25);
+      const menuUndo = await richHistoryState(tag);
+      win.webContents.send('menu:action', { action: 'redo' });
+      await wait(25);
+      const menuRedo = await richHistoryState(tag);
+      await sendKey('Z', ['control']);
+      await sendKey('Z', ['control']);
+      await sendKey('Y', ['control']);
+      const ctrlYFirst = await richHistoryState(tag);
+      await sendKey('Y', ['control']);
+      const ctrlYSecond = await richHistoryState(tag);
+      rec(label + ' native menu IPC uses the same rich history',
+        menuUndo.text === deleted[0].text && menuRedo.text === deleted[1].text, { menuUndo, menuRedo });
+      rec('Windows Ctrl+Y redoes both rich delimiter edits',
+        ctrlYFirst.text === deleted[0].text && ctrlYSecond.text === deleted[1].text &&
+        ctrlYSecond.redoDisabled, { ctrlYFirst, ctrlYSecond });
+    }
+    for (const _ of delimiter) await sendKey('Z', ['control']);
+    const serialized = await run('window.__app.serialize()');
+    function expected(removed) {
+      const shortened = delimiter.slice(0, delimiter.length - removed);
+      return prefix + (role === 'open' ? shortened : delimiter) + label +
+        (role === 'close' ? shortened : delimiter) + suffix;
+    }
+    rec(`rich history restores the ${role} ${delimiter} delimiter, style, caret and saved state`,
+      initial.editing === 0 && initial.undoDisabled && initial.redoDisabled &&
+      deleted.every((s, i) => s.text === expected(i + 1) && s.formatted === null && s.dirty && !s.undoDisabled) &&
+      undone.slice(0, -1).every((s, i) => s.text === expected(delimiter.length - i - 1) && s.dirty && !s.redoDisabled) &&
+      restored.formatted === label && restored.marker && restored.marker.visible &&
+      restored.marker.role === role && restored.marker.text === delimiter && restored.marker.offset === delimiter.length &&
+      !restored.dirty && !restored.changed && restored.undoDisabled && !restored.redoDisabled &&
+      clean.editing === 0 && !clean.dirty && clean.formatted === label &&
+      redone.every((s, i) => s.text === expected(i + 1) && s.formatted === null && s.dirty) &&
+      redone[redone.length - 1].redoDisabled && serialized === md,
+      { initial, deleted, undone, clean, redone, serialized });
+  }
+
+  await checkDelimiterHistory('strong', '**', 'close', '加粗文本');
+  await checkDelimiterHistory('strong', '**', 'open', '开头加粗');
+  await checkDelimiterHistory('em', '*', 'close');
+  await checkDelimiterHistory('del', '~~', 'close');
+  await checkDelimiterHistory('mark', '==', 'close');
+  await checkDelimiterHistory('code', '`', 'close');
+
+  await run(`(async () => {
+    const a = window.__app;
+    await a.openText('起始', 'live-trigger-history.md', null);
+    a.editor.enter(0, { atStart: false });
+  })()`);
+  await sendChars('**实时加粗**');
+  const liveFormatted = await richHistoryState('strong');
+  await sendKey('Z', ['control']);
+  const liveLiteral = await richHistoryState('strong');
+  await sendKey('Z', ['control', 'shift']);
+  const liveRedone = await richHistoryState('strong');
+  rec('live bold trigger has a separate literal Markdown undo step',
+    liveFormatted.formatted === '实时加粗' && liveLiteral.formatted === null && liveLiteral.text === '起始**实时加粗**' &&
+    liveRedone.formatted === '实时加粗', { liveFormatted, liveLiteral, liveRedone });
+
+  await run(`(async () => {
+    const a = window.__app;
+    await a.openText(${JSON.stringify('abcdef\n')}, 'rich-range-history.md', null);
+    a.editor.enter(0, { caretOffset: 1 });
+    const first = a.editor.activeView().querySelector('p').firstChild;
+    const second = first.splitText(2);
+    getSelection().setBaseAndExtent(second, 2, first, 1);
+  })()`);
+  await sendKey('B', ['control']);
+  const rangeBold = await richHistoryState('strong,b');
+  await sendKey('Z', ['control']);
+  const rangeUndo = await run(`(() => {
+    const a = window.__app, sel = getSelection();
+    return { selected: sel.toString(), anchor: sel.anchorOffset, focus: sel.focusOffset,
+      sameNode: sel.anchorNode === sel.focusNode, dirty: a.dirty };
+  })()`);
+  await sendKey('Z', ['control', 'shift']);
+  const rangeRedo = await richHistoryState('strong,b');
+  rec('rich history restores a backward selection spanning split text nodes',
+    rangeBold.formatted === 'bcd' && rangeUndo.selected === 'bcd' && rangeUndo.sameNode &&
+    rangeUndo.anchor === 4 && rangeUndo.focus === 1 && !rangeUndo.dirty && rangeRedo.formatted === 'bcd',
+    { rangeBold, rangeUndo, rangeRedo });
+
+  await run(`(async () => {
+    const a = window.__app;
+    await a.openText('', 'custom-delimiter-history.md', null);
+    a.editor.enter(0, { atStart: true });
+  })()`);
+  await sendChars('__自定义__');
+  await sendKey('Z', ['control']);
+  await sendKey('Z', ['control', 'shift']);
+  const customBold = await run(`(() => {
+    const editor = window.__app.editor, owner = editor.activeView().querySelector('strong');
+    if (!owner) return null;
+    editor.placeCaretInInlineOwner(owner, true);
+    const group = editor.inlineMarkerGroupFor(owner);
+    return { body: owner.textContent, open: group.spans.open.textContent, close: group.spans.close.textContent };
+  })()`);
+  rec('rich history keeps custom inline delimiter attributes',
+    customBold && customBold.body === '自定义' && customBold.open === '__' && customBold.close === '__', customBold);
+
+  await run(`(async () => {
+    const a = window.__app;
+    await a.openText('', 'rich-ime-history.md', null);
+    a.editor.enter(0, { atStart: true });
+  })()`);
+  await sendChars('a');
+  const debug = win.webContents.debugger;
+  debug.attach('1.3');
+  try {
+    await debug.sendCommand('Input.imeSetComposition', { text: 'sh', selectionStart: 2, selectionEnd: 2 });
+    await debug.sendCommand('Input.imeSetComposition', { text: 'shuju', selectionStart: 5, selectionEnd: 5 });
+    await debug.sendCommand('Input.insertText', { text: '数据' });
+  } finally {
+    debug.detach();
+  }
+  await sendChars('b');
+  const imeTyped = await richHistoryState('p');
+  await sendKey('Z', ['control']);
+  const imeUndoTyping = await richHistoryState('p');
+  await sendKey('Z', ['control']);
+  const imeUndoCommit = await richHistoryState('p');
+  await sendKey('Z', ['control', 'shift']);
+  const imeRedoCommit = await richHistoryState('p');
+  rec('rich IME composition is one undo step between ordinary input',
+    imeTyped.text === 'a数据b' && imeUndoTyping.text === 'a数据' && imeUndoCommit.text === 'a' &&
+    imeRedoCommit.text === 'a数据', { imeTyped, imeUndoTyping, imeUndoCommit, imeRedoCommit });
+
+  async function sendBeforeInputHistory(inputType) {
+    return run(`(() => {
+      const view = window.__app.editor.activeView();
+      const event = new InputEvent('beforeinput', { inputType: ${JSON.stringify(inputType)}, bubbles: true, cancelable: true });
+      view.dispatchEvent(event);
+      return event.defaultPrevented;
+    })()`);
+  }
+  await run(`(async () => {
+    const a = window.__app;
+    await a.openText('', 'heading-trigger-history.md', null);
+    a.editor.enter(0, { atStart: true });
+  })()`);
+  await sendChars('# ');
+  const headingFormatted = await richHistoryState('h1');
+  const caughtUndo = await sendBeforeInputHistory('historyUndo');
+  const headingLiteral = await richHistoryState('h1');
+  const caughtRedo = await sendBeforeInputHistory('historyRedo');
+  const headingRedone = await richHistoryState('h1');
+  rec('beforeinput undo and redo restore literal heading prefixes and their formatted blocks',
+    headingFormatted.formatted !== null && caughtUndo && headingLiteral.formatted === null &&
+    headingLiteral.text.replace(/\u00a0/g, ' ') === '# ' && caughtRedo && headingRedone.formatted !== null,
+    { headingFormatted, headingLiteral, headingRedone, caughtUndo, caughtRedo });
+
+  const splitSource = '第一段第二段\n';
+  await run(`(async () => {
+    const a = window.__app;
+    await a.openText(${JSON.stringify(splitSource)}, 'rich-split-history.md', null);
+    a.editor.enter(0, { caretOffset: 3 });
+  })()`);
+  await sendKey('Return');
+  const splitRich = await richHistoryState('p');
+  await sendChars('新增');
+  const typedRich = await richHistoryState('p');
+  await sendKey('Z', ['control']);
+  const localUndo = await richHistoryState('p');
+  await sendKey('Z', ['control']);
+  const splitUndo = await run('({ raw: window.__app.serialize(), dirty: window.__app.dirty, editing: window.__app.editor.editing })');
+  await run('window.__app.editor.enter(0, { atStart: true })');
+  const splitCanRedo = await richHistoryState('p');
+  await sendKey('Y', ['control']);
+  const splitRedo = await run('({ raw: window.__app.serialize(), dirty: window.__app.dirty, editing: window.__app.editor.editing })');
+  rec('rich history falls through to document undo and redo for an Enter split',
+    splitRich.editing === 2 && splitRich.text === '第二段' && typedRich.text === '新增第二段' &&
+    localUndo.editing === 2 && localUndo.text === '第二段' && localUndo.dirty && !localUndo.changed &&
+    splitUndo.raw === splitSource && !splitUndo.dirty && splitUndo.editing === -1 &&
+    !splitCanRedo.redoDisabled && splitRedo.raw === '第一段\n\n第二段\n' && splitRedo.dirty && splitRedo.editing === -1,
+    { splitRich, typedRich, localUndo, splitUndo, splitCanRedo, splitRedo });
+
+  const quoteSource = '> 第一层\n> > 内层\n> >\n> >\n> > 尾段\n';
+  await run(`(async () => {
+    const a = window.__app;
+    await a.openText(${JSON.stringify(quoteSource)}, 'rich-quote-history.md', null);
+    a.editor.enter(0, { atStart: false });
+  })()`);
+  const quoteState = () => run(`(() => {
+    const a = window.__app, view = a.editor.activeView();
+    return {
+      raw: MF.viewToMarkdown(view, { hadNewline: true }),
+      markers: Array.from(view.querySelectorAll('.mf-quote-marker'), m => [m.textContent, m.contentEditable]),
+      nested: view.querySelectorAll('blockquote blockquote').length,
+      empty: view.querySelectorAll('blockquote p > br').length, dirty: a.dirty
+    };
+  })()`);
+  const quoteBefore = await quoteState();
+  await sendKey('Return');
+  const quoteEdited = await quoteState();
+  await sendKey('Z', ['control']);
+  const quoteUndo = await quoteState();
+  await sendKey('Z', ['control', 'shift']);
+  const quoteRedo = await quoteState();
+  await sendKey('Z', ['control']);
+  rec('rich history preserves nested quote depth, editable markers and empty lines',
+    quoteBefore.nested > 0 && quoteBefore.empty > 0 && quoteEdited.raw !== quoteBefore.raw &&
+    JSON.stringify(quoteUndo) === JSON.stringify(quoteBefore) && JSON.stringify(quoteRedo) === JSON.stringify(quoteEdited) &&
+    await run('window.__app.serialize()') === quoteSource, { quoteBefore, quoteEdited, quoteUndo, quoteRedo });
+
+  await run(`(async () => {
+    const a = window.__app;
+    await a.openText(${JSON.stringify('start\n')}, 'raw-history-bridge.md', null);
+    a.setMode('source');
+    a.applyEdit(0, ${JSON.stringify('baseline\n')});
+    a.editor.enter(0, { atStart: false });
+  })()`);
+  await sendChars('X');
+  await sendKey('Z', ['control']);
+  const rawUndo = await run(`(() => {
+    const a = window.__app;
+    return { value: document.querySelector('.mf-src').value, changed: a.editor.changed, dirty: a.dirty };
+  })()`);
+  await sendKey('Y', ['control']);
+  const rawRedo = await run("document.querySelector('.mf-src').value");
+  await sendKey('Z', ['control']);
+  await sendKey('Z', ['control']);
+  const rawDocumentUndo = await run(`(() => {
+    const a = window.__app;
+    const state = { editing: a.editor.editing, dirty: a.dirty, raw: a.serialize() };
+    a.setMode('live');
+    return state;
+  })()`);
+  rec('source textarea native history restores its baseline and falls through to document undo',
+    rawUndo.value === 'baseline' && !rawUndo.changed && rawUndo.dirty && rawRedo === 'baselineX' &&
+    rawDocumentUndo.raw === 'start\n' && !rawDocumentUndo.dirty && rawDocumentUndo.editing === -1,
+    { rawUndo, rawRedo, rawDocumentUndo });
 
   const selMd = [
     '第一段文字：这是一段用于测试跨段落拖拽选择的正文，含[链接测试](https://example.com)与脚注[^1]。',
