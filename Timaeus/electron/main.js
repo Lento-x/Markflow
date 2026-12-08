@@ -117,8 +117,9 @@ function getMeta(w) {
   if (!m) {
     m = {
       filePath: null, fileKey: '', fileName: '未命名.md', dirty: false,
-      pendingPath: null, pendingKey: '', pendingAction: null,
-      isBlank: true, ready: false, allowClose: false, closePending: false
+      pendingOpen: null, pendingAction: null,
+      isBlank: true, ready: false, rendererFailed: false, rendererEpoch: 0,
+      allowClose: false, closePending: false
     };
     windowMeta.set(w, m);
   }
@@ -139,10 +140,6 @@ function setWindowFile(w, info) {
   m.fileName = nextName;
   m.dirty = nextDirty;
   m.isBlank = nextBlank;
-  if (p && m.pendingKey === m.fileKey) {
-    m.pendingPath = null;
-    m.pendingKey = '';
-  }
   if (changed) scheduleMenuRebuild();
   return true;
 }
@@ -150,7 +147,8 @@ function setWindowFile(w, info) {
 function isWindowBlank(w) {
   if (!w || w.isDestroyed()) return false;
   const m = getMeta(w);
-  return !!m.isBlank && !m.fileKey && !m.pendingKey && !m.pendingAction && !m.dirty;
+  return m.isBlank && !m.fileKey && !m.pendingOpen && !m.pendingAction && !m.dirty &&
+    !m.rendererFailed && !m.closePending && !m.allowClose;
 }
 
 function findWindowByFile(filePath, excludeWin) {
@@ -159,7 +157,7 @@ function findWindowByFile(filePath, excludeWin) {
   for (const w of windows) {
     if (w.isDestroyed() || w === excludeWin) continue;
     const m = getMeta(w);
-    if (m.fileKey === key || m.pendingKey === key) return w;
+    if (!m.rendererFailed && (m.fileKey === key || m.pendingOpen?.key === key)) return w;
   }
   return null;
 }
@@ -209,24 +207,57 @@ function cascadeBounds(state, refWin) {
   return out;
 }
 
+function rendererAvailable(w, meta) {
+  return !w.isDestroyed() && meta.ready && !meta.rendererFailed && !w.webContents.isDestroyed() && !w.webContents.isCrashed();
+}
+
+async function runPendingOpen(w, meta) {
+  const request = meta.pendingOpen;
+  if (!request || request.started || !rendererAvailable(w, meta)) return;
+  request.started = true;
+  const argument = JSON.stringify(request.path).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  try {
+    // Await the open itself so canceling before doc:read still releases the path.
+    const result = await w.webContents.executeJavaScript(`(async () => {
+      const a = window.__app;
+      if (!a || typeof a.openPath !== 'function') return null;
+      try {
+        if (!await a.openPath(${argument}, { skipFocusOther: true })) return false;
+        return { path: a.filePath, name: a.fileName, dirty: !!(a.dirty || a.editor?.changed) };
+      } catch (err) {
+        a.toast('打开失败：' + (err && err.message || err), 'error');
+        return false;
+      }
+    })()`);
+    if (meta.pendingOpen !== request || w.isDestroyed()) return;
+    if (result === null) meta.rendererFailed = true;
+    // Keep the successful path reserved if the renderer's win:setFile is still in flight.
+    if (result && !meta.fileKey && normalizePathKey(result.path) === request.key) {
+      setWindowFile(w, result);
+    }
+  } catch (_) {
+    // The renderer can disappear while its promise is pending.
+  } finally {
+    if (meta.pendingOpen === request) {
+      meta.pendingOpen = null;
+      scheduleMenuRebuild();
+    }
+  }
+}
+
 function deliverOpenPath(w, filePath) {
   if (!w || w.isDestroyed() || !filePath) return;
-  const m = getMeta(w);
+  const meta = getMeta(w);
   const resolved = path.resolve(filePath);
-  m.isBlank = false;
-  m.pendingPath = resolved;
-  m.pendingKey = normalizePathKey(resolved);
-  m.pendingAction = null;
-  if (m.ready && !w.webContents.isLoading()) {
-    w.webContents.send('open-path', resolved);
-  }
+  meta.pendingOpen = { path: resolved, key: normalizePathKey(resolved), started: false };
+  runPendingOpen(w, meta);
 }
 
 function deliverAction(w, action) {
   if (!w || w.isDestroyed() || !action) return;
   const m = getMeta(w);
   m.isBlank = false;
-  if (m.ready && !w.webContents.isLoading()) {
+  if (rendererAvailable(w, m)) {
     m.pendingAction = null;
     w.webContents.send('menu:action', { action, inNewWindow: true });
   } else {
@@ -239,17 +270,24 @@ async function confirmCloseWindow(w, opts) {
   if (!w || w.isDestroyed()) return 'closed';
   const meta = getMeta(w);
   if (meta.allowClose) return 'allowed';
-  let dirty = false;
+  let dirty = meta.dirty;
   let rendererAlive = false;
+  const epoch = meta.rendererEpoch;
+  const sameRenderer = () => rendererAvailable(w, meta) && meta.rendererEpoch === epoch;
   try {
-    if (meta.ready && !w.webContents.isDestroyed() && !w.webContents.isCrashed()) {
-      dirty = await w.webContents.executeJavaScript('!!(window.__app && (window.__app.dirty || (window.__app.editor && window.__app.editor.changed)))');
-      rendererAlive = true;
+    if (sameRenderer()) {
+      const reported = await w.webContents.executeJavaScript(`(() => {
+        const a = window.__app;
+        return a && typeof a.dirty === 'boolean' ? !!(a.dirty || a.editor?.changed) : null;
+      })()`);
+      if (sameRenderer() && typeof reported === 'boolean') {
+        dirty = reported;
+        rendererAlive = true;
+      }
     }
-  } catch (_) {
-    dirty = !!meta.dirty;
-  }
-  if (!dirty) return 'clean';
+  } catch (_) {}
+  if (w.isDestroyed()) return 'closed';
+  if (rendererAlive && !dirty) return 'clean';
 
   focusWindow(w);
   if (rendererAlive) {
@@ -257,27 +295,31 @@ async function confirmCloseWindow(w, opts) {
       const outcome = await w.webContents.executeJavaScript(
         'window.__app && window.__app.confirmWindowClose ? window.__app.confirmWindowClose(' + JSON.stringify({ quitting: !!opts.quitting }) + ') : "fallback"'
       );
-      if (outcome === 'saved' || outcome === 'discard' || outcome === 'cancel') return outcome;
+      if (sameRenderer() && (outcome === 'saved' || outcome === 'discard' || outcome === 'cancel')) return outcome;
     } catch (_) {}
   }
 
-  // Safe fallback only if renderer is unavailable/crashed so the user can never be trapped.
-  const r = await dialog.showMessageBox(w, {
-    type: 'warning', buttons: ['保存', '不保存', '取消'], defaultId: 0, cancelId: 2,
-    message: '“' + (meta.fileName || '未命名.md') + '”有未保存的修改。',
-    detail: opts.quitting ? '退出前是否保存？' : '关闭前是否保存？'
-  });
-  if (r.response === 0) {
-    try {
-      const ok = await w.webContents.executeJavaScript('window.__app.save().then(ok=>ok===true,()=>false)');
-      if (ok) {
-        const stillDirty = await w.webContents.executeJavaScript('!!window.__app.dirty');
-        if (!stillDirty) return 'saved';
-      }
-    } catch (_) {}
-    return 'cancel';
-  }
-  return r.response === 1 ? 'discard' : 'cancel';
+  if (w.isDestroyed()) return 'closed';
+  const docName = '“' + meta.fileName + '”';
+  try {
+    const r = await dialog.showMessageBox(w, {
+      type: 'warning', buttons: ['保存', '不保存', '取消'], defaultId: 0, cancelId: 2,
+      message: dirty || meta.dirty ? docName + '有未保存的修改。' : '无法确认' + docName + '中的修改是否已保存。',
+      detail: opts.quitting ? '退出前是否保存？' : '关闭前是否保存？'
+    });
+    if (r.response === 1) return 'discard';
+    if (r.response === 0 && rendererAvailable(w, meta)) {
+      const saveEpoch = meta.rendererEpoch;
+      const saved = await w.webContents.executeJavaScript(`(async () => {
+        const a = window.__app;
+        if (!a || typeof a.save !== 'function') return false;
+        const ok = await a.save();
+        return ok === true && a === window.__app && a.dirty === false && !a.editor?.changed;
+      })()`);
+      if (saved === true && rendererAvailable(w, meta) && meta.rendererEpoch === saveEpoch) return 'saved';
+    }
+  } catch (_) {}
+  return w.isDestroyed() ? 'closed' : 'cancel';
 }
 
 function createWindow(opts) {
@@ -302,11 +344,7 @@ function createWindow(opts) {
   windows.add(w);
   const meta = getMeta(w);
   if (opts.initialPath) {
-    const resolved = path.resolve(opts.initialPath);
-    meta.isBlank = false;
-    meta.pendingPath = resolved;
-    meta.pendingKey = normalizePathKey(resolved);
-    meta.fileName = path.basename(resolved);
+    deliverOpenPath(w, opts.initialPath);
   } else if (opts.initialAction) {
     meta.isBlank = false;
     meta.pendingAction = opts.initialAction;
@@ -328,16 +366,38 @@ function createWindow(opts) {
   w.on('maximize', scheduleStateSave);
   w.on('unmaximize', scheduleStateSave);
 
-  w.loadFile(path.join(__dirname, '..', 'index.html'));
   w.once('ready-to-show', () => {
     if (isFirst && state.maximized && !isSmoke) w.maximize();
     w.show();
   });
-  w.webContents.once('did-finish-load', () => {
+  const rendererFailed = () => {
+    meta.ready = false;
+    meta.rendererFailed = true;
+    meta.rendererEpoch++;
+    meta.pendingOpen = null;
+    meta.pendingAction = null;
+    scheduleMenuRebuild();
+  };
+  w.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
+    if (!isMainFrame || isInPlace) return;
+    meta.ready = false;
+    meta.rendererEpoch++;
+    if (meta.pendingOpen?.started) {
+      meta.pendingOpen = null;
+      scheduleMenuRebuild();
+    }
+  });
+  w.webContents.on('did-fail-load', (_e, code, _description, _url, isMainFrame) => {
+    if (isMainFrame && code !== -3) rendererFailed();
+  });
+  w.webContents.on('render-process-gone', rendererFailed);
+  w.webContents.on('destroyed', rendererFailed);
+  w.webContents.on('did-finish-load', () => {
     meta.ready = true;
+    meta.rendererFailed = false;
     if (w.isDestroyed()) return;
-    if (meta.pendingPath) {
-      w.webContents.send('open-path', meta.pendingPath);
+    if (meta.pendingOpen) {
+      runPendingOpen(w, meta);
     } else if (meta.pendingAction) {
       const act = meta.pendingAction;
       meta.pendingAction = null;
@@ -372,12 +432,18 @@ function createWindow(opts) {
   });
   w.on('closed', () => {
     clearTimeout(saveStateTimer);
+    meta.pendingOpen = null;
     windows.delete(w);
     if (lastFocusedWin === w) lastFocusedWin = getFocusedWindow();
     scheduleMenuRebuild();
   });
 
   lastFocusedWin = w;
+  const loading = w.loadFile(path.join(__dirname, '..', 'index.html'));
+  const loadEpoch = meta.rendererEpoch;
+  loading.catch(() => {
+    if (!w.isDestroyed() && !meta.ready && meta.rendererEpoch === loadEpoch) rendererFailed();
+  });
   scheduleMenuRebuild();
   return w;
 }
@@ -676,7 +742,8 @@ function buildMenu() {
           items.push({ type: 'separator' });
           list.forEach((w, idx) => {
             const m = getMeta(w);
-            const label = (idx + 1) + '. ' + (m.dirty ? '• ' : '') + (m.fileName || '未命名.md');
+            const name = !m.fileKey && m.pendingOpen ? path.basename(m.pendingOpen.path) : m.fileName;
+            const label = (idx + 1) + '. ' + (m.dirty ? '• ' : '') + name;
             items.push({ label, type: 'checkbox', checked: w === focused, click: () => focusWindow(w) });
           });
         }

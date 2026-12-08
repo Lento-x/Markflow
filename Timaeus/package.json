@@ -8,10 +8,10 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node test/test-core.js",
+    "test": "node test/test-core.js && node test/test-persistence.js && node test/test-pack.js",
     "smoke": "electron . --smoke",
     "bench": "node test/bench-large.js",
-    "pack": "electron-packager . Timaeus --platform=win32 --arch=x64 --out=release --overwrite --icon=assets/icon.ico --app-version=3.0.3 --ignore=release/ --ignore=test/ --ignore=samples/ --ignore=.git/ --ignore=assets/make_icon.py"
+    "pack": "node tools/pack.js"
   },
   "dependencies": {
     "katex": "^0.16.11",

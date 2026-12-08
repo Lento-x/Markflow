@@ -1,0 +1,329 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const fsp = require('node:fs/promises');
+const Module = require('node:module');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const { setImmediate: tick } = require('node:timers/promises');
+const vm = require('node:vm');
+
+const ipc = new Map();
+const app = Object.assign(new EventEmitter(), {
+  whenReady: async () => {}, requestSingleInstanceLock: () => true,
+  isReady: () => true, quit() {}
+});
+const dialog = { async showOpenDialog() {}, async showSaveDialog() {}, async showMessageBox() {} };
+let focused;
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+class MockWindow extends EventEmitter {
+  static getFocusedWindow() { return focused; }
+  static getAllWindows() { return global.__markflowWindows.getWindows(); }
+  static fromWebContents(contents) { return contents.window; }
+
+  constructor({ width, height }) {
+    super();
+    this.bounds = { width, height, x: 0, y: 0 };
+    this.page = {};
+    this.sent = [];
+    this.webContents = Object.assign(new EventEmitter(), {
+      window: this,
+      isDestroyed: () => this.isDestroyed(),
+      isCrashed: () => !!this.crashed,
+      setWindowOpenHandler() {},
+      send: (...args) => this.sent.push(args),
+      executeJavaScript: async source => vm.runInNewContext(source, { window: this.page })
+    });
+  }
+
+  getBounds() { return this.bounds; }
+  isDestroyed() { return !!this.destroyed; }
+  isMinimized() { return false; }
+  isMaximized() { return false; }
+  show() {}
+  focus() { focused = this; this.emit('focus'); }
+
+  loadFile() {
+    this.webContents.emit('did-start-navigation', {}, '', false, true);
+    this.loading = deferred();
+    return this.loading.promise;
+  }
+
+  finishLoad(renderer) {
+    this.page.__app = renderer;
+    this.webContents.emit('did-finish-load');
+    this.loading.resolve();
+  }
+
+  close() {
+    let canceled = false;
+    this.emit('close', { preventDefault() { canceled = true; } });
+    if (!canceled) this.destroy();
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.webContents.emit('destroyed');
+    this.emit('closed');
+  }
+}
+
+function bootMain(userData) {
+  app.getPath = () => userData;
+  const electron = {
+    app, dialog, BrowserWindow: MockWindow,
+    ipcMain: { handle: (name, handler) => ipc.set(name, handler) },
+    Menu: { setApplicationMenu() {}, buildFromTemplate: items => items },
+    screen: { getDisplayMatching: () => null }
+  };
+  const load = Module._load;
+  Module._load = function (name, ...args) {
+    return name === 'electron' ? electron : load.call(this, name, ...args);
+  };
+  try {
+    require('../electron/main');
+  } finally {
+    Module._load = load;
+  }
+}
+
+function invoke(name, arg, window) {
+  return ipc.get(name)({ sender: window?.webContents }, arg);
+}
+
+function save(file, text, expectedMtime, force) {
+  return invoke('doc:save', { path: file, text, expectedMtime, force });
+}
+
+const alias = destination => path.dirname(destination) + '/./' +
+  (process.platform === 'win32' ? path.basename(destination).toUpperCase() : path.basename(destination));
+
+test('disk persistence and window lifecycle through Electron IPC', async t => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'timaeus-persistence-'));
+  bootMain(path.join(dir, 'profile'));
+  await tick();
+  const manager = global.__markflowWindows;
+  const blank = manager.getWindows()[0];
+  t.after(async () => {
+    for (const w of manager.getWindows()) w.destroy();
+    await fsp.rm(dir, { recursive: true, force: true });
+  });
+
+  await t.test('only one concurrent save can use the same mtime, even on the same tick', async t => {
+    const file = path.join(dir, 'same-tick.md');
+    await fsp.writeFile(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('原文\r\n', 'utf16le')]));
+    const timestamp = new Date('2024-01-01T00:00:00Z');
+    await fsp.utimes(file, timestamp, timestamp);
+    const original = await invoke('doc:read', file);
+    assert.equal(original.text, '原文\r\n');
+
+    const open = fsp.open;
+    let synced = false;
+    let closed = false;
+    t.mock.method(fsp, 'open', async (name, flags) => {
+      const handle = await open(name, flags);
+      if (flags !== 'wx') return handle;
+      assert.equal(path.dirname(name), dir);
+      const writeFile = handle.writeFile.bind(handle);
+      const sync = handle.sync.bind(handle);
+      const close = handle.close.bind(handle);
+      handle.writeFile = async (...args) => {
+        await writeFile(...args);
+        await handle.utimes(timestamp, timestamp);
+      };
+      handle.sync = async () => { await sync(); synced = true; };
+      handle.close = async () => { await close(); closed = true; };
+      return handle;
+    });
+    const rename = fsp.rename;
+    t.mock.method(fsp, 'rename', async (tmp, destination) => {
+      assert.ok(synced && closed);
+      await rename(tmp, destination);
+    });
+
+    const winnerText = '保存成功\r\n';
+    const [winner, stale] = await Promise.all([
+      save(file, winnerText, original.mtime),
+      save(alias(file), 'stale edit', original.mtime)
+    ]);
+    assert.deepEqual(winner, { ok: true, path: file, bytes: Buffer.byteLength(winnerText), mtime: (await fsp.stat(file)).mtimeMs });
+    assert.ok(winner.mtime - original.mtime > 0.5);
+    assert.equal(stale.code, 'external-modified');
+    assert.equal(stale.mtime, winner.mtime);
+    assert.deepEqual(await fsp.readFile(file), Buffer.from(winnerText, 'utf8'));
+    assert.equal((await save(file, 'fresh', winner.mtime)).ok, true);
+  });
+
+  await t.test('Save As and export serialize with saves to the same destination', { timeout: 3000 }, async t => {
+    const file = path.join(dir, 'destination.md');
+    await fsp.writeFile(file, 'original');
+    t.mock.method(dialog, 'showSaveDialog', async () => ({ filePath: file, canceled: false }));
+    const rename = fsp.rename;
+    for (const [channel, contents] of [['doc:saveAs', 'save as contents'], ['doc:export', '<p>export</p>']]) {
+      const previous = (await invoke('doc:stat', file)).mtime;
+      const atRename = deferred();
+      const release = deferred();
+      const renameMock = t.mock.method(fsp, 'rename', async (tmp, destination) => {
+        atRename.resolve();
+        await release.promise;
+        await rename(tmp, destination);
+      });
+      const writing = invoke(channel, { text: contents });
+      await Promise.race([atRename.promise, writing.then(result => assert.fail(JSON.stringify(result)))]);
+      const staleSave = save(alias(file), 'stale', previous);
+      await tick();
+      release.resolve();
+      assert.equal((await writing).path, file);
+      assert.equal((await staleSave).code, 'external-modified');
+      assert.equal(await fsp.readFile(file, 'utf8'), contents);
+      renameMock.mock.restore();
+    }
+  });
+
+  await t.test('blocked rename preserves the original and a later save can retry', async t => {
+    const file = path.join(dir, 'locked.md');
+    await fsp.writeFile(file, 'original');
+    const expected = (await invoke('doc:stat', file)).mtime;
+    const rename = fsp.rename;
+    let locked = true;
+    const renameMock = t.mock.method(fsp, 'rename', async (...args) => {
+      if (locked) throw Object.assign(new Error('rename blocked'), { code: 'EBUSY' });
+      return rename(...args);
+    });
+    const fail = await save(file, 'must not replace original', expected);
+    assert.deepEqual(fail, { error: 'rename blocked' });
+    assert.equal(renameMock.mock.callCount(), process.platform === 'win32' ? 5 : 1);
+    assert.equal(await fsp.readFile(file, 'utf8'), 'original');
+    assert.equal((await fsp.stat(file)).mtimeMs, expected);
+    assert.ok(!(await fsp.readdir(dir)).some(name => name.startsWith('.timaeus-tmp-')));
+
+    locked = false;
+    assert.equal((await save(file, 'retry', expected)).ok, true);
+    assert.equal(await fsp.readFile(file, 'utf8'), 'retry');
+    assert.ok(!(await fsp.readdir(dir)).some(name => name.startsWith('.timaeus-tmp-')));
+  });
+
+  await t.test('Windows saves recover from transient rename errors', { skip: process.platform !== 'win32' }, async t => {
+    const file = path.join(dir, 'transient.md');
+    await fsp.writeFile(file, 'original');
+    const rename = fsp.rename;
+    const errors = ['EPERM', 'EACCES', 'EBUSY'];
+    const renameMock = t.mock.method(fsp, 'rename', async (...args) => {
+      if (errors.length) throw Object.assign(new Error('temporarily blocked'), { code: errors.shift() });
+      return rename(...args);
+    });
+    assert.equal((await save(file, 'replacement')).ok, true);
+    assert.equal(renameMock.mock.callCount(), 4);
+    assert.equal(await fsp.readFile(file, 'utf8'), 'replacement');
+  });
+
+  await t.test('routed opens release paths on cancel and error and deduplicate success', async t => {
+    const file = path.join(dir, "quo'te\u2028.md");
+    let launches = 0;
+    const first = deferred();
+    const renderer = {
+      dirty: false,
+      async openPath(p, opts) {
+        assert.equal(p, file);
+        assert.equal(opts.skipFocusOther, true);
+        launches++;
+        if (launches === 1) return first.promise;
+        if (launches === 2) throw new Error('open failed');
+        this.filePath = p;
+        this.fileName = path.basename(p);
+        return true;
+      },
+      toast(message) { assert.match(message, /open failed/); }
+    };
+    assert.deepEqual(await invoke('win:openPaths', { paths: [file] }, blank), { opened: 1 });
+    assert.equal(manager.findWindowByFile(file), blank);
+    blank.finishLoad(renderer);
+    assert.equal(manager.openFileInWindow(file).focusedExisting, true);
+    first.resolve(false);
+    await tick();
+    assert.equal(manager.findWindowByFile(file), null);
+    assert.equal(manager.isWindowBlank(blank), true);
+    assert.equal(manager.openFileInWindow(file).window, blank);
+    await tick();
+    assert.equal(manager.findWindowByFile(file), null);
+    assert.equal(manager.openFileInWindow(file).window, blank);
+    await tick();
+    assert.equal(manager.openFileInWindow(file).focusedExisting, true);
+    assert.equal(launches, 3);
+    assert.deepEqual(blank.sent, []);
+
+    const other = manager.createWindow();
+    t.mock.method(dialog, 'showOpenDialog', async () => ({ filePaths: [file] }));
+    assert.deepEqual(await invoke('doc:open', undefined, other), { openedInWindows: 1, paths: [file] });
+    assert.equal(manager.isWindowBlank(other), true);
+    assert.equal(manager.getFocusedWindow(), blank);
+    other.destroy();
+  });
+
+  await t.test('load failure and crash release routes without clearing a newer request', async () => {
+    const file = path.join(dir, 'load-fail.md');
+    const failed = manager.openFileInWindow(file).window;
+    failed.loading.reject(new Error('load failed'));
+    await tick();
+    assert.equal(manager.findWindowByFile(file), null);
+
+    const retry = manager.openFileInWindow(file).window;
+    assert.notEqual(retry, failed);
+    const old = deferred();
+    retry.finishLoad({ openPath: () => old.promise });
+    retry.crashed = true;
+    retry.webContents.emit('render-process-gone');
+    assert.equal(manager.findWindowByFile(file), null);
+
+    retry.crashed = false;
+    retry.loadFile();
+    const current = deferred();
+    retry.finishLoad({ openPath: () => current.promise });
+    assert.equal(manager.openFileInWindow(file, { preferredWindow: retry }).window, retry);
+    old.resolve(false);
+    await tick();
+    assert.equal(manager.findWindowByFile(file), retry);
+    current.resolve(false);
+    await tick();
+    assert.equal(manager.findWindowByFile(file), null);
+    failed.destroy();
+    retry.destroy();
+  });
+
+  await t.test('missing, loading and crashed renderers cannot clear dirty window state', async t => {
+    const native = t.mock.method(dialog, 'showMessageBox', async () => ({ response: 2 }));
+    for (const state of ['missing', 'loading', 'crashed']) {
+      const w = manager.createWindow();
+      await invoke('win:setFile', { name: state + '.md', dirty: true }, w);
+      if (state !== 'loading') w.finishLoad(state === 'missing' ? null : { dirty: true });
+      if (state === 'crashed') {
+        w.crashed = true;
+        w.webContents.emit('render-process-gone');
+      }
+      w.close();
+      await tick();
+      assert.equal(w.isDestroyed(), false);
+      const [, options] = native.mock.calls.at(-1).arguments;
+      assert.match(options.message, new RegExp(state + '\\.md.*未保存'));
+      w.destroy();
+    }
+    assert.equal(native.mock.callCount(), 3);
+    const w = manager.createWindow();
+    w.finishLoad({ dirty: false, editor: { changed: true }, confirmWindowClose: async () => 'cancel' });
+    w.close();
+    await tick();
+    assert.equal(w.isDestroyed(), false);
+    w.page.__app.editor.changed = false;
+    w.close();
+    await tick();
+    assert.equal(w.isDestroyed(), true);
+    assert.equal(native.mock.callCount(), 3);
+  });
+});

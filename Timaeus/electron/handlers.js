@@ -7,11 +7,15 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
+const { randomUUID } = require('crypto');
+const { setTimeout: delay } = require('timers/promises');
 
 let onRecentChange = null;
 let trackRecent = true;
 let windowManager = null;
 let katexCssPromise = null;
+const destinationWrites = new Map();
+const renameRetryCodes = new Set(['EPERM', 'EACCES', 'EBUSY']);
 
 const MD_FILTERS = [
   { name: 'Markdown 文档', extensions: ['md', 'markdown', 'mdown', 'mkd', 'mkdn', 'mdx', 'txt'] },
@@ -30,33 +34,88 @@ function decodeBuffer(buf) {
 }
 
 async function readDoc(p) {
-  const buf = await fsp.readFile(p);            // <- no maxSize check anywhere
-  const text = decodeBuffer(buf);
-  const st = await fsp.stat(p);
-  return { path: p, name: path.basename(p), text, bytes: buf.length, mtime: st.mtimeMs };
+  const file = await fsp.open(p, 'r');
+  try {
+    // Read the revision and bytes from the same file even if a save replaces the path.
+    const st = await file.stat();
+    const buf = await file.readFile();
+    return { path: p, name: path.basename(p), text: decodeBuffer(buf), bytes: buf.length, mtime: st.mtimeMs };
+  } finally {
+    await file.close();
+  }
 }
 
-async function atomicWrite(p, text) {
-  const dir = path.dirname(p);
-  const tmp = path.join(dir, '.' + path.basename(p) + '.tmp-' + process.pid + '-' + Date.now());
-  try {
-    await fsp.writeFile(tmp, text, 'utf8');
+async function renameDestination(tmp, destination) {
+  const delays = process.platform === 'win32' ? [15, 30, 60, 120] : [];
+  for (let attempt = 0; ; attempt++) {
     try {
-      await fsp.rename(tmp, p);
-    } catch (renameErr) {
-      if (renameErr && (renameErr.code === 'EPERM' || renameErr.code === 'EACCES' || renameErr.code === 'EBUSY')) {
-        await fsp.copyFile(tmp, p);
-        try { await fsp.unlink(tmp); } catch (_) {}
-      } else {
-        throw renameErr;
+      await fsp.rename(tmp, destination);
+      return;
+    } catch (err) {
+      if (attempt === delays.length || !renameRetryCodes.has(err.code)) throw err;
+      await delay(delays[attempt]);
+    }
+  }
+}
+
+async function atomicWrite(destination, data, previousMtime) {
+  const tmp = path.join(path.dirname(destination), '.timaeus-tmp-' + randomUUID());
+  const file = await fsp.open(tmp, 'wx');
+  let renamed = false;
+  try {
+    try {
+      await file.writeFile(data, 'utf8');
+      if (previousMtime != null) {
+        // Leave room for the conflict check's tolerance even on a same-tick save.
+        const stat = await file.stat();
+        if (stat.mtimeMs <= previousMtime + 1) {
+          await file.utimes(stat.atime, (previousMtime + 2) / 1000);
+          if ((await file.stat()).mtimeMs <= previousMtime + 1) {
+            await file.utimes(stat.atime, (previousMtime + 2000) / 1000);
+          }
+        }
+      }
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    const st = await fsp.stat(tmp);
+    if (previousMtime != null && st.mtimeMs <= previousMtime + 1) {
+      throw new Error('无法更新时间戳。');
+    }
+    await renameDestination(tmp, destination);
+    renamed = true;
+    return { bytes: st.size, mtime: st.mtimeMs };
+  } finally {
+    if (!renamed) await fsp.unlink(tmp).catch(() => {});
+  }
+}
+
+async function writeDestination(filePath, data, expectedMtime) {
+  const destination = path.resolve(filePath);
+  const key = process.platform === 'win32' ? path.toNamespacedPath(destination).toLowerCase() : destination;
+  const previous = destinationWrites.get(key);
+  const pending = (previous ? previous.catch(() => {}) : Promise.resolve()).then(async () => {
+    let previousMtime = null;
+    try {
+      previousMtime = (await fsp.stat(destination)).mtimeMs;
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
+    if (expectedMtime != null) {
+      if (previousMtime == null) return { code: 'external-modified', error: '文件已被移动或删除。' };
+      if (Math.abs(previousMtime - expectedMtime) > 0.5) {
+        return { code: 'external-modified', error: '文件已在其他程序中修改。', mtime: previousMtime };
       }
     }
-  } catch (e) {
-    try { await fsp.unlink(tmp); } catch (_) {}
-    throw e;
+    return atomicWrite(destination, data, previousMtime);
+  });
+  destinationWrites.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    if (destinationWrites.get(key) === pending) destinationWrites.delete(key);
   }
-  const st = await fsp.stat(p);
-  return { bytes: Buffer.byteLength(text, 'utf8'), mtime: st.mtimeMs };
 }
 
 function normalizeRecentKey(p) {
@@ -128,8 +187,8 @@ async function printHtml(html, title, toPdf, defaultName, parentWin) {
     await w.webContents.executeJavaScript("Promise.race([Promise.all(Array.from(document.images).map(function(img){return img.complete?Promise.resolve():new Promise(function(r){img.addEventListener('load',r,{once:true});img.addEventListener('error',r,{once:true});});})),new Promise(function(r){setTimeout(r,5000);})])");
     if (toPdf) {
       const data = await w.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
-      await fsp.writeFile(outputPath, data);
-      return { path: outputPath, name: path.basename(outputPath), bytes: data.length };
+      const { bytes } = await writeDestination(outputPath, data);
+      return { path: outputPath, name: path.basename(outputPath), bytes };
     }
     return await new Promise((resolve, reject) => {
       w.webContents.print({ printBackground: true }, (success, reason) => {
@@ -164,7 +223,8 @@ function registerHandlers(options) {
     });
     if (r.canceled || !r.filePaths || !r.filePaths.length) return null;
     if (windowManager) {
-      if (alwaysNewWindow || !windowManager.isWindowBlank(parent)) {
+      if (alwaysNewWindow || !windowManager.isWindowBlank(parent) ||
+          windowManager.findWindowByFile?.(r.filePaths[0], parent)) {
         windowManager.openFilesInWindows(r.filePaths, { forceNewWindow: alwaysNewWindow, parentWindow: parent });
         return { openedInWindows: r.filePaths.length, paths: r.filePaths };
       }
@@ -176,29 +236,23 @@ function registerHandlers(options) {
   });
   handle('doc:read', async (p) => { const d = await readDoc(p); addRecent(p); return d; });
   handle('doc:save', async (a) => {
-    if (a.expectedMtime != null && !a.force) {
-      try {
-        const st = await fsp.stat(a.path);
-        if (Math.abs(st.mtimeMs - a.expectedMtime) > 0.5) return { code: 'external-modified', error: '文件已在其他程序中修改。', mtime: st.mtimeMs };
-      } catch (err) {
-        if (err && err.code === 'ENOENT') return { code: 'external-modified', error: '文件已被移动或删除。' };
-        throw err;
-      }
-    }
-    const r = await atomicWrite(a.path, a.text); addRecent(a.path); return Object.assign({ ok: true, path: a.path }, r);
+    const r = await writeDestination(a.path, a.text, a.force ? null : a.expectedMtime);
+    if (r.error) return r;
+    addRecent(a.path);
+    return Object.assign({ ok: true, path: a.path }, r);
   });
   handle('doc:saveAs', async (a, e) => {
     const r = await dialog.showSaveDialog(senderWin(e), { title: '另存为', defaultPath: a.defaultPath || a.defaultName || 'Untitled.md', filters: MD_FILTERS });
     if (r.canceled || !r.filePath) return null;
-    const w = await atomicWrite(r.filePath, a.text); addRecent(r.filePath);
+    const w = await writeDestination(r.filePath, a.text); addRecent(r.filePath);
     return Object.assign({ path: r.filePath, name: path.basename(r.filePath) }, w);
   });
   handle('doc:export', async (a, e) => {
     const r = await dialog.showSaveDialog(senderWin(e), { title: '导出', defaultPath: a.defaultName || 'document.html', filters: a.filters || [{ name: 'HTML 网页', extensions: ['html'] }] });
     if (r.canceled || !r.filePath) return null;
     const html = await prepareHtml(a.text);
-    await fsp.writeFile(r.filePath, html, 'utf8');
-    return { path: r.filePath, name: path.basename(r.filePath), bytes: Buffer.byteLength(html, 'utf8') };
+    const { bytes } = await writeDestination(r.filePath, html);
+    return { path: r.filePath, name: path.basename(r.filePath), bytes };
   });
   handle('doc:print', async (a, e) => printHtml(a.html, a.title, false, null, senderWin(e)));
   handle('doc:pdf', async (a, e) => printHtml(a.html, a.title, true, a.defaultName, senderWin(e)));
@@ -223,8 +277,8 @@ function registerHandlers(options) {
   handle('recent:clear', async () => { try { fs.unlinkSync(recentFile()); } catch (_) {} if (onRecentChange) onRecentChange(); return []; });
   handle('win:title', async (t, e) => { const w = senderWin(e); if (w) w.setTitle(t); return true; });
   handle('win:setFile', async (info, e) => {
-    if (windowManager) return windowManager.setWindowFile(senderWin(e), info);
-    return false;
+    const source = e.sender && BrowserWindow.fromWebContents(e.sender);
+    return windowManager && source ? windowManager.setWindowFile(source, info) : false;
   });
   handle('win:themeBg', async (color) => {
     if (windowManager && windowManager.setThemeBg) return windowManager.setThemeBg(color);
@@ -347,13 +401,13 @@ async function scanMarkdownDir(rootDir) {
       const targetDir = path.join(docDir, assetFolder);
       await fsp.mkdir(targetDir, { recursive: true });
       const targetPath = path.join(targetDir, fileName);
-      await fsp.writeFile(targetPath, buf);
+      await writeDestination(targetPath, buf);
       return { src: encodeURI(assetFolder + '/' + fileName), path: targetPath };
     }
     const tmpDir = path.join(os.tmpdir(), 'markflow-assets');
     await fsp.mkdir(tmpDir, { recursive: true });
     const tmpPath = path.join(tmpDir, fileName);
-    await fsp.writeFile(tmpPath, buf);
+    await writeDestination(tmpPath, buf);
     const fileUrl = 'file:///' + encodeURI(tmpPath.replace(/\\/g, '/').replace(/^\/+/, ''));
     return { src: fileUrl, path: tmpPath };
   });
