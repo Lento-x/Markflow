@@ -21,7 +21,7 @@
 cd Timaeus
 npm install     # 安装依赖（Electron、KaTeX、Mermaid 等）
 npm start       # 启动桌面应用
-npm test        # 核心引擎测试（297 项断言，含大文件性能、往返无损一致性、虚拟化顶部留白与高度继承、顶层与引用块空行无损序列化、大文档选区与剪贴板纯文本提取、查找替换、智能粘贴、表格主题解析与行内/脚注界定符序列化）
+npm test        # 核心引擎测试（398 项断言，含大文件性能、往返无损一致性、虚拟化顶部留白与高度继承、顶层与引用块空行无损序列化、内嵌 Base64 与引用式图片/链接解析、大文档选区与剪贴板纯文本提取、查找替换、智能粘贴、表格主题解析与行内/脚注界定符序列化）
 npm run bench   # 生成 1/5/10/20MB 基准文档并测量性能
 npm run smoke   # 真实 Electron 窗口端到端验证 + 界面截图
 npm run pack    # 打包 Windows 便携版到 release/Timaeus-win32-x64/
