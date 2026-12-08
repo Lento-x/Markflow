@@ -1048,12 +1048,20 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   /* ============ Document block edits, independent of the browser shell ============ */
   const fs = require('node:fs');
   const vm = require('node:vm');
-  const appSource = fs.readFileSync(require.resolve('../js/app.js'), 'utf8');
-  const shell = { MF, document: { readyState: 'loading', addEventListener() {} } };
-  vm.runInNewContext(appSource.replace('function boot()', 'global.TestApp = App; function boot()'), shell);
+  const shell = { MF, PF: {}, document: { readyState: 'loading', addEventListener() {} } };
+  shell.window = shell;
+  shell.globalThis = shell;
+  for (const mod of ['../js/app.js', '../js/app-document.js', '../js/app-chrome.js']) {
+    vm.runInNewContext(fs.readFileSync(require.resolve(mod), 'utf8'), shell);
+  }
+  ok('MF.App and MF.Editor expose modular prototypes cleanly',
+    typeof shell.MF.App === 'function' && typeof shell.MF.App.prototype.applyBatchReplace === 'function' &&
+    typeof shell.MF.App.prototype.destroy === 'function' && typeof MF.Editor.prototype.applyRichHistory === 'function' &&
+    typeof MF.Editor.prototype.extractDocSelectionPayload === 'function' && typeof MF.Editor.prototype.handleTableAction === 'function' &&
+    typeof MF.Editor.computePasteSpaces === 'function');
   const inert = () => {};
   function engine(source) {
-    const app = new shell.TestApp();
+    const app = new shell.MF.App();
     const lexed = MF.lex(source);
     app.li = lexed.li;
     app.blocks = source ? MF.expandBlankBlocks(app.li, lexed.blocks) : [app._makeEmptyParagraph(0)];
