@@ -2,6 +2,7 @@
 
 const { spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -293,6 +294,9 @@ async function pack(requestedOut) {
   const electronPackager = require('electron-packager');
   for (let attempt = 1; attempt <= 3; attempt++) {
     const work = await fs.mkdtemp(path.join(workParent, `${WORK_PREFIX}build-`));
+    const packTmp = contains(root, work)
+      ? await fs.mkdtemp(path.join(os.tmpdir(), `${WORK_PREFIX}tmp-`))
+      : path.join(work, 'tmp');
     try {
       const stagedOut = path.join(work, 'out');
       const expected = path.join(stagedOut, APP_DIR);
@@ -300,7 +304,7 @@ async function pack(requestedOut) {
       try {
         result = await electronPackager({
           dir: root, name: 'Timaeus', platform: 'win32', arch: 'x64',
-          out: stagedOut, tmpdir: path.join(work, 'tmp'), overwrite: true,
+          out: stagedOut, tmpdir: packTmp, overwrite: true,
           icon: path.join(root, 'assets', 'icon.ico'), appVersion: version,
           derefSymlinks: true, prune: true, ignore,
         });
@@ -315,6 +319,7 @@ async function pack(requestedOut) {
       return target;
     } finally {
       await removeWorkTree(work);
+      if (packTmp !== path.join(work, 'tmp')) await removeWorkTree(packTmp);
     }
   }
 }
