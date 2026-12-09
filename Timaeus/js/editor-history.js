@@ -309,7 +309,7 @@
     if (!hist || hist.idx !== idx || !view || this.composing) return false;
     var next = hist.pos + (command === 'undo' ? -1 : 1);
     if (next < 0 || next >= hist.entries.length) {
-      if (this.changed || !this.doc.peekHistory(command === 'undo')) return false;
+      if (this.changed || !(command === 'undo' ? this.doc.canUndo() : this.doc.canRedo())) return false;
       this.exitRichInPlace(this.viewport.getMountedElement(idx), view);
       return this.doc[command]();
     }
@@ -359,7 +359,7 @@
     ta.focus({ preventScroll: true });
     document.execCommand(command);
     if (ta.value === before) {
-      if (this.changed || !this.doc.peekHistory(command === 'undo') || !this.commit(false)) return false;
+      if (this.changed || !(command === 'undo' ? this.doc.canUndo() : this.doc.canRedo()) || !this.commit(false)) return false;
       ta.blur();
       return this.doc[command]();
     }

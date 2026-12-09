@@ -1146,7 +1146,7 @@
     // Relexing can split the replacement across blocks. Advance past the inserted text.
     var offset = match.offset + replacement.length;
     idx = matchBlockIndex(doc, match);
-    while (idx >= 0 && idx + 1 < doc.getBlocks().length) {
+    while (idx >= 0 && idx + 1 < doc.blockCount()) {
       var length = doc.getBlockCharLen(doc.getBlock(idx));
       if (offset < length) break;
       offset -= length;

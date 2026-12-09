@@ -664,7 +664,7 @@
     var combined = mdText;
     if (before) combined = before.replace(/\n+$/, '') + '\n\n' + combined.replace(/^\n+/, '');
     if (after) combined = combined.replace(/\n+$/, '') + '\n\n' + after.replace(/^\n+/, '');
-    if (combined && !/\n$/.test(combined) && (after || idx + 1 < this.doc.getBlocks().length)) combined += '\n';
+    if (combined && !/\n$/.test(combined) && (after || idx + 1 < this.doc.blockCount())) combined += '\n';
     if (combined === this.doc.getBlockText(idx)) {
       this.commit(true);
       return;
@@ -872,11 +872,11 @@
 
   Editor.prototype.resolveBlockIdx = function (pt) {
     var idx = pt.blockId == null ? -1 : this.doc.indexOfId(pt.blockId);
-    return idx >= 0 ? idx : Math.min(this.doc.getBlocks().length - 1, Math.max(0, pt.blockIdx));
+    return idx >= 0 ? idx : Math.min(this.doc.blockCount() - 1, Math.max(0, pt.blockIdx));
   };
 
   Editor.prototype.getDocSelectionBounds = function () {
-    if (!this._docSel || !this.doc.getBlocks().length) return null;
+    if (!this._docSel || !this.doc.blockCount()) return null;
     var anchor = Object.assign({}, this._docSel.anchor, { blockIdx: this.resolveBlockIdx(this._docSel.anchor) });
     var focus = Object.assign({}, this._docSel.focus, { blockIdx: this.resolveBlockIdx(this._docSel.focus) });
     if (anchor.blockIdx === focus.blockIdx && anchor.charOffset === focus.charOffset) return null;

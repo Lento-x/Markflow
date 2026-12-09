@@ -1130,6 +1130,9 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     typeof shell.MF.App.prototype.destroy === 'function' && typeof MF.Editor.prototype.applyRichHistory === 'function' &&
     typeof MF.Editor.prototype.extractDocSelectionPayload === 'function' && typeof MF.Editor.prototype.handleTableAction === 'function' &&
     typeof MF.Editor.computePasteSpaces === 'function');
+  eq('DocumentModel exposes blockCount', typeof MF.DocumentModel.prototype.blockCount, 'function');
+  ok('App no longer exposes peekHistory to Editor',
+    !/\bpeekHistory\b/.test(MF.App.prototype.init.toString()));
   const inert = () => {};
   function engine(source) {
     const app = new shell.MF.App();
@@ -1313,6 +1316,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
         getDocId: () => app._docId,
         getRevision: () => app.doc.revision,
         getBlocks: () => app.doc.blocks,
+        blockCount: () => app.doc.blockCount(),
         getBlock: idx => app.doc.getBlock(idx),
         getBlockText: block => MF.blockText(app.doc.li, block),
         getBlockCharLen: block => MF.blockCharLen(app.doc.li, block),

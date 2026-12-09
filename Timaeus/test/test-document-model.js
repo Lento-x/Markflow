@@ -27,6 +27,7 @@ function partition(doc) {
 }
 
 function checkIndexes(doc) {
+  assert.equal(doc.blockCount(), doc.blocks.length);
   assert.equal(doc.idIndex.size, doc.blocks.length);
   for (const [i, block] of doc.blocks.entries()) {
     assert.equal(doc.getBlock(i), block);

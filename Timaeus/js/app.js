@@ -134,6 +134,7 @@
         getDocId: function () { return self._docId; },
         getLi: function () { return self.doc.li; },
         getBlocks: function () { return self.doc.blocks; },
+        blockCount: function () { return self.doc.blockCount(); },
         getBlock: function (idx) { return self.doc.getBlock(idx); },
         getBlockText: function (blockOrIdx) {
           var block = typeof blockOrIdx === 'number' ? self.doc.getBlock(blockOrIdx) : blockOrIdx;
@@ -149,10 +150,6 @@
         mergeBlocks: function (firstIdx, lastIdx, mergedRaw) { return self.mergeBlocks(firstIdx, lastIdx, mergedRaw); },
         canUndo: function () { return self.doc.canUndo(); },
         canRedo: function () { return self.doc.canRedo(); },
-        peekHistory: function (undo) {
-          var stack = undo ? self.doc.undoStack : self.doc.redoStack;
-          return stack[stack.length - 1];
-        },
         undo: function () { return self.undo(); },
         redo: function () { return self.redo(); }
       },
@@ -201,6 +198,7 @@
         getDocId: function () { return self._docId; },
         getRevision: function () { return self.doc.revision; },
         getBlocks: function () { return self.doc.blocks; },
+        blockCount: function () { return self.doc.blockCount(); },
         getBlock: function (idx) { return self.doc.getBlock(idx); },
         getBlockText: function (blockOrIdx) {
           var block = typeof blockOrIdx === 'number' ? self.doc.getBlock(blockOrIdx) : blockOrIdx;

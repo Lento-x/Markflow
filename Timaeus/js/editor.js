@@ -346,9 +346,9 @@
   };
 
   Editor.prototype.clickPaperBottom = function (e) {
-    if (!this.doc.getBlocks().length || !this.ui.isDocumentOpen()) return;
+    if (!this.doc.blockCount() || !this.ui.isDocumentOpen()) return;
     var firstIdx = 0;
-    while (firstIdx < this.doc.getBlocks().length - 1 && this.doc.getBlock(firstIdx).type === 'blank') firstIdx++;
+    while (firstIdx < this.doc.blockCount() - 1 && this.doc.getBlock(firstIdx).type === 'blank') firstIdx++;
     var firstEl = this.viewport.getMountedElement(firstIdx);
     if (firstEl) {
       var firstRect = firstEl.getBoundingClientRect();
@@ -357,7 +357,7 @@
         return;
       }
     }
-    var lastIdx = this.doc.getBlocks().length - 1;
+    var lastIdx = this.doc.blockCount() - 1;
     while (lastIdx > 0 && this.doc.getBlock(lastIdx).type === 'blank') lastIdx--;
     var b = this.doc.getBlock(lastIdx);
     if (!b) return;
@@ -1876,7 +1876,7 @@
     if (wasRich && wasChanged && !cancel) {
       try {
         this.syncMarkerState();
-        var hadNl = !!b.hadNl || /\n$/.test(oldRaw) || (idx + 1 < this.doc.getBlocks().length);
+        var hadNl = !!b.hadNl || /\n$/.test(oldRaw) || (idx + 1 < this.doc.blockCount());
         var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: hadNl });
         newRaw = MF.viewToMarkdown(view, opts);
       } catch (e) {
@@ -1914,7 +1914,7 @@
       var ta = el.querySelector('.mf-src');
       if (!ta) { this.viewport.invalidate(idx); return true; }
       newRaw = cancel ? oldRaw : restoreRawSeparators(oldRaw, ta.value);
-      if (!oldRaw && newRaw && b.empty && b.hadNl && idx + 1 < this.doc.getBlocks().length) {
+      if (!oldRaw && newRaw && b.empty && b.hadNl && idx + 1 < this.doc.blockCount()) {
         // An empty paragraph between blocks still occupies a source line.
         var nextRaw = this.doc.getBlockText(idx + 1);
         newRaw += (nextRaw.match(/\r\n|\r|\n/) || ['\n'])[0];
@@ -3439,13 +3439,13 @@
   };
 
   Editor.prototype.commitAndAppendParagraphAfter = function (idx) {
-    var beforeCount = this.doc.getBlocks().length;
+    var beforeCount = this.doc.blockCount();
     if (!this.changed) {
       this.changed = true;
       this.window.onDirtyChange();
     }
     if (!this.commit(false)) return;
-    var targetIdx = idx + Math.max(0, this.doc.getBlocks().length - beforeCount);
+    var targetIdx = idx + Math.max(0, this.doc.blockCount() - beforeCount);
     var newP = this.doc.appendEmptyParagraphAfter(targetIdx);
     if (newP >= 0) {
       this.viewport.scrollToIndex(newP, 'nearest');
@@ -3924,8 +3924,8 @@
   Editor.prototype.mergeWithNextBlock = function (view) {
     var curIdx = this.editing;
     var nextIdx = curIdx + 1;
-    while (nextIdx < this.doc.getBlocks().length && this.doc.getBlock(nextIdx).type === 'blank') nextIdx++;
-    if (nextIdx >= this.doc.getBlocks().length) return false;
+    while (nextIdx < this.doc.blockCount() && this.doc.getBlock(nextIdx).type === 'blank') nextIdx++;
+    if (nextIdx >= this.doc.blockCount()) return false;
     var nextBlock = this.doc.getBlock(nextIdx);
 
     this.updateInlineMarkers(null, []);
@@ -3980,10 +3980,10 @@
   Editor.prototype.moveVertical = function (up) {
     var from = this.editing;
     var idx = from;
-    for (var guard = 0; guard < this.doc.getBlocks().length; guard++) {
+    for (var guard = 0; guard < this.doc.blockCount(); guard++) {
       idx += up ? -1 : 1;
-      if (idx < 0 || idx >= this.doc.getBlocks().length) return false;
-      if (this.ui.getMode() === 'source' ? !(this.doc.getBlock(idx).empty && !this.doc.getBlock(idx).raw && this.doc.getBlocks().length > 1) : this.doc.getBlock(idx).type !== 'blank') break;
+      if (idx < 0 || idx >= this.doc.blockCount()) return false;
+      if (this.ui.getMode() === 'source' ? !(this.doc.getBlock(idx).empty && !this.doc.getBlock(idx).raw && this.doc.blockCount() > 1) : this.doc.getBlock(idx).type !== 'blank') break;
     }
     var targetBlock = this.doc.getBlock(idx);
     var targetId = targetBlock ? targetBlock.id : null;

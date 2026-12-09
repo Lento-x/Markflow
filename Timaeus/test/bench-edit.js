@@ -67,7 +67,7 @@ async function benchmarkRenderer({ warmups, samples }) {
   async function positionTarget(index, label) {
     a.virt.scrollToIndex(index, 'center');
     await twoFrames();
-    const node = a.virt.nodes.get(index);
+    const node = a.virt.getMountedElement(index);
     check(node?.isConnected, label + ': block ' + index + ' was not mounted ' +
       `(target Y ${Math.round(a.virt.topOf(index))}, scrollTop ${a.dom.scroller.scrollTop}, ` +
       `scrollHeight ${a.dom.scroller.scrollHeight}, document height ${Math.round(a.virt.heights.total)})`);
