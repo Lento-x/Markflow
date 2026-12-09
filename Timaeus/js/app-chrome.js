@@ -12,7 +12,7 @@
   var byId = H.byId;
   var DEFAULTS = H.DEFAULTS;
   var THEME_NAMES = H.THEME_NAMES;
-  var THEME_SWATCHES = H.THEME_SWATCHES;
+  var TYPORA_THEME_NAMES = { github: 'GitHub', newsprint: 'Newsprint', night: 'Night', pixyll: 'Pixyll', whitey: 'Whitey' };
 
   var EXPORT_CSS = 'body{font-family:var(--prose-font);font-size:var(--font-size);line-height:var(--line-height);color:var(--fg);background-color:var(--bg);background-image:var(--bg-image);max-width:var(--line-width);margin:40px auto;padding:0 24px}body>*:first-child{margin-top:0}p{margin:0 0 1em}h1,h2,h3,h4,h5,h6{font-family:var(--heading-font);line-height:1.34;margin:1.7em 0 .6em}h1,h2{border-bottom:var(--heading-rule)}h1{font-size:var(--h1-size);padding-bottom:.28em;margin:calc(2.65 * var(--font-size)) 0 calc(1.1 * var(--font-size))}h2{font-size:var(--h2-size);padding-bottom:.22em;margin:calc(2.2 * var(--font-size)) 0 calc(1 * var(--font-size))}h3{font-size:var(--h3-size);margin:calc(1.85 * var(--font-size)) 0 calc(.8 * var(--font-size))}h4{font-size:var(--h4-size);margin:calc(1.65 * var(--font-size)) 0 calc(.72 * var(--font-size))}h5,h6{margin:calc(1.5 * var(--font-size)) 0 calc(.65 * var(--font-size))}h5{font-size:var(--h5-size)}h6{font-size:var(--h6-size);color:var(--muted)}h1+h2,h1+h3,h2+h3,h3+h4{margin-top:calc(1.15 * var(--font-size))}ul,ol{margin:1em 0 1.15em;padding-left:1.7em}li{margin:.36em 0}.mf-tight .mf-li{margin:.24em 0}.mf-tight .mf-li>.mf-p{margin:0}.mf-li>*:first-child{margin-top:0}.mf-li>*:last-child{margin-bottom:0}.mf-li-task{list-style:none;margin-left:-1.4em}.mf-li-task>p:first-of-type{display:inline;margin:0}code{font-family:var(--mono-font);background:var(--code-bg);border:1px solid var(--border);padding:.1em .38em;border-radius:5px;font-size:.88em}pre{background:var(--code-bg);border:1px solid var(--border);border-radius:var(--code-radius);padding:13px 15px;overflow:auto;margin:1.25em 0}pre code{background:none;border:none;padding:0}blockquote{border-left:var(--quote-border-w) solid color-mix(in srgb,var(--muted) 34%,transparent);margin:1.25em 0 1.25em .75em;padding:.22em 0 .22em 1.05em;color:inherit}blockquote>*:first-child{margin-top:0}blockquote>*:last-child{margin-bottom:0}blockquote>p{margin:.55em 0}table{border-collapse:collapse;width:100%;margin:1.25em 0}th,td{border:var(--table-border-w) solid var(--border);padding:7px 13px;min-width:3em;height:calc(1lh + 14px + var(--table-border-w))}thead tr{background:var(--table-head-bg,color-mix(in srgb,var(--fg) 7.5%,transparent))}th{background:transparent;font-weight:650}tbody tr:nth-child(odd){background:transparent}tbody tr:nth-child(even){background:var(--table-stripe,color-mix(in srgb,var(--fg) 5.5%,transparent))}img{max-width:100%}hr{border:none;border-top:2px solid var(--border);margin:1.85em 0}a{color:var(--accent);text-decoration:var(--link-underline)}mark{background:var(--mark)}.mf-code-bar,.mf-table-tools{display:none}.mf-hash{display:none}.mf-task{margin-right:.5em}.mf-fnref{font-size:.75em;line-height:0}.mf-fnref a{text-decoration:none}.mf-fnref a::before{content:"["}.mf-fnref a::after{content:"]"}.t-k{color:var(--tok-k);font-weight:600}.t-s{color:var(--tok-s)}.t-c{color:var(--tok-c);font-style:italic}.t-n{color:var(--tok-n)}.t-f{color:var(--tok-f)}.t-t{color:var(--tok-t)}.t-b{color:var(--tok-b)}.t-a{color:var(--tok-a)}.t-v{color:var(--tok-v)}.t-d{color:var(--tok-d)}.t-h{color:var(--tok-h);font-weight:600}.mf-frontmatter pre{white-space:pre-wrap}.mf-math-raw{font-family:var(--mono-font);text-align:left}@media print{body{margin:0;max-width:none}pre,blockquote,table{break-inside:avoid}}';
 
@@ -180,10 +180,12 @@
   };
 
   App.prototype.setTheme = function (t) {
-    if (!THEME_NAMES[t] && !(t && t.indexOf('typora:') === 0 && this.typoraThemes && this.typoraThemes[t.slice(7)])) t = 'light';
-    if (this.editor.isEditing() && !this.editor.commit(false)) return;
+    var imported = t && t.indexOf('typora:') === 0 && this.typoraThemes && this.typoraThemes[t.slice(7)];
+    if (!imported && !Object.prototype.hasOwnProperty.call(THEME_NAMES, t)) t = DEFAULTS.theme;
+    if (this.editor.isEditing() && !this.editor.commit(false)) return false;
     this.editor.clearDocSelection(false);
     this.settings.theme = t; this.applyTheme(t); this.saveSettings(); this.syncSettingsUI(); this.virt.setDocument(this.li, this.blocks, true);
+    return true;
   };
   App.prototype.applyTheme = function (t) {
     var root = document.documentElement;
@@ -210,19 +212,28 @@
     var raw = null;
     try { raw = await PF.typoraRaw(); } catch (e) {}
     if (!raw || !raw.files) return;
-    this.typoraThemes = {};
+    this.typoraThemes = Object.create(null);
     var names = Object.keys(raw.files).filter(function (k) { return k.indexOf('/') < 0 && /\.css$/.test(k) && !/\.dark\.css$/.test(k); });
-    var grp = document.getElementById('theme-optgroup-typora'); if (grp) grp.innerHTML = '';
     for (var i = 0; i < names.length; i++) {
       var key = names[i];
       this.typoraThemes[key.replace(/\.css$/, '')] = MF.Typora.compile(MF.Typora.resolve(raw.files[key], raw.files, key, 0));
-      if (grp) { var op = document.createElement('option'); op.value = 'typora:' + key.replace(/\.css$/, ''); op.textContent = 'Typora · ' + key.replace(/\.css$/, ''); grp.appendChild(op); }
+    }
+    var current = this.settings.theme;
+    if (current.indexOf('typora:') === 0 && this.typoraThemes[current.slice(7)]) {
+      this.applyTheme(current);
+      this.virt.invalidateAll();
     }
     this.buildThemeMenu();
-    if (this.settings.theme && this.settings.theme.indexOf('typora:') === 0) this.applyTheme(this.settings.theme);
   };
-  App.prototype.themeName = function (t) { return THEME_NAMES[t] || (t && t.indexOf('typora:') === 0 ? 'Typora · ' + t.slice(7) : t || '浅色'); };
-  App.prototype.toggleTheme = function (focus) { this.toggleMenu('theme-menu', focus); };
+  App.prototype.themeName = function (t) {
+    if (Object.prototype.hasOwnProperty.call(THEME_NAMES, t)) return THEME_NAMES[t];
+    var name = t && t.indexOf('typora:') === 0 ? t.slice(7) : t;
+    if (!name) return THEME_NAMES.light;
+    var key = name.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(TYPORA_THEME_NAMES, key)
+      ? TYPORA_THEME_NAMES[key] : name.charAt(0).toUpperCase() + name.slice(1);
+  };
+  App.prototype.toggleTheme = function (trigger) { this.toggleMenu('theme-menu', true, trigger); };
 
   App.prototype.bindSidebar = function () {
     var self = this, d = this.dom;
@@ -600,12 +611,20 @@
       s[0].setAttribute('aria-pressed', s[1] ? 'true' : 'false');
     });
     d.btnSource.title = (this.mode === 'source' ? '返回实时模式' : '查看源码') + ' (Ctrl+/)';
-    d.btnTheme.title = '主题：' + this.themeName(this.settings.theme) + ' · 点击选择 (Ctrl+Shift+L)';
+    var themeLabel = '主题：' + this.themeName(this.settings.theme);
+    d.btnTheme.setAttribute('aria-label', themeLabel);
+    d.btnTheme.title = themeLabel + ' · 点击选择 (Ctrl+Shift+L)';
+    if (this.openMenu === 'theme-menu') this.positionThemeMenu();
   };
 
   /* ---------------- find & replace (delegated to MF.FindReplace) ---------------- */
   App.prototype.bindFind = function () { if (this.finder) this.finder.bind(); };
-  App.prototype.openFind = function (withReplace) { if (this.finder) this.finder.open(withReplace); };
+  App.prototype.openFind = function (withReplace) {
+    this.closeMenus();
+    this.closeSettings();
+    this.closeHelp();
+    if (this.finder) this.finder.open(withReplace);
+  };
   App.prototype.toggleReplaceRow = function () { if (this.finder) this.finder.toggleReplaceRow(); };
   App.prototype.toggleFindCase = function () { if (this.finder) this.finder.toggleCase(); };
   App.prototype.toggleFindWord = function () { if (this.finder) this.finder.toggleWord(); };
@@ -628,7 +647,7 @@
     var self = this, menu = this.dom.ctxMenu;
     if (!menu) return;
     byId('editor-wrap').addEventListener('contextmenu', function (e) {
-      if (e.target.closest('#settings,#findbar,#welcome')) return;
+      if (e.target.closest('#findbar,#welcome')) return;
       e.preventDefault();
       self.closeMenus();
       var targetEl = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
@@ -824,12 +843,13 @@
     document.body.classList.toggle('focus-mode', !!this.settings.focusMode);
     document.body.classList.toggle('typewriter-mode', !!this.settings.typewriter);
     if (this.dom.toolbar) this.dom.toolbar.classList.toggle('hidden', this.settings.showToolbar === false);
+    if (this.openMenu === 'theme-menu') this.positionThemeMenu();
   };
   App.prototype.syncSettingsUI = function () {
     byId('set-font').value = this.settings.fontSize; byId('fs-val').textContent = this.settings.fontSize + 'px';
     byId('set-width').value = this.settings.lineWidth; byId('lw-val').textContent = this.settings.lineWidth + 'px';
-    byId('set-click').value = this.settings.clickMode;
     var s = this.settings;
+    this.dom.settings.querySelectorAll('input[name="click-mode"]').forEach(function (radio) { radio.checked = radio.value === s.clickMode; });
     if (byId('set-autosave')) byId('set-autosave').checked = !!s.autoSave;
     if (byId('set-focus')) byId('set-focus').checked = !!s.focusMode;
     if (byId('set-typewriter')) byId('set-typewriter').checked = !!s.typewriter;
@@ -837,8 +857,7 @@
     ['tables', 'tasks', 'strike', 'autolink', 'mark', 'footnotes', 'math', 'frontmatter', 'html'].forEach(function (k) { byId('set-' + k).checked = s[k] !== false; });
     byId('set-sanitize').checked = s.sanitize !== false;
     byId('set-sanitize').disabled = s.html === false;
-    byId('sanitize-note').style.opacity = s.html === false ? '.65' : '1';
-    byId('set-theme').value = this.settings.theme;
+    byId('sanitize-note').textContent = s.html === false ? '开启原始 HTML 渲染后可用。' : '渲染原始 HTML 时过滤不安全的内容。';
     this.syncExtensionPresets();
     this.syncThemeMenu();
     this.updateChrome();
@@ -859,22 +878,120 @@
     });
   };
   App.prototype.bindSettings = function () {
-    var self = this;
+    var self = this, layer = this.dom.settings;
+    var tabs = Array.from(layer.querySelectorAll('[role="tab"]'));
+    var tablist = layer.querySelector('[role="tablist"]');
+    var horizontal = global.matchMedia('(max-width:640px)');
+    function updateOrientation() { tablist.setAttribute('aria-orientation', horizontal.matches ? 'horizontal' : 'vertical'); }
+    function selectTab(tab) {
+      tabs.forEach(function (button) {
+        var selected = button === tab;
+        button.tabIndex = selected ? 0 : -1;
+        button.setAttribute('aria-selected', String(selected));
+        byId(button.getAttribute('aria-controls')).hidden = !selected;
+      });
+      layer.querySelector('.settings-body').scrollTop = 0;
+      tab.focus({ preventScroll: true });
+    }
+    updateOrientation();
+    horizontal.addEventListener('change', updateOrientation);
+    layer.addEventListener('mousedown', function (e) { if (e.target === layer) e.preventDefault(); });
+    layer.addEventListener('click', function (e) {
+      if (e.target === layer) self.closeSettings();
+      var tab = e.target.closest('[role="tab"]');
+      if (tab) selectTab(tab);
+    });
+    document.addEventListener('focusin', function (e) {
+      if (self.isSettingsOpen() && !layer.contains(e.target)) {
+        tablist.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+      }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (!self.isSettingsOpen() || e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation(); self.closeSettings(); return;
+      }
+      if (e.key === 'Tab') {
+        var controls = Array.from(layer.querySelectorAll('button:enabled,input:enabled')).filter(function (el) {
+          return el.tabIndex >= 0 && el.getClientRects().length && (el.type !== 'radio' || el.checked);
+        });
+        var edge = controls[e.shiftKey ? 0 : controls.length - 1];
+        if (document.activeElement === edge || !controls.includes(document.activeElement)) {
+          e.preventDefault();
+          controls[e.shiftKey ? controls.length - 1 : 0].focus();
+        }
+        return;
+      }
+      var index = tabs.indexOf(e.target);
+      if (index < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+      var previous = horizontal.matches ? 'ArrowLeft' : 'ArrowUp';
+      var next = horizontal.matches ? 'ArrowRight' : 'ArrowDown';
+      if (e.key === 'Home') index = 0;
+      else if (e.key === 'End') index = tabs.length - 1;
+      else if (e.key === previous) index = (index + tabs.length - 1) % tabs.length;
+      else if (e.key === next) index = (index + 1) % tabs.length;
+      else return;
+      e.preventDefault();
+      selectTab(tabs[index]);
+    }, true);
     byId('set-font').addEventListener('input', function () { self.settings.fontSize = +this.value; byId('fs-val').textContent = this.value + 'px'; self.applySettings(); self.saveSettings(); self.virt.invalidateAll(); });
     byId('set-width').addEventListener('input', function () { self.settings.lineWidth = +this.value; byId('lw-val').textContent = this.value + 'px'; self.applySettings(); self.saveSettings(); self.virt.invalidateAll(); });
-    byId('set-click').addEventListener('change', function () { self.settings.clickMode = this.value; self.saveSettings(); });
+    layer.querySelectorAll('input[name="click-mode"]').forEach(function (radio) {
+      radio.addEventListener('change', function () {
+        if (!this.checked) return;
+        self.settings.clickMode = this.value;
+        self.saveSettings();
+      });
+    });
     if (byId('set-autosave')) byId('set-autosave').addEventListener('change', function () { self.settings.autoSave = this.checked; self.saveSettings(); self.scheduleAutoSave(); });
-    if (byId('set-focus')) byId('set-focus').addEventListener('change', function () { self.settings.focusMode = this.checked; self.applySettings(); self.saveSettings(); self.updateChrome(); });
-    if (byId('set-typewriter')) byId('set-typewriter').addEventListener('change', function () { self.settings.typewriter = this.checked; self.applySettings(); self.saveSettings(); self.updateChrome(); });
-    if (byId('set-toolbar')) byId('set-toolbar').addEventListener('change', function () { self.settings.showToolbar = this.checked; self.applySettings(); self.saveSettings(); self.updateChrome(); self.virt.invalidateAll(); });
+    byId('set-focus').addEventListener('change', function () { if (this.checked !== self.settings.focusMode) self.toggleFocusMode(); });
+    byId('set-typewriter').addEventListener('change', function () { if (this.checked !== self.settings.typewriter) self.toggleTypewriter(); });
+    byId('set-toolbar').addEventListener('change', function () { if (this.checked !== self.settings.showToolbar) self.toggleToolbar(); });
     ['tables', 'tasks', 'strike', 'autolink', 'mark', 'footnotes', 'math', 'frontmatter', 'html'].forEach(function (k) {
       byId('set-' + k).addEventListener('change', function () { self.settings[k] = this.checked; self.saveSettings(); self.syncSettingsUI(); self.refreshView(); });
     });
     byId('set-sanitize').addEventListener('change', function () { self.settings.sanitize = this.checked; self.saveSettings(); self.refreshView(); });
-    byId('set-theme').addEventListener('change', function () { self.setTheme(this.value); });
   };
-  App.prototype.toggleSettings = function () { this.closeMenus(); if (this.dom.settings.classList.contains('hidden') && !this.dom.findbar.classList.contains('hidden')) this.closeFind(); this.dom.settings.classList.toggle('hidden'); this.syncSettingsUI(); };
-  App.prototype.closeSettings = function () { this.dom.settings.classList.add('hidden'); this.updateChrome(); };
+  App.prototype.isSettingsOpen = function () { return !this.dom.settings.classList.contains('hidden'); };
+  App.prototype.toggleSettings = function () {
+    if (this._modalResolve) return;
+    if (this.isSettingsOpen()) return this.closeSettings();
+    this.closeMenus();
+    this.closeHelp();
+    if (!this.dom.findbar.classList.contains('hidden')) this.closeFind();
+    this._settingsPrevious = document.activeElement;
+    this.dom.settings.classList.remove('hidden');
+    byId('app').inert = true;
+    this.syncSettingsUI();
+    this.dom.settings.querySelector('[role="tab"][aria-selected="true"]').focus({ preventScroll: true });
+  };
+  App.prototype.restoreChromeFocus = function (previous) {
+    if (previous && previous !== document.body && previous.getClientRects().length) {
+      previous.focus({ preventScroll: true });
+      if (document.activeElement === previous) return;
+    }
+    this.dom.scroller.focus({ preventScroll: true });
+  };
+  App.prototype.closeSettings = function () {
+    if (!this.isSettingsOpen()) return;
+    this.dom.settings.classList.add('hidden');
+    byId('app').inert = false;
+    this.updateChrome();
+    this.restoreChromeFocus(this._settingsPrevious);
+    this._settingsPrevious = null;
+  };
+  App.prototype.resetSettings = function () {
+    if (this.editor.isEditing() && !this.editor.commit(false)) return false;
+    this.settings = Object.assign({}, DEFAULTS);
+    this.saveSettings();
+    this.scheduleAutoSave();
+    this.applyTheme(this.settings.theme);
+    this.applySettings();
+    this.syncSettingsUI();
+    this.refreshView();
+    this.toast('已恢复默认设置');
+    return true;
+  };
   App.prototype.setExtensions = function (map) { Object.assign(this.settings, map); this.saveSettings(); this.syncSettingsUI(); this.refreshView(); };
 
   /* ---------------- export / print ---------------- */
@@ -936,6 +1053,7 @@
     var self = this;
     if (this._modalResolve) this.closeDialog('cancel');
     this.closeMenus();
+    this.closeSettings();
     var card = byId('modal').querySelector('.modal-card');
     var tone = opts.tone || (opts.input ? 'info' : 'neutral');
     if (card) card.setAttribute('data-tone', tone);
@@ -1124,6 +1242,7 @@
     if (!layer) return false;
     this.closeMenus();
     this.closeSettings();
+    if (!this.dom.findbar.classList.contains('hidden')) this.closeFind();
     this._helpPrevious = document.activeElement;
     layer.classList.remove('hidden');
     this.renderHelp();
@@ -1163,14 +1282,28 @@
 
   App.prototype.bindMenus = function () {
     var self = this;
+    global.addEventListener('resize', function () {
+      if (self.openMenu === 'theme-menu') self.positionThemeMenu();
+    });
+    global.addEventListener('keydown', function (e) {
+      // The editor may still own an active draft when the theme menu opens.
+      if (self.openMenu === 'theme-menu' && e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault(); e.stopPropagation(); self.closeMenus(true);
+      }
+    }, true);
     document.addEventListener('keydown', function (e) {
       if (self._modalResolve) return;
+      if (e.target === self.dom.btnTheme && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault(); self.toggleTheme(self.dom.btnTheme); return;
+      }
       var trigger = e.target.closest && e.target.closest('[data-menu]');
       if (trigger && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
         e.preventDefault(); self.toggleMenu(trigger.getAttribute('data-menu'), true); return;
       }
       var menu = e.target.closest && e.target.closest('.dropdown'); if (!menu) return;
-      var items = Array.prototype.filter.call(menu.querySelectorAll('button:not(:disabled)'), function (b) { return b.offsetParent !== null; });
+      var items = Array.prototype.filter.call(menu.querySelectorAll('button:not(:disabled)'), function (b) {
+        return menu.id === 'theme-menu' ? b.getClientRects().length : b.offsetParent !== null;
+      });
       var pos = items.indexOf(document.activeElement);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
         e.preventDefault();
@@ -1186,28 +1319,39 @@
     document.addEventListener('click', function (e) {
       var trigger = e.target.closest('[data-menu]');
       if (trigger) { e.preventDefault(); self.toggleMenu(trigger.getAttribute('data-menu')); return; }
-      var theme = e.target.closest('[data-theme-value]');
-      if (theme) { self.setTheme(theme.getAttribute('data-theme-value')); self.closeMenus(); self.toast('主题：' + self.themeName(self.settings.theme)); return; }
+      var theme = e.target.closest('#theme-menu [data-theme-value]');
+      if (theme) {
+        if (self.setTheme(theme.getAttribute('data-theme-value'))) {
+          self.closeMenus(true);
+          self.toast('主题：' + self.themeName(self.settings.theme));
+        }
+        return;
+      }
       if (e.target.closest('#toolbar [data-act="theme"],#toolbar [data-act="export"]')) return;
       if (e.target.closest('.dropdown [data-act]')) { self.closeMenus(); return; }
       if (!e.target.closest('.dropdown')) self.closeMenus();
     });
   };
-  App.prototype.toggleMenu = function (id, focus) {
+  App.prototype.toggleMenu = function (id, focus, opener) {
     var menu = byId(id);
-    if (!menu) return;
+    if (!menu || this._modalResolve) return;
+    var isTheme = id === 'theme-menu';
     var opening = menu.classList.contains('hidden');
-    this.closeMenus();
+    this.closeMenus(isTheme && !opening);
     if (!opening) return;
     this.closeSettings();
+    this.closeHelp();
     if (!this.dom.findbar.classList.contains('hidden')) this.closeFind();
+    if (isTheme) this._themePrevious = opener === this.dom.btnTheme ? opener : document.activeElement;
     menu.classList.remove('hidden');
     var items = menu.querySelectorAll('button');
-    for (var i = 0; i < items.length; i++) items[i].setAttribute('role', 'menuitem');
+    if (!isTheme) {
+      for (var i = 0; i < items.length; i++) items[i].setAttribute('role', 'menuitem');
+    }
     this.openMenu = id;
     var trigger = document.querySelector('[data-menu="' + id + '"],#toolbar [data-act="' + (id === 'theme-menu' ? 'theme' : 'export') + '"]');
     if (trigger) { trigger.setAttribute('aria-expanded', 'true'); trigger.classList.add('menu-open'); }
-    if (id === 'theme-menu') this.syncThemeMenu();
+    if (isTheme) this.positionThemeMenu();
     if (focus) { var selected = menu.querySelector('.active') || items[0]; if (selected) selected.focus(); }
   };
   App.prototype.closeMenus = function (restoreFocus) {
@@ -1218,46 +1362,84 @@
     var triggers = document.querySelectorAll('[data-menu],#toolbar [data-act="theme"],#toolbar [data-act="export"]');
     for (var j = 0; j < triggers.length; j++) { triggers[j].setAttribute('aria-expanded', 'false'); triggers[j].classList.remove('menu-open'); }
     this.openMenu = null;
+    if (oldId === 'theme-menu') {
+      var previous = this._themePrevious;
+      this._themePrevious = null;
+      if (restoreFocus || byId(oldId).contains(active) || active === document.body) this.restoreChromeFocus(previous);
+      return;
+    }
     if ((restoreFocus || (active && active.closest && active.closest('.dropdown'))) && oldId) {
       var trigger = document.querySelector('[data-menu="' + oldId + '"],#toolbar [data-act="' + (oldId === 'theme-menu' ? 'theme' : 'export') + '"]');
       if (trigger) trigger.focus({ preventScroll: true });
     }
   };
-  App.prototype.makeThemeOption = function (value, name, colors) {
+  App.prototype.positionThemeMenu = function () {
+    var menu = byId('theme-menu'), trigger = this.dom.btnTheme;
+    var anchor = trigger.getClientRects().length ? trigger.getBoundingClientRect() : null;
+    var margin = 10, gap = 7, width = menu.offsetWidth;
+    var left = anchor ? anchor.right - width : (global.innerWidth - width) / 2;
+    var top = anchor ? Math.min(anchor.bottom + gap, global.innerHeight - margin) : margin;
+    var below = global.innerHeight - top - margin;
+    var above = anchor ? anchor.top - gap - margin : 0;
+    var openAbove = menu.scrollHeight > below && above > below;
+    menu.style.maxHeight = Math.max(0, Math.min(540, openAbove ? above : below)) + 'px';
+    if (openAbove) top = anchor.top - gap - menu.offsetHeight;
+    menu.style.left = Math.round(Math.max(margin, Math.min(left, global.innerWidth - width - margin))) + 'px';
+    menu.style.top = Math.round(top) + 'px';
+  };
+  App.prototype.makeThemeOption = function (value, colors) {
+    var name = this.themeName(value);
     var btn = document.createElement('button');
     btn.type = 'button'; btn.className = 'theme-option'; btn.setAttribute('data-theme-value', value); btn.title = name;
+    btn.setAttribute('role', 'menuitemradio');
+    btn.tabIndex = -1;
     var swatch = document.createElement('span'); swatch.className = 'theme-swatch'; swatch.textContent = 'Aa';
-    swatch.style.background = colors[0]; swatch.style.color = colors[1];
+    swatch.setAttribute('aria-hidden', 'true');
+    if (colors) {
+      ['--bg', '--fg', '--accent', '--bg-image'].forEach(function (name) {
+        var color = colors[name];
+        if (color) swatch.style.setProperty(name, color);
+      });
+    } else {
+      swatch.setAttribute('data-preview-theme', value);
+    }
     var label = document.createElement('span'); label.className = 'theme-name'; label.textContent = name;
     btn.appendChild(swatch); btn.appendChild(label);
     return btn;
   };
   App.prototype.buildThemeMenu = function () {
-    var grid = byId('theme-grid');
-    if (!grid) return;
-    grid.innerHTML = '';
-    var names = Object.keys(THEME_NAMES);
-    for (var i = 0; i < names.length; i++) grid.appendChild(this.makeThemeOption(names[i], THEME_NAMES[names[i]], THEME_SWATCHES[names[i]]));
+    var menu = byId('theme-menu'), grid = byId('theme-grid'), tg = byId('typora-theme-grid');
+    var focused = document.activeElement;
+    var focusedImport = tg.contains(focused) ? focused.getAttribute('data-theme-value') : null;
+    var focusedFallback = focused === grid.firstElementChild && !menu.querySelector('.active');
+    var self = this;
+    if (!grid.firstElementChild) {
+      Object.keys(THEME_NAMES).forEach(function (name) { grid.appendChild(self.makeThemeOption(name)); });
+    }
     var typora = this.typoraThemes || {};
     var keys = Object.keys(typora);
-    var tg = byId('typora-theme-grid'); tg.innerHTML = '';
-    for (var j = 0; j < keys.length; j++) {
-      var vars = typora[keys[j]];
-      tg.appendChild(this.makeThemeOption('typora:' + keys[j], keys[j], [vars['--bg'] || '#ffffff', vars['--accent'] || vars['--fg'] || '#0969da']));
-    }
+    tg.replaceChildren();
+    keys.forEach(function (key) { tg.appendChild(self.makeThemeOption('typora:' + key, typora[key])); });
     byId('typora-theme-section').classList.toggle('hidden', !keys.length);
     this.syncThemeMenu();
+    if (this.openMenu === 'theme-menu') {
+      this.positionThemeMenu();
+      if (focusedImport || focusedFallback) {
+        var restored = Array.from(tg.children).find(function (btn) { return btn.getAttribute('data-theme-value') === focusedImport; });
+        (restored || menu.querySelector('.active') || grid.firstElementChild).focus();
+      }
+    }
   };
   App.prototype.syncThemeMenu = function () {
     var current = this.settings.theme;
-    var options = document.querySelectorAll('[data-theme-value]');
+    var options = byId('theme-menu').querySelectorAll('[data-theme-value]');
     for (var i = 0; i < options.length; i++) {
       var active = options[i].getAttribute('data-theme-value') === current;
       options[i].classList.toggle('active', active);
-      options[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+      options[i].setAttribute('aria-checked', String(active));
     }
     var label = byId('theme-current');
-    if (label) label.textContent = this.themeName(current).replace(/^Typora · /, '');
+    if (label) label.textContent = this.themeName(current);
   };
 
   /* Data-driven keymap: [predicate, handler, noPreventDefault?]; first match wins. */

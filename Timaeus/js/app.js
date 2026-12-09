@@ -17,7 +17,6 @@
     theme: 'light'
   };
   var THEME_NAMES = { light: '浅色', dark: '深色', sepia: '护眼', paper: '学术纸面', terminal: '终端', newsprint: '报纸', pastel: '柔彩', nord: '冷灰', ink: '高对比' };
-  var THEME_SWATCHES = { light: ['#ffffff', '#2f5fd0'], dark: ['#16181d', '#6ea8fe'], sepia: ['#f8f3e6', '#9a6b2f'], paper: ['#fbf9f4', '#8a5a2b'], terminal: ['#0a100a', '#4af04a'], newsprint: ['#f4f1ea', '#141414'], pastel: ['#fdf6ff', '#8b5cf6'], nord: ['#2e3440', '#88c0d0'], ink: ['#ffffff', '#000000'] };
   var BT = String.fromCharCode(96); var FENCE = BT + BT + BT;
 
 
@@ -293,7 +292,8 @@
       case 'toggleTypewriter': return this.toggleTypewriter();
       case 'toggleToolbar': return this.toggleToolbar();
       case 'toggleStats': return this.toggleStatsPopover();
-      case 'theme': case 'toggleTheme': return this.toggleTheme();
+      case 'theme': return this.toggleTheme(this.dom.btnTheme);
+      case 'toggleTheme': return this.toggleTheme();
       case 'settings': return this.toggleSettings();
       case 'settingsClose': return this.closeSettings();
       case 'copyMarkdown': return this.copySelectionAsMarkdown();
@@ -310,9 +310,7 @@
       case 'extCM': return this.setExtensions({ tables: false, tasks: false, strike: false, autolink: false, mark: false, footnotes: false, math: false, frontmatter: false, html: true });
       case 'extGFM': return this.setExtensions({ tables: true, tasks: true, strike: true, autolink: true, mark: false, footnotes: false, math: false, frontmatter: false, html: true });
       case 'extAll': return this.setExtensions({ tables: true, tasks: true, strike: true, autolink: true, mark: true, footnotes: true, math: true, frontmatter: true, html: true });
-      case 'settingsReset':
-        if (this.editor.isEditing() && !this.editor.commit(false)) return false;
-        this.settings = Object.assign({}, DEFAULTS); this.saveSettings(); this.applySettings(); this.applyTheme(this.settings.theme); this.syncSettingsUI(); this.refreshView(); this.toast('已恢复默认设置'); return true;
+      case 'settingsReset': return this.resetSettings();
       case 'export': return this.toggleMenu('export-menu');
       case 'exportHtml': return this.exportHtml();
       case 'exportPdf': return this.exportPdf();
@@ -353,6 +351,11 @@
     var editing = function () { return self.editor.isEditing(); };
     var jump = function (idx) { return function () { if (self.editor.isEditing() && !self.editor.commit(false)) return; self.virt.scrollToIndex(typeof idx === 'function' ? idx() : idx); }; };
     return [
+      [byKey('f'), function () { self.dispatch('find'); }],
+      [byKey('h'), function () { self.dispatch('replace'); }],
+      [byKey(','), function () { self.dispatch('settings'); }],
+      [function (e) { return e.key === 'F1' || (mod(e) && e.shiftKey && (e.key === '?' || e.key === '/' || e.code === 'Slash')); }, function () { self.toggleHelp(); }],
+      [byKey('l', true), function () { self.toggleTheme(); }],
       [byKey('n', true), function () { self.dispatch('newWindow'); }],
       [byKey('n'), function () { self.dispatch('new'); }],
       [byKey('w'), function () { self.dispatch('closeWindow'); }],
@@ -361,16 +364,11 @@
       [byKey('o', true), function () { self.dispatch('openFolder'); }],
       [byKey('o'), function () { self.dispatch('open'); }],
       [byKey('f', true), fmt('footnote')],
-      [byKey('f'), function () { self.dispatch('find'); }],
-      [byKey('h'), function () { self.dispatch('replace'); }],
       [byKey('p'), function () { self.dispatch('print'); }],
-      [byKey(','), function () { self.dispatch('settings'); }],
       [byKey('k'), fmt('link')],
       [byKey('c', true), function () { self.dispatch('copyMarkdown'); }],
       [function (e) { return mod(e) && e.key === '\\'; }, function () { self.toggleOutline(); }],
       [function (e) { return mod(e) && !e.shiftKey && e.key === '/'; }, function () { self.toggleSource(); }],
-      [function (e) { return e.key === 'F1' || (mod(e) && e.shiftKey && (e.key === '?' || e.key === '/' || e.code === 'Slash')); }, function () { self.toggleHelp(); }],
-      [byKey('l', true), function () { self.toggleTheme(true); }],
       [function (e) { return e.key === 'F8'; }, function () { self.toggleFocusMode(); }],
       [function (e) { return e.key === 'F9'; }, function () { self.toggleTypewriter(); }],
       [function (e) { return mod(e) && !e.shiftKey && low(e) === 'b'; }, fmt('bold')],
@@ -416,9 +414,11 @@
       var target = e.target, tag = target && target.tagName;
       var isEditorTextarea = target && target.classList && (target.classList.contains('mf-src') || target.classList.contains('mf-code-area') || target.classList.contains('mf-math-area'));
       var formInput = /^(INPUT|SELECT|TEXTAREA)$/.test(tag) && !isEditorTextarea;
-      if (formInput) {
+      var settingsOpen = self.isSettingsOpen();
+      if (formInput && !settingsOpen) {
         var mod = e.ctrlKey || e.metaKey, key = (e.key || '').toLowerCase();
-        if (!(e.key === 'F1' || e.key === 'F3' || e.key === 'Escape' || (mod && /^(f|h|g|o|s)$/.test(key)))) return;
+        if (!(e.key === 'F1' || e.key === 'F3' || e.key === 'Escape' ||
+              (mod && (/^(f|h|g|o|s|,)$/.test(key) || (e.shiftKey && key === 'l'))))) return;
       }
       for (var i = 0; i < map.length; i++) {
         if (map[i][0](e)) { if (!map[i][2]) e.preventDefault(); map[i][1](e); return; }
@@ -528,7 +528,6 @@
     byId: byId,
     DEFAULTS: DEFAULTS,
     THEME_NAMES: THEME_NAMES,
-    THEME_SWATCHES: THEME_SWATCHES,
     BT: BT,
     FENCE: FENCE
   };

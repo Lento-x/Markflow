@@ -122,12 +122,7 @@
       <span class="tb-sep"></span>
       <button type="button" class="tb" data-act="source" id="btn-source" title="源码/实时 (Ctrl+/)" aria-label="源码或实时模式" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-source"/></svg></button>
       <div class="menu-anchor">
-        <button type="button" class="tb tb-menu" id="btn-theme" data-act="theme" title="选择主题 (Ctrl+Shift+L)" aria-label="选择主题" aria-haspopup="true" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-theme"/></svg><span class="tb-label" id="theme-current">浅色</span><svg class="ic caret" viewBox="0 0 24 24"><use href="#i-down"/></svg></button>
-        <div id="theme-menu" class="dropdown theme-menu hidden" role="menu" aria-label="选择主题">
-          <div class="menu-caption">外观主题</div>
-          <div id="theme-grid" class="theme-grid"></div>
-          <div id="typora-theme-section" class="hidden"><div class="menu-caption submenu-caption">Typora 导入</div><div id="typora-theme-grid" class="theme-grid"></div></div>
-        </div>
+        <button type="button" class="tb tb-menu" id="btn-theme" data-act="theme" title="选择主题 (Ctrl+Shift+L)" aria-label="选择主题" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu"><svg class="ic" viewBox="0 0 24 24"><use href="#i-theme"/></svg><span class="tb-label" id="theme-current">浅色</span><svg class="ic caret" viewBox="0 0 24 24"><use href="#i-down"/></svg></button>
       </div>
       <div class="menu-anchor">
         <button type="button" class="tb" id="btn-export" data-act="export" title="导出与打印" aria-label="导出与打印" aria-haspopup="true" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-export"/></svg></button>
@@ -137,7 +132,7 @@
           <button type="button" class="menu-item" data-act="print" title="打印 (Ctrl+P)"><svg class="ic" viewBox="0 0 24 24"><use href="#i-export"/></svg><span>打印</span><kbd>Ctrl P</kbd></button>
         </div>
       </div>
-      <button type="button" class="tb" id="btn-settings" data-act="settings" title="偏好设置 (Ctrl+,)" aria-label="设置" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-settings"/></svg></button>
+      <button type="button" class="tb" id="btn-settings" data-act="settings" title="偏好设置 (Ctrl+,)" aria-label="偏好设置" aria-haspopup="dialog" aria-controls="settings" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24"><use href="#i-settings"/></svg></button>
     </div>
   </header>
 
@@ -173,7 +168,7 @@
     </aside>
 
     <div id="editor-wrap">
-      <div id="scroller"><div id="write"></div></div>
+      <div id="scroller" tabindex="-1"><div id="write"></div></div>
 
       <!-- Floating selection mini-bar (Typora quick formatting) -->
       <div id="float-bar" class="float-bar hidden" role="toolbar" aria-label="选区快捷格式">
@@ -257,62 +252,6 @@
           <input id="replace-input" type="text" placeholder="替换为…" aria-label="替换为" spellcheck="false" autocomplete="off">
           <button type="button" class="btn mini find-act-btn" id="btn-replace-one" data-act="replaceOne" title="替换当前匹配 (Enter)">替换</button>
           <button type="button" class="btn mini find-act-btn" id="btn-replace-all" data-act="replaceAll" title="替换全部匹配 (Ctrl+Enter)">全部替换</button>
-        </div>
-      </div>
-
-      <div id="settings" class="hidden" role="dialog" aria-label="设置">
-        <div class="panel-head"><span>偏好设置</span><button type="button" class="tb" data-act="settingsClose" title="关闭设置" aria-label="关闭设置"><svg class="ic" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div>
-        <div class="settings-body">
-          <section class="settings-section" aria-label="编辑与阅读体验">
-            <div class="settings-sub first">编辑与阅读体验</div>
-            <div class="setting-row">
-              <div class="setting-label"><label for="set-font">正文字号</label><output id="fs-val" for="set-font">16px</output></div>
-              <input id="set-font" type="range" min="12" max="32" step="1" aria-label="正文字号">
-            </div>
-            <div class="setting-row">
-              <div class="setting-label"><label for="set-width">内容最大宽度</label><output id="lw-val" for="set-width">860px</output></div>
-              <input id="set-width" type="range" min="560" max="1400" step="20" aria-label="内容宽度">
-            </div>
-            <div class="setting-row">
-              <label class="setting-name" for="set-click">进入编辑方式</label>
-              <select id="set-click"><option value="single">单击直接编辑（Typora 默认）</option><option value="double">双击进入编辑（阅读优先）</option></select>
-            </div>
-            <div class="settings-checks">
-              <label class="chk"><input id="set-autosave" type="checkbox"><span class="chk-label">自动保存（修改本地文档后自动写入磁盘）</span></label>
-              <label class="chk"><input id="set-focus" type="checkbox"><span class="chk-label">专注模式（F8 · 弱化非当前段落）</span></label>
-              <label class="chk"><input id="set-typewriter" type="checkbox"><span class="chk-label">打字机模式（F9 · 光标保持居中）</span></label>
-              <label class="chk"><input id="set-toolbar" type="checkbox"><span class="chk-label">显示顶部工具栏（隐藏时享纯净纸面）</span></label>
-            </div>
-          </section>
-          <section class="settings-section" aria-label="Markdown 扩展">
-            <div class="settings-sub">Markdown 扩展</div>
-            <div class="settings-presets" aria-label="扩展预设">
-              <button type="button" class="btn mini" data-act="extCM" aria-pressed="false">CommonMark</button>
-              <button type="button" class="btn mini" data-act="extGFM" aria-pressed="false">GFM</button>
-              <button type="button" class="btn mini" data-act="extAll" aria-pressed="false">全部</button>
-            </div>
-            <div class="settings-checks">
-              <label class="chk"><input id="set-tables" type="checkbox"><span class="chk-label">表格（GFM）</span></label>
-              <label class="chk"><input id="set-tasks" type="checkbox"><span class="chk-label">任务列表（GFM）</span></label>
-              <label class="chk"><input id="set-strike" type="checkbox"><span class="chk-label">删除线 ~~（GFM）</span></label>
-              <label class="chk"><input id="set-autolink" type="checkbox"><span class="chk-label">裸 URL 自动链接（GFM）</span></label>
-              <label class="chk"><input id="set-mark" type="checkbox"><span class="chk-label">==高亮==</span></label>
-              <label class="chk"><input id="set-footnotes" type="checkbox"><span class="chk-label">脚注 [^1]</span></label>
-              <label class="chk"><input id="set-math" type="checkbox"><span class="chk-label">数学公式（KaTeX）</span></label>
-              <label class="chk"><input id="set-frontmatter" type="checkbox"><span class="chk-label">Front matter（YAML）</span></label>
-              <label class="chk"><input id="set-html" type="checkbox"><span class="chk-label">渲染原始 HTML</span></label>
-            </div>
-          </section>
-          <section class="settings-section" aria-label="安全与主题">
-            <div class="settings-sub">安全与主题</div>
-            <label class="chk" id="sanitize-row"><input id="set-sanitize" type="checkbox"><span class="chk-label">净化原始 HTML</span></label>
-            <p class="settings-note" id="sanitize-note">仅在渲染原始 HTML 时生效，建议保持开启。</p>
-            <div class="setting-row theme-row">
-              <label class="setting-name" for="set-theme">主题</label>
-              <select id="set-theme"><option value="light">浅色</option><option value="dark">深色</option><option value="sepia">护眼</option><option value="paper">学术纸面</option><option value="terminal">终端</option><option value="newsprint">报纸</option><option value="pastel">柔彩</option><option value="nord">冷灰</option><option value="ink">高对比</option><optgroup label="Typora 导入" id="theme-optgroup-typora"></optgroup></select>
-            </div>
-          </section>
-          <div class="settings-foot"><button type="button" class="btn" data-act="help"><svg class="ic" viewBox="0 0 24 24"><use href="#i-help"/></svg>操作与快捷键</button><button type="button" class="btn" data-act="settingsReset"><svg class="ic" viewBox="0 0 24 24"><use href="#i-undo"/></svg>恢复默认</button></div>
         </div>
       </div>
 
@@ -401,6 +340,96 @@
   <div class="menu-divider"></div>
   <button type="button" class="menu-item" data-act="revealInFolder"><span>在文件夹中显示</span></button>
   <button type="button" class="menu-item" data-act="help"><span>操作指南与快捷键…</span><kbd>F1</kbd></button>
+</div>
+
+<div id="theme-menu" class="dropdown theme-menu hidden" role="menu" aria-label="选择主题">
+  <div class="menu-caption" id="theme-grid-title">内置主题</div>
+  <div id="theme-grid" class="theme-grid" role="group" aria-labelledby="theme-grid-title"></div>
+  <div id="typora-theme-section" class="hidden">
+    <div class="menu-caption submenu-caption" id="typora-theme-title">Typora 主题</div>
+    <div id="typora-theme-grid" class="theme-grid" role="group" aria-labelledby="typora-theme-title"></div>
+  </div>
+</div>
+
+<div id="settings" class="modal-layer settings-layer hidden">
+  <section class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-describedby="settings-description">
+    <header class="settings-head">
+      <span class="settings-icon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-settings"/></svg></span>
+      <div class="settings-heading">
+        <h2 id="settings-title">偏好设置</h2>
+        <p id="settings-description">实时生效并自动保存 · 按 Esc 关闭</p>
+      </div>
+      <button type="button" class="tb" data-act="settingsClose" title="关闭 (Esc)" aria-label="关闭偏好设置"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="settings-layout">
+      <div class="settings-tabs" role="tablist" aria-label="偏好设置分类" aria-orientation="vertical">
+        <button type="button" id="settings-tab-editing" role="tab" aria-selected="true" aria-controls="settings-editing">编辑与保存</button>
+        <button type="button" id="settings-tab-reading" role="tab" aria-selected="false" aria-controls="settings-reading" tabindex="-1">阅读与排版</button>
+        <button type="button" id="settings-tab-markdown" role="tab" aria-selected="false" aria-controls="settings-markdown" tabindex="-1">Markdown 语法</button>
+      </div>
+      <div class="settings-body">
+        <section id="settings-editing" role="tabpanel" aria-labelledby="settings-tab-editing">
+          <fieldset class="settings-click-modes">
+            <legend>进入编辑方式</legend>
+            <div class="settings-choices">
+              <label class="settings-choice" data-click-mode="single">
+                <input type="radio" name="click-mode" value="single" checked>
+                <span><strong>单击直接编辑</strong><small>Typora 风格</small></span>
+              </label>
+              <label class="settings-choice" data-click-mode="double">
+                <input type="radio" name="click-mode" value="double">
+                <span><strong>双击进入编辑</strong><small>阅读优先</small></span>
+              </label>
+            </div>
+          </fieldset>
+          <label class="chk settings-save"><input id="set-autosave" type="checkbox"><span class="chk-label">自动保存<small>将修改自动写入已保存的本地文档</small></span></label>
+        </section>
+        <section id="settings-reading" role="tabpanel" aria-labelledby="settings-tab-reading" hidden>
+          <div class="settings-ranges">
+            <div class="setting-row">
+              <div class="setting-label"><label for="set-font">正文字号</label><output id="fs-val" for="set-font">16px</output></div>
+              <input id="set-font" type="range" min="12" max="32" step="1">
+            </div>
+            <div class="setting-row">
+              <div class="setting-label"><label for="set-width">内容最大宽度</label><output id="lw-val" for="set-width">860px</output></div>
+              <input id="set-width" type="range" min="560" max="1400" step="20">
+            </div>
+          </div>
+          <div class="settings-reading-checks">
+            <label class="chk"><input id="set-focus" type="checkbox"><span class="chk-label">专注模式<small>弱化非当前段落 · F8</small></span></label>
+            <label class="chk"><input id="set-typewriter" type="checkbox"><span class="chk-label">打字机模式<small>编辑时让光标保持居中 · F9</small></span></label>
+            <label class="chk"><input id="set-toolbar" type="checkbox"><span class="chk-label">显示顶部工具栏</span></label>
+          </div>
+        </section>
+        <section id="settings-markdown" role="tabpanel" aria-labelledby="settings-tab-markdown" hidden>
+          <div class="settings-presets" role="group" aria-label="语法预设">
+            <button type="button" class="btn mini" data-act="extCM" aria-pressed="false">CommonMark</button>
+            <button type="button" class="btn mini" data-act="extGFM" aria-pressed="false">GFM</button>
+            <button type="button" class="btn mini" data-act="extAll" aria-pressed="false">全部</button>
+          </div>
+          <div class="settings-checks">
+            <label class="chk"><input id="set-tables" type="checkbox"><span class="chk-label">表格（GFM）</span></label>
+            <label class="chk"><input id="set-tasks" type="checkbox"><span class="chk-label">任务列表（GFM）</span></label>
+            <label class="chk"><input id="set-strike" type="checkbox"><span class="chk-label">删除线（GFM）</span></label>
+            <label class="chk"><input id="set-autolink" type="checkbox"><span class="chk-label">URL 自动链接（GFM）</span></label>
+            <label class="chk"><input id="set-mark" type="checkbox"><span class="chk-label">高亮</span></label>
+            <label class="chk"><input id="set-footnotes" type="checkbox"><span class="chk-label">脚注</span></label>
+            <label class="chk"><input id="set-math" type="checkbox"><span class="chk-label">数学公式（KaTeX）</span></label>
+            <label class="chk"><input id="set-frontmatter" type="checkbox"><span class="chk-label">Front matter（YAML）</span></label>
+            <label class="chk"><input id="set-html" type="checkbox"><span class="chk-label">渲染原始 HTML</span></label>
+          </div>
+          <section class="settings-safety" aria-label="HTML 安全">
+            <label class="chk"><input id="set-sanitize" type="checkbox" aria-describedby="sanitize-note"><span class="chk-label">净化原始 HTML</span></label>
+            <p class="settings-note" id="sanitize-note">渲染原始 HTML 时过滤不安全的内容。</p>
+          </section>
+        </section>
+      </div>
+    </div>
+    <footer class="settings-foot">
+      <button type="button" class="btn" data-act="settingsReset">恢复默认设置</button>
+      <button type="button" class="btn settings-done" data-act="settingsClose">完成</button>
+    </footer>
+  </section>
 </div>
 
 <!-- In-app Operations & Keyboard Shortcuts Reference Modal -->

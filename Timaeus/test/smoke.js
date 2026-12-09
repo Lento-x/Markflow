@@ -43,6 +43,18 @@ async function runSmoke() {
   rec('native menu localized with populated File, Window and Timaeus Help',
     !!fileItem && !!fileItem.submenu && fileItem.submenu.items.length >= 5 && !!winMenu && !!aboutItem,
     { label: fileItem && fileItem.label, fileOptions: fileItem && fileItem.submenu && fileItem.submenu.items.length, hasWinMenu: !!winMenu, about: aboutItem && aboutItem.label });
+  const fileOptions = fileItem?.submenu?.items ?? [];
+  const helpOptions = helpMenu?.submenu?.items ?? [];
+  const demoLabel = '打开演示', stressLabel = '大文件压力测试（5MB）';
+  const demoHelpIndex = helpOptions.findIndex(i => i.label === demoLabel);
+  const viewTheme = am?.items.find(i => /视图/.test(i.label))?.submenu?.items.find(i => i.label === '选择主题…');
+  rec('native Help groups the two demos and View keeps the theme accelerator',
+    fileOptions.length >= 15 && !fileOptions.some(i => [demoLabel, stressLabel].includes(i.label)) &&
+      demoHelpIndex > 0 && helpOptions[demoHelpIndex - 1]?.type === 'separator' &&
+      helpOptions[demoHelpIndex + 1]?.label === stressLabel && helpOptions[demoHelpIndex + 2]?.type === 'separator' &&
+      typeof helpOptions[demoHelpIndex]?.click === 'function' && typeof helpOptions[demoHelpIndex + 1]?.click === 'function' &&
+      /Shift\+L$/i.test(viewTheme?.accelerator || ''),
+    { fileOptions: fileOptions.length, help: helpOptions.map(i => i.label || i.type), accelerator: viewTheme?.accelerator });
   await wait(250); await shot('00-welcome');
   const branding = await run('({ h1: document.querySelector("#welcome h1") && document.querySelector("#welcome h1").textContent, title: document.title, hasLogoSvg: !!document.querySelector("#welcome .logo-svg path") })');
   rec('Timaeus branding and flat light vector emblem present',
@@ -419,7 +431,63 @@ async function runSmoke() {
   rec('individual table/task toggles work', gfm.off && gfm.on, gfm);
   await run('(function(){var a=window.__app;a.settings.tables=false;a.settings.tasks=false;a.virt.setDocument(a.li,a.blocks);var ti=a.blocks.findIndex(b=>b.type==="table");a.virt.scrollToIndex(ti,"center");return 1;})()'); await wait(250); await shot('10-gfm-off');
   await run('(function(){var a=window.__app;a.settings.tables=true;a.settings.tasks=true;a.virt.setDocument(a.li,a.blocks);return 1;})()');
-  await run('window.__app.toggleSettings()'); await wait(250); await shot('11-settings');
+  const settingsUI = await run('(' + (() => {
+    const app = window.__app, layer = app.dom.settings;
+    const dialog = layer.querySelector('.settings-card');
+    const opener = document.getElementById('btn-settings');
+    const tab = name => document.getElementById('settings-tab-' + name);
+    const selected = name => tab(name).getAttribute('aria-selected') === 'true' &&
+      Array.from(layer.querySelectorAll('[role="tabpanel"]:not([hidden])')).map(el => el.id).join() === 'settings-' + name;
+    const press = (target, key, modifiers = {}) => target.dispatchEvent(new KeyboardEvent('keydown', {
+      key, bubbles: true, cancelable: true, ...modifiers
+    }));
+    const radio = mode => layer.querySelector('[data-click-mode="' + mode + '"] input');
+    const headerClose = layer.querySelector('.settings-head [data-act="settingsClose"]');
+    const done = layer.querySelector('.settings-foot [data-act="settingsClose"]');
+    opener.focus();
+    opener.click();
+    const structure = layer.parentElement === document.body && dialog.getAttribute('role') === 'dialog' &&
+      dialog.getAttribute('aria-modal') === 'true' && dialog.getAttribute('aria-labelledby') === 'settings-title' &&
+      !layer.querySelector('select, [data-act="help"]') && !document.getElementById('set-theme') &&
+      !document.getElementById('set-click') && !document.getElementById('theme-optgroup-typora');
+    const editing = selected('editing') && document.activeElement === tab('editing') && radio('single').checked;
+    radio('double').closest('label').click();
+    const double = radio('double').checked && !radio('single').checked && app.settings.clickMode === 'double' &&
+      JSON.parse(localStorage.getItem('markflow.settings')).clickMode === 'double';
+    radio('single').closest('label').click();
+    const single = radio('single').checked && !radio('double').checked && app.settings.clickMode === 'single' &&
+      JSON.parse(localStorage.getItem('markflow.settings')).clickMode === 'single';
+    tab('reading').click();
+    const reading = selected('reading') && document.activeElement === tab('reading');
+    press(tab('reading'), 'ArrowDown');
+    const markdown = selected('markdown') && document.activeElement === tab('markdown');
+    done.focus();
+    press(done, 'Tab');
+    const forwardWrap = document.activeElement === headerClose;
+    press(headerClose, 'Tab', { shiftKey: true });
+    const backwardWrap = document.activeElement === done;
+    opener.focus();
+    const trapped = layer.contains(document.activeElement);
+    press(document.activeElement, 'Escape');
+    const escape = layer.classList.contains('hidden') && document.activeElement === opener;
+    opener.click();
+    layer.click();
+    const backdrop = layer.classList.contains('hidden') && document.activeElement === opener;
+    opener.click();
+    done.click();
+    const completed = layer.classList.contains('hidden') && document.activeElement === opener;
+    opener.click();
+    headerClose.click();
+    const closeButton = layer.classList.contains('hidden') && document.activeElement === opener;
+    opener.click();
+    tab('editing').click();
+    return { structure, editing, double, single, reading, markdown, forwardWrap, backwardWrap, trapped, escape, backdrop, completed, closeButton };
+  }).toString() + ')()');
+  rec('settings dialog switches tabs, persists editing choices and keeps or restores focus',
+    Object.values(settingsUI).every(Boolean), settingsUI);
+  await wait(250); await shot('11-settings');
+  await run('document.getElementById("settings-tab-markdown").click()');
+  await wait(150); await shot('11-settings-markdown');
   const extBoxes = await run('["set-tables","set-tasks","set-strike","set-autolink","set-mark","set-footnotes","set-math","set-frontmatter","set-html"].every(function(id){return !!document.getElementById(id);})');
   rec('settings exposes all extension toggles', extBoxes);
   const optionLogic = await run('(function(){var a=window.__app;a.action("extGFM");var gfm=document.querySelector("[data-act=extGFM]").classList.contains("active");var tables=document.getElementById("set-tables");tables.checked=false;tables.dispatchEvent(new Event("change",{bubbles:true}));var custom=!document.querySelector(".settings-presets .active");var html=document.getElementById("set-html");html.checked=false;html.dispatchEvent(new Event("change",{bubbles:true}));var sanitizeDisabled=document.getElementById("set-sanitize").disabled;var htmlOffCustom=!document.querySelector(".settings-presets .active");a.action("extAll");var restored=document.querySelector("[data-act=extAll]").classList.contains("active")&&!document.getElementById("set-sanitize").disabled&&document.getElementById("set-html").checked;return {gfm:gfm,custom:custom,sanitizeDisabled:sanitizeDisabled,htmlOffCustom:htmlOffCustom,restored:restored};})()');
@@ -427,6 +495,40 @@ async function runSmoke() {
   await run('window.__app.toggleSettings()');
   const panels = await run('(function(){var a=window.__app;a.openFind();var find=a.dom.settings.classList.contains("hidden")&&!a.dom.findbar.classList.contains("hidden")&&document.getElementById("btn-find").getAttribute("aria-pressed")==="true";a.toggleSettings();var settings=a.dom.findbar.classList.contains("hidden")&&!a.dom.settings.classList.contains("hidden")&&document.getElementById("btn-settings").getAttribute("aria-pressed")==="true";a.closeSettings();return {find:find,settings:settings};})()');
   rec('find/settings panels and pressed states stay consistent', panels.find && panels.settings, panels);
+  const settingsShortcuts = await run('(' + (() => {
+    const app = window.__app;
+    const actions = [], dispatch = app.dispatch;
+    const shortcut = (key, code, shiftKey) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+      key, code, ctrlKey: true, shiftKey, bubbles: true, cancelable: true
+    }));
+    app.toggleSettings();
+    try {
+      app.dispatch = function (action) {
+        actions.push(action);
+        if (action === 'find') return dispatch.apply(this, arguments);
+      };
+      shortcut('t', 'KeyT', false);
+      shortcut('s', 'KeyS', false);
+      const shortcutsPreserved = actions.join(',') === 'table,save' && app.isSettingsOpen();
+      shortcut('f', 'KeyF', false);
+      const find = !app.isSettingsOpen() && !app.dom.findbar.classList.contains('hidden');
+      shortcut('L', 'KeyL', true);
+      const theme = app.openMenu === 'theme-menu' && app.dom.findbar.classList.contains('hidden');
+      app.toggleSettings();
+      const settings = !app.openMenu && app.isSettingsOpen();
+      app.openHelp();
+      const help = !app.isSettingsOpen() && !app.dom.helpModal.classList.contains('hidden');
+      return { shortcutsPreserved, find, theme, settings, help };
+    } finally {
+      delete app.dispatch;
+      app.closeHelp();
+      app.closeMenus();
+      app.closeSettings();
+      if (!app.dom.findbar.classList.contains('hidden')) app.closeFind();
+    }
+  }).toString() + ')()');
+  rec('settings preserves app shortcuts and can switch to Find, theme and Help',
+    Object.values(settingsShortcuts).every(Boolean), settingsShortcuts);
   for (const th of ['paper', 'terminal', 'newsprint', 'pastel', 'nord', 'ink']) {
     await run('window.__app.setTheme("' + th + '")'); await wait(250); await shot('theme-' + th);
   }
@@ -435,10 +537,90 @@ async function runSmoke() {
   rec('typora themes loaded', tlist.length >= 5, tlist);
   const nightVars = await run('(function(){window.__app.setTheme("typora:night");var cs=getComputedStyle(document.documentElement);return {bg:cs.getPropertyValue("--bg").trim(),tok:cs.getPropertyValue("--tok-k").trim()};})()');
   rec('typora theme compiles to native vars', nightVars.bg === '#363B40' && nightVars.tok === '#C88FD0', nightVars);
+  const themePicker = await run('(' + (() => {
+    const app = window.__app;
+    const trigger = app.dom.btnTheme, menu = document.getElementById('theme-menu');
+    const item = value => Array.from(menu.querySelectorAll('[data-theme-value]')).find(el => el.dataset.themeValue === value);
+    const press = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    const label = option => option.querySelector('.theme-name').textContent;
+    trigger.focus();
+    trigger.click();
+    const night = item('typora:night'), light = item('light');
+    const focus = document.activeElement === night && night.getAttribute('role') === 'menuitemradio' &&
+      night.getAttribute('aria-checked') === 'true' && trigger.getAttribute('aria-expanded') === 'true';
+    const imported = ['GitHub', 'Newsprint', 'Night', 'Pixyll', 'Whitey'].every(name =>
+      label(item('typora:' + name.toLowerCase())) === name);
+    const naming = imported && document.getElementById('theme-current').textContent === 'Night' &&
+      trigger.title.includes('Night') && app.themeName('typora:custom') === 'Custom';
+    const preview = getComputedStyle(light.querySelector('.theme-swatch')).backgroundColor === 'rgb(255, 255, 255)' &&
+      getComputedStyle(night.querySelector('.theme-swatch')).backgroundColor === 'rgb(54, 59, 64)';
+    const bounds = menu.getBoundingClientRect();
+    const positioned = menu.parentElement === document.body && getComputedStyle(menu).position === 'fixed' &&
+      bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth + 1 &&
+      bounds.top >= 0 && bounds.bottom <= innerHeight + 1;
+    press('Home');
+    const home = document.activeElement === light;
+    press('ArrowDown');
+    const next = document.activeElement === item('dark');
+    press('Escape');
+    const returned = document.activeElement === trigger && menu.classList.contains('hidden') &&
+      trigger.getAttribute('aria-expanded') === 'false';
+    return { focus, naming, preview, positioned, home, next, returned };
+  }).toString() + ')()');
+  rec('theme menu focuses the current theme and shows accurate named swatches and keyboard navigation',
+    Object.values(themePicker).every(Boolean), themePicker);
   await wait(350); await shot('12-typora-night');
   await run('window.__app.setTheme("typora:github")'); await wait(350); await shot('13-typora-github');
   const reset = await run('(function(){var a=window.__app;a.action("settingsReset");return {theme:document.documentElement.getAttribute("data-theme"),inline:document.documentElement.style.getPropertyValue("--bg"),tables:a.settings.tables,font:a.settings.fontSize};})()');
   rec('settings reset clears imported theme and restores defaults', reset.theme === 'light' && !reset.inline && reset.tables && reset.font === 16, reset);
+  const resetControls = await run('(' + (() => {
+    const app = window.__app, layer = app.dom.settings;
+    const byId = id => document.getElementById(id);
+    const select = name => byId('settings-tab-' + name).click();
+    const radio = mode => layer.querySelector('[data-click-mode="' + mode + '"] input');
+    const range = (id, value) => {
+      const input = byId(id);
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    app.toggleSettings();
+    try {
+      select('editing');
+      radio('double').click();
+      byId('set-autosave').click();
+      select('reading');
+      range('set-font', '32');
+      range('set-width', '1400');
+      byId('set-focus').click();
+      byId('set-typewriter').click();
+      byId('set-toolbar').click();
+      select('markdown');
+      byId('set-html').click();
+      const changed = app.settings.autoSave && app.settings.clickMode === 'double' &&
+        !app.settings.showToolbar && byId('set-sanitize').disabled &&
+        byId('fs-val').textContent === '32px' && byId('lw-val').textContent === '1400px';
+      const resetButton = layer.querySelector('[data-act="settingsReset"]');
+      resetButton.focus();
+      resetButton.click();
+      const stored = JSON.parse(localStorage.getItem('markflow.settings'));
+      const css = getComputedStyle(document.documentElement);
+      const restored = radio('single').checked && !byId('set-autosave').checked && !byId('set-focus').checked &&
+        !byId('set-typewriter').checked && byId('set-toolbar').checked && !app.dom.toolbar.classList.contains('hidden') &&
+        byId('set-html').checked && byId('set-sanitize').checked && !byId('set-sanitize').disabled &&
+        layer.querySelector('[data-act="extAll"]').classList.contains('active') &&
+        css.getPropertyValue('--font-size').trim() === '16px' && css.getPropertyValue('--line-width').trim() === '860px' &&
+        byId('fs-val').textContent === '16px' && byId('lw-val').textContent === '860px';
+      const persisted = stored.clickMode === 'single' && !stored.autoSave && stored.showToolbar && stored.html &&
+        stored.fontSize === 16 && stored.lineWidth === 860;
+      const pageAndFocus = app.isSettingsOpen() && byId('settings-tab-markdown').getAttribute('aria-selected') === 'true' &&
+        document.activeElement === resetButton;
+      return { changed, restored, persisted, pageAndFocus, autosaveCleared: app._autoSaveT == null && !app._autoSavePending };
+    } finally {
+      app.closeSettings();
+    }
+  }).toString() + ')()');
+  rec('restoring defaults updates live controls, layout, storage and the autosave schedule',
+    Object.values(resetControls).every(Boolean), resetControls);
   const mmd = await run('(async()=>{const a=window.__app;var nl=String.fromCharCode(10);var bt=String.fromCharCode(96);var md=["# 图","",bt+bt+bt+"mermaid","graph TD;A[开始]-->B[结束];",bt+bt+bt,""].join(nl);await a.openText(md,"m.md",null);await new Promise(r=>setTimeout(r,1200));return {svg:a.dom.content.innerHTML.indexOf("<svg")>=0};})()');
   rec('mermaid renders to svg', mmd.svg, mmd);
   await wait(200); await shot('14-mermaid');
@@ -520,10 +702,86 @@ async function runSmoke() {
   rec('format buttons show name+shortcut tooltips', tips.bad.length === 0, tips);
   await run('(async()=>{var a=window.__app;a.serialize();a.undo();await a.openDemo();})()');
   win.setSize(720, 640); await wait(350);
-  const compact = await run('(function(){var a=window.__app;var buttons=Array.from(document.querySelectorAll("#toolbar [data-act]"));var inside=buttons.every(function(b){var r=b.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;});var boxes=Array.from(a.virt.nodes.entries()).filter(function(x){return a.blocks[x[0]].type!=="blank";}).sort(function(x,y){return x[0]-y[0];});var overlaps=[];for(var i=1;i<boxes.length;i++){var previous=boxes[i-1][1].getBoundingClientRect(),current=boxes[i][1].getBoundingClientRect();if(current.top<previous.bottom-1)overlaps.push({from:boxes[i-1][0],to:boxes[i][0],fromType:a.blocks[boxes[i-1][0]].type,toType:a.blocks[boxes[i][0]].type,previousBottom:previous.bottom,currentTop:current.top,fromHeight:previous.height,toHeight:current.height});}a.toggleSettings();var p=a.dom.settings.getBoundingClientRect();var panel=p.left>=0&&p.right<=innerWidth&&p.bottom<=innerHeight;a.closeSettings();return {width:innerWidth,inside:inside,panel:panel,overflow:document.documentElement.scrollWidth>innerWidth,overlaps:overlaps};})()');
-  rec('compact window keeps every toolbar action and settings accessible', compact.inside && compact.panel && !compact.overflow, compact);
+  const compact = await run('(' + (() => {
+    const app = window.__app;
+    const buttons = Array.from(document.querySelectorAll('#toolbar [data-act]'));
+    const inside = buttons.every(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth + 1;
+    });
+    const boxes = Array.from(app.virt.nodes.entries())
+      .filter(([index]) => app.blocks[index].type !== 'blank').sort(([a], [b]) => a - b);
+    const overlaps = [];
+    for (let i = 1; i < boxes.length; i++) {
+      const previous = boxes[i - 1][1].getBoundingClientRect(), current = boxes[i][1].getBoundingClientRect();
+      if (current.top < previous.bottom - 1) {
+        overlaps.push({ from: boxes[i - 1][0], to: boxes[i][0], fromType: app.blocks[boxes[i - 1][0]].type,
+          toType: app.blocks[boxes[i][0]].type, previousBottom: previous.bottom, currentTop: current.top,
+          fromHeight: previous.height, toHeight: current.height });
+      }
+    }
+    app.toggleSettings();
+    document.getElementById('settings-tab-markdown').click();
+    const card = app.dom.settings.querySelector('.settings-card'), body = card.querySelector('.settings-body');
+    const rect = card.getBoundingClientRect().toJSON(), footer = card.querySelector('.settings-foot').getBoundingClientRect();
+    const panel = rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0 &&
+      rect.right <= innerWidth && rect.bottom <= innerHeight && footer.bottom <= rect.bottom;
+    const overflow = document.documentElement.scrollWidth > innerWidth || card.scrollWidth > card.clientWidth ||
+      body.scrollWidth > body.clientWidth;
+    return { width: innerWidth, height: innerHeight, inside, panel, overflow, rect, overlaps };
+  }).toString() + ')()');
+  rec('compact window keeps every toolbar action and settings accessible',
+    win.getSize().join('x') === '720x640' && compact.inside && compact.panel && !compact.overflow, compact);
   rec('resized content re-measures without overlapping blocks', compact.overlaps.length === 0, compact);
+  await wait(150); await shot('16-compact-settings');
+  await run('window.__app.closeSettings()');
   await shot('16-compact');
+  win.setSize(620, 500); await wait(250);
+  const narrowSettings = await run('(' + (() => {
+    const app = window.__app, opener = app.dom.btnSettings, layer = app.dom.settings;
+    const tab = name => document.getElementById('settings-tab-' + name);
+    const press = (key, modifiers = {}) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+      key, bubbles: true, cancelable: true, ...modifiers
+    }));
+    const menu = document.getElementById('theme-menu');
+    opener.focus();
+    opener.click();
+    try {
+      const tabs = layer.querySelector('.settings-tabs');
+      const first = tab('editing').getBoundingClientRect(), last = tab('markdown').getBoundingClientRect();
+      const horizontal = innerWidth <= 640 && tabs.getAttribute('aria-orientation') === 'horizontal' &&
+        Math.abs(first.top - last.top) < 1 && first.right <= last.left;
+      tab('editing').click();
+      press('ArrowRight');
+      const right = document.activeElement === tab('reading') && tab('reading').getAttribute('aria-selected') === 'true';
+      document.getElementById('set-toolbar').click();
+      press('Escape');
+      const fallback = !app.isSettingsOpen() && document.activeElement === app.dom.scroller &&
+        app.dom.toolbar.classList.contains('hidden');
+      press('L', { code: 'KeyL', ctrlKey: true, shiftKey: true });
+      const rect = menu.getBoundingClientRect(), trigger = app.dom.btnTheme;
+      const hiddenTheme = rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight + 1 &&
+        Math.abs((rect.left + rect.right) / 2 - innerWidth / 2) <= 1 &&
+        trigger.getAttribute('aria-expanded') === 'true' && document.activeElement.dataset.themeValue === 'light';
+      app.toggleToolbar();
+      const anchored = menu.getBoundingClientRect();
+      const repositioned = anchored.top > rect.top && anchored.left >= 0 && anchored.right <= innerWidth + 1;
+      app.toggleToolbar();
+      press('Escape');
+      const themeReturned = menu.classList.contains('hidden') && document.activeElement === app.dom.scroller &&
+        trigger.getAttribute('aria-expanded') === 'false';
+      return { horizontal, right, fallback, hiddenTheme, repositioned, themeReturned };
+    } finally {
+      app.closeMenus();
+      app.closeSettings();
+      if (!app.settings.showToolbar) app.toggleToolbar();
+    }
+  }).toString() + ')()');
+  rec('narrow settings uses horizontal tabs and the theme shortcut works with the toolbar hidden',
+    Object.values(narrowSettings).every(Boolean), narrowSettings);
+  await run('window.__app.toggleToolbar(); window.__app.toggleTheme()');
+  await wait(150); await shot('18-theme-menu-hidden-toolbar');
+  await run('window.__app.closeMenus(); window.__app.toggleToolbar()');
   win.setSize(1200, 820); await wait(250);
   await run('window.__app.openDemo()'); await wait(300); await shot('05-final');
 

@@ -649,9 +649,6 @@ function buildMenu() {
         { label: '打印…', accelerator: 'CmdOrCtrl+P', click: () => send('print') },
         { label: '偏好设置…', accelerator: 'CmdOrCtrl+,', click: () => send('settings') },
         { type: 'separator' },
-        { label: '打开演示', click: () => openActionInWindow('demo', { preferredWindow: getFocusedWindow() }) },
-        { label: '大文件压力测试（5MB）', click: () => openActionInWindow('largeDemo', { preferredWindow: getFocusedWindow() }) },
-        { type: 'separator' },
         { label: '关闭窗口', accelerator: 'CmdOrCtrl+W', click: () => { const w = getFocusedWindow(); if (w) w.close(); } },
         ...(isMac ? [] : [{ label: '退出', accelerator: 'CmdOrCtrl+Q', click: () => { app.quit(); } }])
       ]
@@ -753,6 +750,9 @@ function buildMenu() {
     {
       label: '帮助(&H)', submenu: [
         { label: '操作指南与快捷键…', accelerator: 'F1', click: () => send('help') },
+        { type: 'separator' },
+        { label: '打开演示', click: () => openActionInWindow('demo', { preferredWindow: getFocusedWindow() }) },
+        { label: '大文件压力测试（5MB）', click: () => openActionInWindow('largeDemo', { preferredWindow: getFocusedWindow() }) },
         { type: 'separator' },
         { label: '关于 Timaeus', click: () => send('about') },
         { label: '大文件设计说明', click: () => send('aboutLarge') }
