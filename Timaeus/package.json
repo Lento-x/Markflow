@@ -12,6 +12,7 @@
     "smoke": "electron . --smoke",
     "bench": "node test/bench-large.js",
     "bench:edit": "electron . --bench-edit",
+    "check:reachability": "electron . --check-reachability",
     "pack": "node tools/pack.js"
   },
   "dependencies": {

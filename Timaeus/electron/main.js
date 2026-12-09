@@ -25,12 +25,14 @@ const pendingOpenPaths = [];
 const isMac = process.platform === 'darwin';
 const isSmoke = process.argv.includes('--smoke');
 const isBenchEdit = process.argv.includes('--bench-edit');
-const isolatedMode = isBenchEdit ? 'bench-edit' : isSmoke ? 'smoke' : null;
+const isCheckReachability = process.argv.includes('--check-reachability');
+const isIsolatedCheck = isBenchEdit || isCheckReachability;
+const isolatedMode = isCheckReachability ? 'check-reachability' : isBenchEdit ? 'bench-edit' : isSmoke ? 'smoke' : null;
 if (isolatedMode) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'timaeus-' + isolatedMode + '-'));
   app.setPath('userData', profile);
   app.setPath('sessionData', profile);
-  if (isBenchEdit) process.exitCode = 1;
+  if (isIsolatedCheck) process.exitCode = 1;
   else {
     app.commandLine.appendSwitch('no-sandbox');
     app.commandLine.appendSwitch('disable-gpu');
@@ -51,7 +53,7 @@ if (isolatedMode) {
       cleanup.unref();
     }
     // Electron's native quit path does not use Node's process.exitCode.
-    if (isBenchEdit || process.exitCode) {
+    if (isIsolatedCheck || process.exitCode) {
       e.preventDefault();
       app.exit(process.exitCode || 0);
     }
@@ -363,7 +365,7 @@ async function confirmCloseWindow(w, opts) {
 
 function createWindow(opts) {
   opts = opts || {};
-  const state = isBenchEdit ? { width: 1240, height: 840, themeBg: '#ffffff' } : loadWindowState();
+  const state = isIsolatedCheck ? { width: 1240, height: 840, themeBg: '#ffffff' } : loadWindowState();
   const refWin = opts.parentWindow || getFocusedWindow();
   const isFirst = windows.size === 0;
   const bounds = isFirst ? state : cascadeBounds(state, refWin);
@@ -375,7 +377,7 @@ function createWindow(opts) {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false,
-      ...(isBenchEdit ? { backgroundThrottling: false } : {})
+      ...(isIsolatedCheck ? { backgroundThrottling: false } : {})
     }
   };
   if (bounds.x !== undefined && bounds.y !== undefined) { winOpts.x = bounds.x; winOpts.y = bounds.y; }
@@ -394,7 +396,7 @@ function createWindow(opts) {
 
   let saveStateTimer = null;
   const scheduleStateSave = () => {
-    if (!w || w.isDestroyed() || isBenchEdit) return;
+    if (!w || w.isDestroyed() || isIsolatedCheck) return;
     if (!w.isMaximized() && !w.isMinimized()) w._normalBounds = w.getBounds();
     clearTimeout(saveStateTimer);
     saveStateTimer = setTimeout(() => saveWindowState(w), 250);
@@ -471,7 +473,7 @@ function createWindow(opts) {
   });
   w.on('close', async (e) => {
     saveWindowState(w);
-    if (!w || w.isDestroyed() || meta.allowClose || isBenchEdit) return;
+    if (!w || w.isDestroyed() || meta.allowClose || isIsolatedCheck) return;
     e.preventDefault();
     if (meta.closePending) { focusWindow(w); return; }
     meta.closePending = true;
@@ -602,7 +604,7 @@ const windowManager = {
 
 app.on('open-file', (e, filePath) => {
   e.preventDefault();
-  if (isBenchEdit) return;
+  if (isIsolatedCheck) return;
   if (app.isReady()) {
     openFileInWindow(filePath);
   } else {
@@ -626,10 +628,10 @@ else {
 
   app.whenReady().then(() => {
     global.__markflowWindows = windowManager;
-    registerHandlers({ onRecentChange: isBenchEdit ? undefined : buildMenu, trackRecent: !isolatedMode, windowManager });
-    if (isBenchEdit) {
+    registerHandlers({ onRecentChange: isIsolatedCheck ? undefined : buildMenu, trackRecent: !isolatedMode, windowManager });
+    if (isIsolatedCheck) {
       Menu.setApplicationMenu(null);
-      require('../test/bench-edit').run(createWindow);
+      require(isCheckReachability ? '../test/check-reachability' : '../test/bench-edit').run(createWindow);
       return;
     }
     buildMenu();
@@ -681,7 +683,7 @@ app.on('before-quit', (e) => {
   })();
 });
 
-app.on('window-all-closed', () => { if (!isMac && !isBenchEdit) app.quit(); });
+app.on('window-all-closed', () => { if (!isMac && !isIsolatedCheck) app.quit(); });
 
 function send(action) {
   const w = getFocusedWindow();
