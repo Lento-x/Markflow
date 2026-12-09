@@ -140,7 +140,7 @@
 
   /* ---------------- modes / theme / sidebar (Outline + Files) ---------------- */
   App.prototype.refreshView = function () {
-    if (this.editor && this.editor.isEditing() && !this.editor.commit(false)) return false;
+    if (!this.commitActiveEdit()) return false;
     if (this.editor) this.editor.clearDocSelection(false);
     this.virt.setDocument(this.li, this.blocks, true);
     return true;
@@ -149,7 +149,7 @@
   App.prototype.setMode = function (m) {
     if (this.mode === m) return;
     var anchorBlock = this.editor.isEditing() ? this.editor.editing : (this.virt && this.blocks.length ? this.virt.visibleRange().first : 0);
-    if (this.editor.isEditing() && !this.editor.commit(false)) return;
+    if (!this.commitActiveEdit()) return;
     this.editor.clearDocSelection(false);
     this.mode = m;
     document.body.classList.toggle('source-mode', m === 'source');
@@ -182,7 +182,7 @@
   App.prototype.setTheme = function (t) {
     var imported = isTyporaTheme(t) && this.typoraThemes?.[t.slice(7)];
     if (!imported && (typeof t !== 'string' || !Object.prototype.hasOwnProperty.call(THEME_NAMES, t))) t = DEFAULTS.theme;
-    if (this.editor.isEditing() && !this.editor.commit(false)) return false;
+    if (!this.commitActiveEdit()) return false;
     this.editor.clearDocSelection(false);
     this.settings.theme = t;
     this.saveSettings();
@@ -804,7 +804,7 @@
         if (richView && this.editor.insertSmartPlainText) this.editor.insertSmartPlainText(richView, text);
         else { document.execCommand('insertText', false, text); this.editor.markChanged(); }
       } else if (this.editor.isEditing()) {
-        var el = this.virt.nodes.get(this.editor.editing);
+        var el = this.virt.getMountedElement(this.editor.editing);
         var ta = el && (el.querySelector('.mf-code-area') || el.querySelector('.mf-src'));
         if (ta) this.editor.replaceRawSelection(ta, text, ta.selectionStart, ta.selectionEnd);
       }
@@ -1066,7 +1066,7 @@
     this._settingsPrevious = null;
   };
   App.prototype.resetSettings = function () {
-    if (this.editor.isEditing() && !this.editor.commit(false)) return false;
+    if (!this.commitActiveEdit()) return false;
     this.settings = Object.assign({}, DEFAULTS);
     this.saveSettings();
     this.scheduleAutoSave();
@@ -1081,7 +1081,7 @@
 
   /* ---------------- export / print ---------------- */
   App.prototype.buildExportHtml = function () {
-    if (this.editor && this.editor.isEditing() && !this.editor.commit(false)) return null;
+    if (!this.commitActiveEdit()) return null;
     var body = MF.renderDocument(this.li, this.blocks, Object.assign(this.renderOpts(), { forExport: true }));
     var computed = getComputedStyle(document.documentElement);
     var names = ['--prose-font', '--heading-font', '--mono-font', '--font-size', '--line-height', '--line-width', '--bg', '--bg-image', '--fg', '--muted', '--accent', '--border', '--code-bg', '--code-bar', '--quote', '--quote-border-w', '--heading-rule', '--h1-size', '--h2-size', '--h3-size', '--h4-size', '--h5-size', '--h6-size', '--mark', '--link-underline', '--table-border-w', '--code-radius', '--tok-k', '--tok-s', '--tok-c', '--tok-n', '--tok-f', '--tok-t', '--tok-b', '--tok-a', '--tok-v', '--tok-d', '--tok-h'];

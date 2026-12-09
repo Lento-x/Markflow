@@ -61,7 +61,7 @@
   App.prototype.openDoc = async function (doc) {
     if (!doc) return false;
     if (doc.error) { this.hideLoading(); this.toast('打开失败：' + doc.error, 'error'); return false; }
-    if (this.editor && this.editor.isEditing() && !this.editor.commit(false)) return false;
+    if (!this.commitActiveEdit()) return false;
     if (this.editor) this.editor.hideFloatingTableTools();
     if (!this.dom.findbar.classList.contains('hidden')) this.closeFind();
     this.hideFloatingBar();
@@ -77,7 +77,7 @@
         res = MF.lex(text);
       }
       if (!res || ticket !== this._openToken) return false;
-      if (this.editor.isEditing() && !this.editor.commit(false)) return false;
+      if (!this.commitActiveEdit()) return false;
       this.editor.clearDocSelection(false);
       var filePath = doc.path || null;
       var baseUrl = this.computeBaseUrl(filePath);
@@ -89,8 +89,8 @@
       this._autoSavePending = false;
       this.filePath = filePath; this.fileName = doc.name || '未命名.md'; this.fileMtime = doc.mtime == null ? null : doc.mtime;
       this.baseUrl = baseUrl;
-      this.dirty = false;
-      this._savedRevision = 0;
+      this._savedRevision = this.doc.revision;
+      this.syncDirty();
       if (this.finder) this.finder.onDocumentReset();
       this.editor.lastIndex = -1;
       this._lastOpenMs = performance.now() - t0;
@@ -129,7 +129,7 @@
     if (this._transitioning) { this.toast('请先完成当前文档操作。'); return false; }
     this._transitioning = true;
     try {
-      if (this.editor && this.editor.isEditing() && !this.editor.commit(false)) return false;
+      if (!this.commitActiveEdit()) return false;
       if (this.dirty) {
         var choice = await this.showDialog({
           title: '保存未保存的修改？',
@@ -158,7 +158,7 @@
 
   App.prototype.confirmWindowClose = async function (opts) {
     var quitting = !!(opts && opts.quitting);
-    var isDirty = !!(this.dirty || (this.editor && this.editor.changed));
+    var isDirty = !!(this.dirty || (this.editor && this.editor.hasUncommittedChanges()));
     if (!isDirty) return 'discard';
     var choice = await this.showDialog({
       title: quitting ? '退出前保存更改？' : '关闭前保存更改？',
@@ -182,7 +182,7 @@
     }
     if (choice === 'save') {
       var ok = await this.save();
-      if (ok && !this.dirty && !(this.editor && this.editor.changed)) return 'saved';
+      if (ok && !this.dirty && !(this.editor && this.editor.hasUncommittedChanges())) return 'saved';
       if (ok && this.dirty) this.toast('保存期间又产生了修改，已取消关闭；请再次保存。');
     }
     return 'cancel';
@@ -190,7 +190,7 @@
 
   App.prototype.isBlankWindow = function () {
     if (this.dom.welcome && !this.dom.welcome.classList.contains('hidden')) return true;
-    return !this.filePath && !this.dirty && !(this.editor && this.editor.changed) && !this.li.text &&
+    return !this.filePath && !this.dirty && !(this.editor && this.editor.hasUncommittedChanges()) && !this.li.text &&
       this.blocks.length <= 1 && (!this.blocks[0] || this.blocks[0].empty || !MF.blockText(this.li, this.blocks[0]).trim());
   };
 
@@ -199,13 +199,14 @@
       PF.setWindowFile({
         path: this.filePath || null,
         name: this.fileName || '未命名.md',
-        dirty: !!(this.dirty || (this.editor && this.editor.changed)),
+        dirty: !!(this.dirty || (this.editor && this.editor.hasUncommittedChanges())),
         isBlank: this.isBlankWindow()
       });
     }
   };
 
   App.prototype.openFileDialog = async function (opts) {
+    if (!this.commitActiveEdit()) return false;
     var doc = await PF.open(this.filePath || undefined, opts);
     if (!doc) return false;
     if (doc.openedInWindows) return true;
@@ -260,6 +261,7 @@
     if (normCurrent && normCurrent === normTarget && !(opts && opts.forceReload)) {
       return true;
     }
+    if (!this.commitActiveEdit()) return false;
     if (PF.isElectron && PF.focusWindowByFile && !(opts && opts.skipFocusOther)) {
       try {
         if (await PF.focusWindowByFile(p)) return true;
@@ -317,12 +319,16 @@
     });
   };
 
+  App.prototype.commitActiveEdit = function () {
+    return !this.editor || !this.editor.isEditing() || this.editor.commit(false);
+  };
+
   App.prototype.serialize = function () {
-    if (this.editor && this.editor.isEditing() && !this.editor.commit(false)) return null;
+    if (!this.commitActiveEdit()) return null;
     return this.doc.serialize();
   };
   App.prototype.syncDirty = function () {
-    this.dirty = this._revision !== this._savedRevision || !!(this.editor && this.editor.changed);
+    this.dirty = this.doc.revision !== this._savedRevision || !!(this.editor && this.editor.hasUncommittedChanges());
   };
 
   App.prototype.save = function (opts) {
@@ -333,12 +339,13 @@
     return this._saveDocument(true, false);
   };
   App.prototype._saveDocument = function (saveAs, silent) {
+    if (!this.commitActiveEdit()) return Promise.resolve(false);
     if (this._savePromise) return this._savePromise;
     var self = this;
-    var text = this.serialize(); if (text === null) return Promise.resolve(false);
+    var text = this.doc.serialize();
     var snapshot = {
       docId: this._docId, path: this.filePath, name: this.fileName,
-      mtime: this.fileMtime, revision: this._revision, text: text
+      mtime: this.fileMtime, revision: this.doc.revision, text: text
     };
     function isCurrent() {
       return self._docId === snapshot.docId && self.filePath === snapshot.path;
@@ -377,7 +384,6 @@
       self.baseUrl = self.computeBaseUrl(self.filePath);
       self.fileMtime = r.mtime == null ? (saveAs ? null : snapshot.mtime) : r.mtime;
       self._savedRevision = snapshot.revision;
-      if (self.editor && self.editor.isEditing()) self.editor.dirtyBefore = self._revision !== self._savedRevision;
       self.syncDirty();
       self.updateTitle(); self.updateStatus();
       if (saveAs) self.refreshRecent();
@@ -447,9 +453,9 @@
         var topOff = this.virt.topOffset ? this.virt.topOffset() : 0;
         scroller.scrollTop = Math.min(opts.scrollTop, Math.max(0, this.virt.heights.total + topOff - scroller.clientHeight));
       }
-      if (this.mode === 'source' && receipt.lineDelta && this.virt.nodes) {
+      if (this.mode === 'source' && receipt.lineDelta) {
         var self = this, end = idx + receipt.insertedCount;
-        this.virt.nodes.forEach(function (el, i) {
+        this.virt.forEachMounted(function (el, i) {
           if (i < end) return;
           var gutter = el.querySelector('.mf-src-gutter');
           if (gutter) gutter.textContent = self._sourceGutter(i, gutter.textContent.split('\n').length);

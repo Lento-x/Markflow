@@ -26,13 +26,15 @@
     'php', 'r', 'mermaid', 'plaintext'
   ];
 
-  function Editor(app) {
-    this.app = app;
+  function Editor(host) {
+    this.doc = host.doc;
+    this.viewport = host.viewport;
+    this.ui = host.ui;
+    this.window = host.window;
     this.editing = -1;
     this.lastIndex = -1;
     this.rich = false;
     this.changed = false;
-    this.dirtyBefore = false;
     this.composing = false;
     this._richHistory = null;
     this._applyingRichHistory = false;
@@ -64,8 +66,8 @@
 
   Editor.prototype.bind = function () {
     var self = this;
-    var c = this.app.content;
-    var scroller = this.app.dom.scroller;
+    var c = this.viewport.getContent();
+    var scroller = this.viewport.getScroller();
 
     scroller.addEventListener('mousedown', function (e) {
       if (self.isScrollbarEvent(e) || e.button !== 0) return;
@@ -78,7 +80,7 @@
       var target = e.target;
       if (target.closest('.mf-table-tools')) { e.preventDefault(); return; }
       if (target.closest('[data-copy], [data-refdef-edit], .mf-refdef > summary, .mf-frontmatter > summary, .mf-task, .mf-fn-back, button, input, textarea, select')) return;
-      if (self.app.hideFloatingBar) self.app.hideFloatingBar();
+      self.ui.hideFloatingBar();
 
       self.mouseSelecting = true;
       self._dragScrollTop = scroller.scrollTop;
@@ -138,16 +140,16 @@
         self.editInlineMath(mathInline);
         return;
       }
-      if (self.app.settings.clickMode === 'double') {
+      if (self.ui.getSettings().clickMode === 'double') {
         var i = self.blockIndexFrom(e.target);
         if (i >= 0) { e.preventDefault(); self.enter(i, { range: self.currentRange() }); }
       }
     });
 
     // Clicking empty area below the last block in #scroller / #write
-    this.app.dom.scroller.addEventListener('click', function (e) {
+    scroller.addEventListener('click', function (e) {
       if (self.dragged || isShiftSelection(e) || self._shiftClicked || self.isScrollbarEvent(e)) return;
-      if (e.target === self.app.dom.scroller || e.target === c) {
+      if (e.target === scroller || e.target === c) {
         self.clickPaperBottom(e);
       }
     });
@@ -155,7 +157,7 @@
     c.addEventListener('compositionstart', function () {
       if (self.editing >= 0 && self.rich) {
         self.syncRichHistoryCaret(self.activeView());
-        var compEl = self.app.virt.nodes.get(self.editing);
+        var compEl = self.viewport.getMountedElement(self.editing);
         if (compEl) compEl.classList.remove('mf-empty-block');
       }
       self.composing = true;
@@ -173,8 +175,8 @@
       if (!view || !view.contains(e.target)) return;
       if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
         e.preventDefault();
-        if (e.inputType === 'historyUndo') self.app.undo();
-        else self.app.redo();
+        if (e.inputType === 'historyUndo') self.doc.undo();
+        else self.doc.redo();
         return;
       }
       self._pendingInputType = e.inputType;
@@ -236,12 +238,12 @@
     c.addEventListener('focusout', function (e) {
       var closedIdx = self.editing;
       var closedTarget = e.target;
-      var blockEl = closedIdx >= 0 ? self.app.virt.nodes.get(closedIdx) : null;
+      var blockEl = closedIdx >= 0 ? self.viewport.getMountedElement(closedIdx) : null;
       if (!blockEl || !closedTarget || !blockEl.contains(closedTarget)) return;
       setTimeout(function () {
         if (self.editing < 0 || self.editing !== closedIdx) return;
         if (!closedTarget.isConnected) return;
-        var currentBlockEl = self.app.virt.nodes.get(self.editing);
+        var currentBlockEl = self.viewport.getMountedElement(self.editing);
         var active = document.activeElement;
         if (!currentBlockEl) return;
         if (active && (currentBlockEl.contains(active) || (active.closest && active.closest('#toolbar,.dropdown,#ctx-menu,#findbar,#modal,#table-tools-float')))) return;
@@ -252,7 +254,7 @@
 
     document.addEventListener('selectionchange', function () {
       self.scheduleContext();
-      if (self._syncingDocSel || self.app.virt._rendering) return;
+      if (self._syncingDocSel || self.viewport.isRendering()) return;
       var sel = global.getSelection();
       if (!self._docSel && sel && sel.anchorNode && c.contains(sel.anchorNode)) {
         var anchor = self.docPointFromDom(sel.anchorNode, sel.anchorOffset);
@@ -290,8 +292,8 @@
       }
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.key === 'Backspace' || e.key === 'Delete') {
-          if ((self.app.mode !== 'source' || self.hasDocSelection()) && self.deleteContentSelection()) e.preventDefault();
-        } else if (self.app.mode !== 'source' && e.key && e.key.length === 1) {
+          if ((self.ui.getMode() !== 'source' || self.hasDocSelection()) && self.deleteContentSelection()) e.preventDefault();
+        } else if (self.ui.getMode() !== 'source' && e.key && e.key.length === 1) {
           if (self.deleteContentSelection()) {
             e.preventDefault();
             self.exec('insertText', e.key);
@@ -323,11 +325,11 @@
       var t = e.target;
       if (t && t.tagName === 'IMG') {
         var i = self.blockIndexFrom(t);
-        if (i >= 0) self.app.virt.invalidate(i);
+        if (i >= 0) self.viewport.invalidate(i);
       }
     }, true);
 
-    global.addEventListener('resize', function () { self.app.virt.invalidateAll(); self.updateFloatingTableTools(); });
+    global.addEventListener('resize', function () { self.viewport.invalidateAll(); self.updateFloatingTableTools(); });
     this.ensureLangDatalist();
   };
 
@@ -344,11 +346,10 @@
   };
 
   Editor.prototype.clickPaperBottom = function (e) {
-    var app = this.app;
-    if (!app.blocks.length || !app.dom.welcome.classList.contains('hidden')) return;
+    if (!this.doc.getBlocks().length || !this.ui.isDocumentOpen()) return;
     var firstIdx = 0;
-    while (firstIdx < app.blocks.length - 1 && app.blocks[firstIdx].type === 'blank') firstIdx++;
-    var firstEl = app.virt.nodes.get(firstIdx);
+    while (firstIdx < this.doc.getBlocks().length - 1 && this.doc.getBlock(firstIdx).type === 'blank') firstIdx++;
+    var firstEl = this.viewport.getMountedElement(firstIdx);
     if (firstEl) {
       var firstRect = firstEl.getBoundingClientRect();
       if (e.clientY < firstRect.top) {
@@ -356,34 +357,34 @@
         return;
       }
     }
-    var lastIdx = app.blocks.length - 1;
-    while (lastIdx > 0 && app.blocks[lastIdx].type === 'blank') lastIdx--;
-    var b = app.blocks[lastIdx];
+    var lastIdx = this.doc.getBlocks().length - 1;
+    while (lastIdx > 0 && this.doc.getBlock(lastIdx).type === 'blank') lastIdx--;
+    var b = this.doc.getBlock(lastIdx);
     if (!b) return;
     if (firstIdx === lastIdx && b.empty) {
       this.enter(firstIdx, { atStart: true });
       return;
     }
-    var lastEl = app.virt.nodes.get(lastIdx);
+    var lastEl = this.viewport.getMountedElement(lastIdx);
     if (lastEl) {
       var rect = lastEl.getBoundingClientRect();
       if (e.clientY < rect.bottom + 8) return;
     }
-    if (app.mode === 'source' || b.type === 'paragraph') {
+    if (this.ui.getMode() === 'source' || b.type === 'paragraph') {
       this.enter(lastIdx, { atStart: false });
       return;
     }
     // Last block is heading, code, table, math, hr, list, or quote -> append an empty paragraph below!
     if (this.isEditing() && !this.commit(false)) return;
-    var newIdx = app.appendEmptyParagraphAfter(lastIdx, true);
+    var newIdx = this.doc.appendEmptyParagraphAfter(lastIdx, true);
     if (newIdx >= 0) {
-      app.virt.scrollToIndex(newIdx, 'nearest');
+      this.viewport.scrollToIndex(newIdx, 'nearest');
       this.enter(newIdx, { atStart: true });
     }
   };
 
   Editor.prototype.keepTypewriterScroll = function () {
-    if (!this.app.settings.typewriter) return;
+    if (!this.ui.getSettings().typewriter) return;
     var sel = global.getSelection();
     var rect = null;
     if (sel && sel.rangeCount) {
@@ -393,10 +394,10 @@
     }
     if (!rect || (!rect.top && !rect.bottom)) {
       var active = document.activeElement;
-      if (active && this.app.content.contains(active)) rect = active.getBoundingClientRect();
+      if (active && this.viewport.getContent().contains(active)) rect = active.getBoundingClientRect();
     }
     if (!rect || (!rect.top && !rect.bottom)) return;
-    var scroller = this.app.dom.scroller;
+    var scroller = this.viewport.getScroller();
     var sRect = scroller.getBoundingClientRect();
     var targetCenter = sRect.top + sRect.height * 0.45;
     var delta = (rect.top + rect.height / 2) - targetCenter;
@@ -428,7 +429,7 @@
     var custom = anchor.getAttribute('data-mf-url');
     if (custom !== null) return custom;
     var href = anchor.getAttribute('href') || '';
-    var base = this.app.baseUrl || '';
+    var base = this.ui.getBaseUrl() || '';
     return base && href.indexOf(base) === 0 ? href.slice(base.length) : href;
   };
 
@@ -1100,28 +1101,27 @@
   };
 
   Editor.prototype.updateContext = function () {
-    var app = this.app;
     var formats = {};
     var previousIdx = this._marked && this._marked.length ? this.blockIndexFrom(this._marked[0]) : -1;
     if (this._marked) {
       for (var m = 0; m < this._marked.length; m++) this._marked[m].classList.remove('mf-inline-context');
     }
-    if (previousIdx >= 0) app.virt.invalidate(previousIdx);
+    if (previousIdx >= 0) this.viewport.invalidate(previousIdx);
     this._marked = [];
     if (this.editing >= 0 && !this.rich) {
-      var rawBlock = app.blocks[this.editing];
+      var rawBlock = this.doc.getBlock(this.editing);
       if (rawBlock && rawBlock.type === 'code') formats.codeblock = true;
       if (rawBlock && rawBlock.type === 'math') formats.mathblock = true;
       this.updateInlineMarkers(null, []);
-      app.updateFormatButtons(formats);
+      this.ui.updateFormatButtons(formats);
       return;
     }
     var sel = global.getSelection();
-    if (!sel || !sel.rangeCount) { this.updateInlineMarkers(null, []); app.updateFormatButtons(formats); return; }
+    if (!sel || !sel.rangeCount) { this.updateInlineMarkers(null, []); this.ui.updateFormatButtons(formats); return; }
     var node = sel.anchorNode;
     var el = node && (node.nodeType === 1 ? node : node.parentElement);
     var view = el && el.closest ? el.closest('.mf-view') : null;
-    if (!view || !app.content.contains(view)) { this.updateInlineMarkers(null, []); app.updateFormatButtons(formats); return; }
+    if (!view || !this.viewport.getContent().contains(view)) { this.updateInlineMarkers(null, []); this.ui.updateFormatButtons(formats); return; }
 
     var marked = this._marked;
     function walk(start) {
@@ -1183,9 +1183,9 @@
     this.updateInlineMarkers(this.suppressMarkers ? null : view, marked);
     for (var i = 0; i < marked.length; i++) marked[i].classList.add('mf-inline-context');
     var contextIdx = this.blockIndexFrom(view);
-    if (contextIdx >= 0) app.virt.invalidate(contextIdx);
-    app.updateFormatButtons(formats);
-    if (app.updateFloatingBar) app.updateFloatingBar(sel, view, formats);
+    if (contextIdx >= 0) this.viewport.invalidate(contextIdx);
+    this.ui.updateFormatButtons(formats);
+    this.ui.updateFloatingBar(sel, view, formats);
   };
 
   /* ====================================================================== *
@@ -1205,7 +1205,7 @@
       if (fIdx >= 0) {
         var self = this;
         setTimeout(function () {
-          if (summary.isConnected) self.app.virt.invalidate(self.blockIndexFrom(summary));
+          if (summary.isConnected) self.viewport.invalidate(self.blockIndexFrom(summary));
         }, 20);
       }
       return;
@@ -1249,7 +1249,7 @@
       var backHash = fnBack.getAttribute('href') || '';
       if (backHash.charAt(0) === '#') {
         e.preventDefault(); e.stopPropagation();
-        this.app.scrollToAnchor(backHash.slice(1));
+        this.viewport.scrollToAnchor(backHash.slice(1));
         return;
       }
     }
@@ -1262,15 +1262,15 @@
         var targetFnId = this.getFootnoteId(fnRef);
         if (!targetFnId) return;
         if (this.isEditing()) this.commit(false);
-        if (!this.app.scrollToAnchor('fn-' + targetFnId)) {
-          this.app.toast('未找到对应的脚注定义 [^' + targetFnId + ']');
+        if (!this.viewport.scrollToAnchor('fn-' + targetFnId)) {
+          this.ui.toast('未找到对应的脚注定义 [^' + targetFnId + ']');
         }
         return;
       }
       var fnBlockIdx = this.blockIndexFrom(fnRef);
       if (fnBlockIdx < 0) return;
       this.lastIndex = fnBlockIdx;
-      var fnBlockEl = this.app.virt.nodes.get(fnBlockIdx);
+      var fnBlockEl = this.viewport.getMountedElement(fnBlockIdx);
       var fnOrdinal = fnBlockEl ? Array.prototype.indexOf.call(fnBlockEl.querySelectorAll('.mf-fnref'), fnRef) : -1;
       var alreadyEditing = fnBlockIdx === this.editing;
       if (!alreadyEditing) {
@@ -1320,7 +1320,7 @@
     if (link && (e.ctrlKey || e.metaKey)) { e.preventDefault(); return; }
     if (link) e.preventDefault();
 
-    if (this.app.settings.clickMode === 'single') {
+    if (this.ui.getSettings().clickMode === 'single') {
       if (idx === this.editing) return;
       var range = specialRange;
       if (!range && document.caretRangeFromPoint) range = document.caretRangeFromPoint(e.clientX, e.clientY);
@@ -1340,7 +1340,7 @@
     if (idx !== this.editing) this.enter(idx);
     var ann = mathEl.querySelector && mathEl.querySelector('annotation[encoding="application/x-tex"]');
     var currentTex = mathEl.getAttribute('data-mf-tex') || (ann ? ann.textContent : mathEl.textContent) || '';
-    var nextTex = await this.app.promptInput({
+    var nextTex = await this.ui.promptInput({
       title: '编辑行内公式',
       message: '输入 LaTeX 公式（无需输入外侧 $）：',
       value: currentTex.trim(),
@@ -1352,7 +1352,7 @@
     this.syncRichHistoryCaret(view);
     if (!trimmed) {
       mathEl.remove();
-    } else if (global.katex && this.app.settings.math !== false) {
+    } else if (global.katex && this.ui.getSettings().math !== false) {
       var temp = document.createElement('span');
       temp.innerHTML = global.katex.renderToString(trimmed, { throwOnError: false, displayMode: false });
       var rendered = temp.firstElementChild || temp;
@@ -1367,30 +1367,29 @@
   };
 
   Editor.prototype.toggleTask = function (idx, checkbox) {
-    var app = this.app;
-    var targetId = app.blocks[idx] ? app.blocks[idx].id : null;
-    var boxen = app.virt.nodes.get(idx);
+    var targetId = this.doc.getBlock(idx) ? this.doc.getBlock(idx).id : null;
+    var boxen = this.viewport.getMountedElement(idx);
     var which = boxen ? Array.prototype.indexOf.call(boxen.querySelectorAll('.mf-task'), checkbox) : 0;
     var checked = !!checkbox.checked;
     if (which < 0) return;
     if (this.editing >= 0) {
       this.commit(false);
-      if (targetId !== null) idx = app.indexOfId(targetId);
+      if (targetId !== null) idx = this.doc.indexOfId(targetId);
     }
-    var b = app.blocks[idx];
+    var b = this.doc.getBlock(idx);
     if (!b) return;
-    var raw = MF.blockRaw(app.li, b);
+    var raw = this.doc.getBlockText(b);
     var seen = -1;
     var out = raw.replace(/(\[[ xX]\])(?=\s|$)/g, function (m) {
       seen++;
       if (seen !== which) return m;
       return checked ? '[x]' : '[ ]';
     });
-    if (out !== raw) app.applyEdit(idx, out);
+    if (out !== raw) this.doc.applyEdit(idx, out);
   };
 
   Editor.prototype.isRichBlock = function (b) {
-    return this.app.mode !== 'source' && b && !RAW_TYPES[b.type] && b.type !== 'blank';
+    return this.ui.getMode() !== 'source' && b && !RAW_TYPES[b.type] && b.type !== 'blank';
   };
 
   Editor.prototype.restoreRange = function (view, range) {
@@ -1724,16 +1723,15 @@
     opts = opts || {};
     if (idx === this.editing) {
       if (opts.range && this.rich) {
-        var current = this.app.virt.nodes.get(idx);
+        var current = this.viewport.getMountedElement(idx);
         var currentView = current && current.querySelector('.mf-view');
         if (currentView) this.restoreRange(currentView, opts.range);
       }
       return;
     }
-    var app = this.app;
     var range = opts.range || this.currentRange();
-    var targetId = app.blocks[idx] ? app.blocks[idx].id : null;
-    var currentEl = app.virt.nodes.get(this.editing);
+    var targetId = this.doc.getBlock(idx) ? this.doc.getBlock(idx).id : null;
+    var currentEl = this.viewport.getMountedElement(this.editing);
     var focused = document.activeElement;
     if (!this.commit(false)) {
       var draft = currentEl && (currentEl.contains(focused) ? focused :
@@ -1741,16 +1739,14 @@
       if (draft) draft.focus({ preventScroll: true });
       return;
     }
-    if (targetId !== null && app.indexOfId) idx = app.indexOfId(targetId);
-    var el = app.virt.nodes.get(idx);
-    var b = app.blocks[idx];
+    if (targetId !== null) idx = this.doc.indexOfId(targetId);
+    var el = this.viewport.getMountedElement(idx);
+    var b = this.doc.getBlock(idx);
     if (!el || !b) return;
 
     this.editing = idx;
     this._editSession++;
     this.lastIndex = idx;
-    this.changed = false;
-    this.dirtyBefore = app.dirty;
     this.rich = this.isRichBlock(b);
 
     if (this.rich) {
@@ -1775,7 +1771,7 @@
       this.syncEmptyBlockState(idx, view);
       this._richHistory = { idx: idx, entries: [this.captureRichSnapshot(view)], pos: 0, lastAt: 0, lastKind: null, syncedLiveHtml: view.innerHTML };
     } else {
-      var raw = MF.blockRaw(app.li, b);
+      var raw = this.doc.getBlockText(b);
       var ta = el.querySelector('.mf-src');
       if (!ta) {
         ta = document.createElement('textarea');
@@ -1787,9 +1783,9 @@
       ta.value = rawBody(raw);
       el.classList.add('mf-editing', 'mf-raw-editing');
 
-      if (app.mode !== 'source' && b.type === 'code') {
+      if (this.ui.getMode() !== 'source' && b.type === 'code') {
         this.mountCodeWidget(el, b, raw, opts);
-      } else if (app.mode !== 'source' && b.type === 'math') {
+      } else if (this.ui.getMode() !== 'source' && b.type === 'math') {
         this.mountMathWidget(el, b, raw, opts);
       } else {
         this.autoGrow(ta);
@@ -1803,8 +1799,8 @@
       var language = el.querySelector('.mf-lang-input');
       this._rawHistoryStart = { value: input.value, source: ta.value, language: language && language.value };
     }
-    app.virt.invalidate(idx);
-    app.updateChrome();
+    this.viewport.invalidate(idx);
+    this.ui.updateChrome();
     this.updateContext();
     this.updateFloatingTableTools();
   };
@@ -1826,20 +1822,21 @@
     var view = this.rich && this.activeView();
     var hist = this._richHistory;
     if (view && !this.composing) this.recordRichHistory(historyOpts);
-    this.changed = view && hist && !this.composing ? hist.pos !== 0 : true;
-    var dirty = this.changed || this.dirtyBefore;
-    if (dirty !== this.app.dirty) {
-      this.app.dirty = dirty;
-      this.app.updateTitle();
+    var changed = view && hist && !this.composing ? hist.pos !== 0 : true;
+    if (changed !== this.changed) {
+      this.changed = changed;
+      this.window.onDirtyChange();
+    } else {
+      this.ui.updateChrome();
     }
-    this.app.updateChrome();
     if (view) this.syncEmptyBlockState(this.editing, view);
-    if (this.app.scheduleAutoSave) this.app.scheduleAutoSave();
-    this.app.virt.invalidate(this.editing);
+    this.window.scheduleAutoSave();
+    this.viewport.invalidate(this.editing);
     this.scheduleContext();
   };
 
-  Editor.prototype.endEditSession = function (deferAutoSave) {
+  Editor.prototype.endEditSession = function (deferNotification) {
+    var wasChanged = this.changed;
     this.editing = -1;
     this.rich = false;
     this.changed = false;
@@ -1848,7 +1845,10 @@
     this._pendingInputType = null;
     this._rawHistoryStart = null;
     clearTimeout(this._mermaidTimer);
-    if (!deferAutoSave && typeof this.app._resumeAutoSave === 'function') this.app._resumeAutoSave();
+    if (!deferNotification) {
+      if (wasChanged) this.window.onDirtyChange();
+      this.window.resumeAutoSave();
+    }
   };
 
   Editor.prototype.cleanupWidgets = function (el) {
@@ -1864,28 +1864,28 @@
     var idx = this.editing;
     if (idx < 0) return true;
     this.clearDocSelection(true);
-    var app = this.app;
-    var el = app.virt.nodes.get(idx);
-    var b = app.blocks[idx];
+    var el = this.viewport.getMountedElement(idx);
+    var b = this.doc.getBlock(idx);
     if (!el || !b) { this.endEditSession(); return false; }
 
     var wasRich = this.rich;
     var wasChanged = this.changed;
-    var oldRaw = MF.blockRaw(app.li, b);
+    var oldRaw = this.doc.getBlockText(b);
     var view = wasRich ? el.querySelector('.mf-view') : null;
     var newRaw = null;
     if (wasRich && wasChanged && !cancel) {
       try {
         this.syncMarkerState();
-        var hadNl = !!b.hadNl || /\n$/.test(oldRaw) || (idx + 1 < app.blocks.length);
-        var opts = Object.assign(app.renderOpts(), { hadNewline: hadNl });
+        var hadNl = !!b.hadNl || /\n$/.test(oldRaw) || (idx + 1 < this.doc.getBlocks().length);
+        var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: hadNl });
         newRaw = MF.viewToMarkdown(view, opts);
       } catch (e) {
-        app.toast('暂时无法回写此区块，请继续编辑或使用源码模式。');
+        this.ui.toast('暂时无法回写此区块，请继续编辑或使用源码模式。');
         return false;
       }
     }
 
+    // Publish the dirty state after the draft has been discarded or applied.
     this.endEditSession(true);
     try {
       this.scheduleContext();
@@ -1895,58 +1895,45 @@
         if (!view) return true;
         this.removeTableTools(view);
         view.removeAttribute('contenteditable');
-        if (cancel) {
-          view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(app.li, b, app.renderOpts(), 0);
-          app.dirty = this.dirtyBefore;
-          app.updateTitle();
-          app.updateChrome();
-        } else if (wasChanged && newRaw !== oldRaw) {
+        if (!cancel && wasChanged && newRaw !== oldRaw) {
           var isNowEmpty = newRaw === '' || newRaw === '\n';
           if (b.empty && isNowEmpty) {
             view.innerHTML = '<p class="mf-p"><br></p>';
             el.classList.add('mf-empty-block');
-            app.dirty = this.dirtyBefore;
-            app.updateTitle();
-            app.updateChrome();
-            app.virt.invalidate(idx);
+            this.viewport.invalidate(idx);
             return true;
           }
-          b.empty = false; b.ephemeral = false;
-          app.applyEdit(idx, isNowEmpty ? '' : newRaw);
+          this.doc.applyEdit(idx, isNowEmpty ? '' : newRaw);
           return true;
-        } else {
-          app.dirty = wasChanged ? this.dirtyBefore : app.dirty;
-          view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(app.li, b, app.renderOpts(), 0);
-          app.updateTitle();
-          app.updateChrome();
         }
-        app.virt.invalidate(idx);
+        view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(this.doc.getLi(), b, this.ui.getRenderOpts(), 0);
+        this.viewport.invalidate(idx);
         return true;
       }
 
       var ta = el.querySelector('.mf-src');
-      if (!ta) { app.virt.invalidate(idx); return true; }
+      if (!ta) { this.viewport.invalidate(idx); return true; }
       newRaw = cancel ? oldRaw : restoreRawSeparators(oldRaw, ta.value);
-      if (!oldRaw && newRaw && b.empty && b.hadNl && idx + 1 < app.blocks.length) {
+      if (!oldRaw && newRaw && b.empty && b.hadNl && idx + 1 < this.doc.getBlocks().length) {
         // An empty paragraph between blocks still occupies a source line.
-        var nextRaw = MF.blockText(app.li, app.blocks[idx + 1]);
+        var nextRaw = this.doc.getBlockText(idx + 1);
         newRaw += (nextRaw.match(/\r\n|\r|\n/) || ['\n'])[0];
       }
       if (newRaw === oldRaw) {
         if (cancel) ta.value = rawBody(oldRaw);
         var rawView = el.querySelector('.mf-view');
         if (rawView) {
-          rawView.innerHTML = MF.renderBlock(app.li, b, app.renderOpts(), 0);
-          if (b.type === 'code' && b.lang === 'mermaid') app.renderMermaid(el, b, idx);
+          rawView.innerHTML = MF.renderBlock(this.doc.getLi(), b, this.ui.getRenderOpts(), 0);
+          if (b.type === 'code' && b.lang === 'mermaid') this.viewport.renderMermaid(el, b, idx);
         }
-        app.dirty = this.dirtyBefore; app.updateTitle(); app.updateChrome();
-        app.virt.invalidate(idx);
+        this.viewport.invalidate(idx);
         return true;
       }
-      app.applyEdit(idx, newRaw);
+      this.doc.applyEdit(idx, newRaw);
       return true;
     } finally {
-      if (typeof app._resumeAutoSave === 'function') app._resumeAutoSave();
+      this.window.onDirtyChange();
+      this.window.resumeAutoSave();
     }
   };
 
@@ -2012,7 +1999,7 @@
     var tag = host.tagName;
 
     // Inside <li>: typing "[ ] " or "[x] " turns bullet item into a task item!
-    if (tag === 'LI' && !host.classList.contains('mf-li-task') && this.app.settings.tasks !== false) {
+    if (tag === 'LI' && !host.classList.contains('mf-li-task') && this.ui.getSettings().tasks !== false) {
       var taskInLi = /^\[([ xX])\][ \u00a0]$/.exec(lead);
       if (taskInLi) {
         if (inputHistory) this.recordRichHistory(inputHistory);
@@ -2054,7 +2041,7 @@
     if (tag !== 'P') return false;
 
     // Task list directly from paragraph: "- [ ] " or "- [x] "
-    if (this.app.settings.tasks !== false) {
+    if (this.ui.getSettings().tasks !== false) {
       var tm = /^[-*+][ \u00a0]\[([ xX])\][ \u00a0]$/.exec(lead);
       if (tm) {
         if (inputHistory) this.recordRichHistory(inputHistory);
@@ -2127,7 +2114,7 @@
     var sub = full.slice(0, offset);
     if (!/[*_~=`$)\]]/.test(sub)) return false;
 
-    var s = this.app.settings;
+    var s = this.ui.getSettings();
     var patterns = [
       ['img', /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/],
       ['link', /(?<!!)\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/],
@@ -2166,7 +2153,7 @@
     if (kind === 'img') {
       el = document.createElement('img');
       el.className = 'mf-img';
-      el.src = MF.inline.resolveUrl(match[2], this.app.renderOpts());
+      el.src = MF.inline.resolveUrl(match[2], this.ui.getRenderOpts());
       el.alt = match[1] || '';
       if (match[3]) el.title = match[3];
     } else if (kind === 'link') {
@@ -2253,7 +2240,7 @@
   };
 
   Editor.prototype.activeView = function () {
-    var el = this.app.virt.nodes.get(this.editing);
+    var el = this.viewport.getMountedElement(this.editing);
     return el && el.querySelector('.mf-view');
   };
 
@@ -2419,10 +2406,10 @@
   Editor.prototype.applyFormat = function (kind) {
     if (!FORMAT_ACTION.test(kind)) return false;
     var selectionIdx = this.selectionIndex();
-    if (selectionIdx === -2) { this.app.toast('跨区块选择时，请分别设置各区块的格式。'); return true; }
+    if (selectionIdx === -2) { this.ui.toast('跨区块选择时，请分别设置各区块的格式。'); return true; }
     var range = selectionIdx >= 0 ? this.currentRange() : null;
     var idx = selectionIdx >= 0 ? selectionIdx : this.editing;
-    if (idx < 0 && this.lastIndex >= 0 && this.app.blocks[this.lastIndex]) idx = this.lastIndex;
+    if (idx < 0 && this.lastIndex >= 0 && this.doc.getBlock(this.lastIndex)) idx = this.lastIndex;
     if (idx < 0) return false;
     if (idx !== this.editing) this.enter(idx, { range: range });
     if (this.editing < 0) return false;
@@ -2494,7 +2481,7 @@
           self.normalizeRichView(view);
           self.markChanged();
         };
-        var linkRes = this.app.promptInput({
+        var linkRes = this.ui.promptInput({
           title: existing ? '编辑超链接' : '插入超链接',
           message: '请输入链接地址（支持 https://、mailto: 或本地相对路径）：',
           value: existing ? this.linkUrl(existing) : 'https://',
@@ -2607,12 +2594,12 @@
           view.focus({ preventScroll: true });
           selfImg.restoreRange(view, savedImgRange);
           selfImg.syncRichHistoryCaret(view);
-          var resolvedImg = MF.inline.resolveUrl(src, selfImg.app.renderOpts());
+          var resolvedImg = MF.inline.resolveUrl(src, selfImg.ui.getRenderOpts());
           selfImg.exec('insertHTML', '<img class="mf-img" src="' + MF.escapeHtml(resolvedImg) + '" alt="' + MF.escapeHtml(selected || '图片') + '">');
           selfImg.normalizeRichView(view);
           selfImg.markChanged();
         };
-        var imgRes = this.app.promptInput({
+        var imgRes = this.ui.promptInput({
           title: '插入图片',
           message: '图片地址（支持本地相对路径或 https://；也可使用右键菜单选择本地图片）：',
           value: 'https://',
@@ -2645,7 +2632,7 @@
   };
 
   Editor.prototype.applyRawFormat = function (kind) {
-    var el = this.app.virt.nodes.get(this.editing);
+    var el = this.viewport.getMountedElement(this.editing);
     var ta = el && (el.querySelector('.mf-code-area') || el.querySelector('.mf-math-area') || el.querySelector('.mf-src'));
     if (!ta) return false;
     if (ta.classList.contains('mf-code-area') || ta.classList.contains('mf-math-area')) return false;
@@ -2703,18 +2690,18 @@
     var mathArea = t && t.classList && t.classList.contains('mf-math-area');
 
     if (!richView && !rawSrc && !codeArea && !langInput && !mathArea) return;
-    if (e.key === 'Escape' && this.app.openMenu) return;
+    if (e.key === 'Escape' && this.ui.isMenuOpen()) return;
 
     if (!langInput && (e.ctrlKey || e.metaKey) && !e.altKey) {
       var low = e.key.toLowerCase();
       if (!e.shiftKey && low === 'z') {
         e.preventDefault();
-        this.app.undo();
+        this.doc.undo();
         return;
       }
       if ((e.shiftKey && low === 'z') || (!e.shiftKey && low === 'y')) {
         e.preventDefault();
-        this.app.redo();
+        this.doc.redo();
         return;
       }
     }
@@ -2736,8 +2723,8 @@
         e.preventDefault();
         var curIdx = this.editing;
         this.commit(false);
-        var nextP = this.app.appendEmptyParagraphAfter(curIdx);
-        if (nextP >= 0) { this.app.virt.scrollToIndex(nextP, 'nearest'); this.enter(nextP, { atStart: true }); }
+        var nextP = this.doc.appendEmptyParagraphAfter(curIdx);
+        if (nextP >= 0) { this.viewport.scrollToIndex(nextP, 'nearest'); this.enter(nextP, { atStart: true }); }
         return;
       }
       e.preventDefault();
@@ -3435,7 +3422,7 @@
           if (!this.moveVertical(up) && !up) {
             var cIdx2 = this.editing;
             this.commit(false);
-            var np2 = this.app.appendEmptyParagraphAfter(cIdx2);
+            var np2 = this.doc.appendEmptyParagraphAfter(cIdx2);
             if (np2 >= 0) this.enter(np2, { atStart: true });
           }
         }
@@ -3452,13 +3439,16 @@
   };
 
   Editor.prototype.commitAndAppendParagraphAfter = function (idx) {
-    var beforeCount = this.app.blocks.length;
-    this.changed = true;
-    this.commit(false);
-    var targetIdx = idx + Math.max(0, this.app.blocks.length - beforeCount);
-    var newP = this.app.appendEmptyParagraphAfter(targetIdx);
+    var beforeCount = this.doc.getBlocks().length;
+    if (!this.changed) {
+      this.changed = true;
+      this.window.onDirtyChange();
+    }
+    if (!this.commit(false)) return;
+    var targetIdx = idx + Math.max(0, this.doc.getBlocks().length - beforeCount);
+    var newP = this.doc.appendEmptyParagraphAfter(targetIdx);
     if (newP >= 0) {
-      this.app.virt.scrollToIndex(newP, 'nearest');
+      this.viewport.scrollToIndex(newP, 'nearest');
       this.enter(newP, { atStart: true });
       this.keepTypewriterScroll();
     }
@@ -3493,8 +3483,8 @@
         var remainingItems = parentList ? parentList.querySelectorAll('li').length : 0;
         if (!remainingItems) {
           this.endEditSession();
-          this.cleanupWidgets(this.app.virt.nodes.get(idx));
-          this.app.convertBlockToEmptyParagraph(idx);
+          this.cleanupWidgets(this.viewport.getMountedElement(idx));
+          this.doc.convertBlockToEmptyParagraph(idx);
           this.enter(idx, { atStart: true });
         } else {
           this.commitAndAppendParagraphAfter(idx);
@@ -3565,8 +3555,8 @@
           qP.remove();
           if (!bq.querySelector('p')) {
             this.endEditSession();
-            this.cleanupWidgets(this.app.virt.nodes.get(qIdx));
-            this.app.convertBlockToEmptyParagraph(qIdx);
+            this.cleanupWidgets(this.viewport.getMountedElement(qIdx));
+            this.doc.convertBlockToEmptyParagraph(qIdx);
             this.enter(qIdx, { atStart: true });
           } else {
             this.commitAndAppendParagraphAfter(qIdx);
@@ -3650,20 +3640,18 @@
         var cIdx = this.editing;
         var fChars = fenceM[1], fLang = fenceM[2] || '';
         this.endEditSession();
-        this.cleanupWidgets(this.app.virt.nodes.get(cIdx));
-        this.app.blocks[cIdx].empty = false;
-        this.app.applyEdit(cIdx, fChars + fLang + '\n\n' + fChars + '\n');
+        this.cleanupWidgets(this.viewport.getMountedElement(cIdx));
+        this.doc.applyEdit(cIdx, fChars + fLang + '\n\n' + fChars + '\n');
         this.enter(cIdx, { atStart: true });
         return true;
       }
       // $$ -> Math Block
-      if (fullLine === '$$' && this.app.settings.math !== false) {
+      if (fullLine === '$$' && this.ui.getSettings().math !== false) {
         e.preventDefault();
         var mIdx = this.editing;
         this.endEditSession();
-        this.cleanupWidgets(this.app.virt.nodes.get(mIdx));
-        this.app.blocks[mIdx].empty = false;
-        this.app.applyEdit(mIdx, '$$\n\n$$\n');
+        this.cleanupWidgets(this.viewport.getMountedElement(mIdx));
+        this.doc.applyEdit(mIdx, '$$\n\n$$\n');
         this.enter(mIdx, { atStart: true });
         return true;
       }
@@ -3672,15 +3660,14 @@
         e.preventDefault();
         var hrIdx = this.editing;
         this.endEditSession();
-        this.cleanupWidgets(this.app.virt.nodes.get(hrIdx));
-        this.app.blocks[hrIdx].empty = false;
-        this.app.applyEdit(hrIdx, '---\n');
-        var nextAfterHr = this.app.appendEmptyParagraphAfter(hrIdx);
+        this.cleanupWidgets(this.viewport.getMountedElement(hrIdx));
+        this.doc.applyEdit(hrIdx, '---\n');
+        var nextAfterHr = this.doc.appendEmptyParagraphAfter(hrIdx);
         if (nextAfterHr >= 0) this.enter(nextAfterHr, { atStart: true });
         return true;
       }
       // | col1 | col2 | -> Table
-      if (/^\|.+\|$/.test(fullLine) && this.app.settings.tables !== false) {
+      if (/^\|.+\|$/.test(fullLine) && this.ui.getSettings().tables !== false) {
         var cols = fullLine.replace(/^\||\|$/g, '').split('|').map(function (c) { return c.trim(); });
         if (cols.length >= 1) {
           e.preventDefault();
@@ -3689,9 +3676,8 @@
           var sepLine = '| ' + cols.map(function () { return '---'; }).join(' | ') + ' |';
           var rowLine = '| ' + cols.map(function () { return ''; }).join(' | ') + ' |';
           this.endEditSession();
-          this.cleanupWidgets(this.app.virt.nodes.get(tIdx));
-          this.app.blocks[tIdx].empty = false;
-          this.app.applyEdit(tIdx, headLine + '\n' + sepLine + '\n' + rowLine + '\n');
+          this.cleanupWidgets(this.viewport.getMountedElement(tIdx));
+          this.doc.applyEdit(tIdx, headLine + '\n' + sepLine + '\n' + rowLine + '\n');
           this.enter(tIdx, { atStart: false });
           var newView = this.activeView();
           var firstTd = newView && newView.querySelector('tbody td');
@@ -3720,28 +3706,27 @@
     var rightDiv = document.createElement('div');
     rightDiv.appendChild(rightP);
 
-    var opts = Object.assign(this.app.renderOpts(), { hadNewline: true });
+    var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: true });
     var leftMd = MF.viewToMarkdown(leftDiv, opts).trim();
     var rightMd = MF.viewToMarkdown(rightDiv, opts).trim();
 
     var splitIdx = this.editing;
-    var el = this.app.virt.nodes.get(splitIdx);
+    var el = this.viewport.getMountedElement(splitIdx);
     this.endEditSession();
     this.cleanupWidgets(el);
 
     // Heading with empty left side -> user pressed Enter at start of Heading: insert empty paragraph BEFORE heading!
     if (/^H[1-6]$/.test(host.tagName) && (/^#{1,6}$/.test(leftMd) || !cleanBoundary(host.textContent))) {
       var fullHeadingMd = new Array(+host.tagName.slice(1) + 1).join('#') + ' ' + rightMd + '\n';
-      this.app.blocks[splitIdx].empty = false;
-      this.app.applyEdit(splitIdx, fullHeadingMd);
-      var insertedBefore = this.app.insertEmptyParagraphBefore(splitIdx);
+      this.doc.applyEdit(splitIdx, fullHeadingMd);
+      var insertedBefore = this.doc.insertEmptyParagraphBefore(splitIdx);
       if (insertedBefore >= 0) this.enter(splitIdx + 2, { atStart: true });
       return true;
     }
 
-    var focusBlockIdx = this.app.splitBlockIntoTwo(splitIdx, leftMd, rightMd);
+    var focusBlockIdx = this.doc.splitBlockIntoTwo(splitIdx, leftMd, rightMd);
     if (focusBlockIdx >= 0) {
-      this.app.virt.scrollToIndex(focusBlockIdx, 'nearest');
+      this.viewport.scrollToIndex(focusBlockIdx, 'nearest');
       this.enter(focusBlockIdx, { atStart: true });
       this.keepTypewriterScroll();
     }
@@ -3886,22 +3871,21 @@
   };
 
   Editor.prototype.mergeWithPrevBlock = function (view) {
-    var app = this.app;
     var curIdx = this.editing;
     if (curIdx <= 0) return false;
     var prevIdx = curIdx - 1;
-    while (prevIdx >= 0 && app.blocks[prevIdx].type === 'blank') prevIdx--;
+    while (prevIdx >= 0 && this.doc.getBlock(prevIdx).type === 'blank') prevIdx--;
     if (prevIdx < 0) return false;
 
-    var prevBlock = app.blocks[prevIdx];
+    var prevBlock = this.doc.getBlock(prevIdx);
     this.updateInlineMarkers(null, []);
-    var curMd = MF.viewToMarkdown(view, Object.assign(app.renderOpts(), { hadNewline: false })).trim();
+    var curMd = MF.viewToMarkdown(view, Object.assign(this.ui.getRenderOpts(), { hadNewline: false })).trim();
 
     // If previous block is HR, Backspace deletes the HR!
     if (prevBlock.type === 'hr') {
       this.endEditSession();
-      this.cleanupWidgets(app.virt.nodes.get(curIdx));
-      var newCurIdx = app.mergeBlocks(prevIdx, curIdx, curMd ? curMd + '\n' : '');
+      this.cleanupWidgets(this.viewport.getMountedElement(curIdx));
+      var newCurIdx = this.doc.mergeBlocks(prevIdx, curIdx, curMd ? curMd + '\n' : '');
       if (newCurIdx >= 0) this.enter(newCurIdx, { atStart: true });
       return true;
     }
@@ -3909,8 +3893,8 @@
     if (prevBlock.type !== 'paragraph' && prevBlock.type !== 'heading') {
       if (!curMd) {
         this.endEditSession();
-        this.cleanupWidgets(app.virt.nodes.get(curIdx));
-        app.removeEmptyBlockAt(curIdx);
+        this.cleanupWidgets(this.viewport.getMountedElement(curIdx));
+        this.doc.removeEmptyBlockAt(curIdx);
         this.enter(prevIdx, { atStart: false });
         return true;
       }
@@ -3918,19 +3902,19 @@
     }
 
     // Measure plain-text length of prevBlock so we place the caret right at the join seam!
-    var prevHtml = prevBlock.empty ? '<p class="mf-p"></p>' : MF.renderBlock(app.li, prevBlock, app.renderOpts(), 0);
+    var prevHtml = prevBlock.empty ? '<p class="mf-p"></p>' : MF.renderBlock(this.doc.getLi(), prevBlock, this.ui.getRenderOpts(), 0);
     var probe = document.createElement('div');
     probe.innerHTML = prevHtml;
     var seamOffset = probe.textContent.replace(/\u200b/g, '').length;
 
-    var prevRaw = prevBlock.empty ? '' : MF.blockText(app.li, prevBlock).replace(/\n+$/, '');
+    var prevRaw = prevBlock.empty ? '' : this.doc.getBlockText(prevBlock).replace(/\n+$/, '');
     var mergedRaw = (prevRaw || curMd) ? (prevRaw + curMd) + '\n' : '';
 
     this.endEditSession();
-    this.cleanupWidgets(app.virt.nodes.get(curIdx));
-    var targetIdx = app.mergeBlocks(prevIdx, curIdx, mergedRaw);
+    this.cleanupWidgets(this.viewport.getMountedElement(curIdx));
+    var targetIdx = this.doc.mergeBlocks(prevIdx, curIdx, mergedRaw);
     if (targetIdx >= 0) {
-      app.virt.scrollToIndex(targetIdx, 'nearest');
+      this.viewport.scrollToIndex(targetIdx, 'nearest');
       this.enter(targetIdx, mergedRaw ? { caretOffset: seamOffset } : { atStart: true });
       this.keepTypewriterScroll();
     }
@@ -3938,23 +3922,22 @@
   };
 
   Editor.prototype.mergeWithNextBlock = function (view) {
-    var app = this.app;
     var curIdx = this.editing;
     var nextIdx = curIdx + 1;
-    while (nextIdx < app.blocks.length && app.blocks[nextIdx].type === 'blank') nextIdx++;
-    if (nextIdx >= app.blocks.length) return false;
-    var nextBlock = app.blocks[nextIdx];
+    while (nextIdx < this.doc.getBlocks().length && this.doc.getBlock(nextIdx).type === 'blank') nextIdx++;
+    if (nextIdx >= this.doc.getBlocks().length) return false;
+    var nextBlock = this.doc.getBlock(nextIdx);
 
     this.updateInlineMarkers(null, []);
     var seamOffset = this.textOffsetInView(view);
-    var curMd = MF.viewToMarkdown(view, Object.assign(app.renderOpts(), { hadNewline: false })).trim();
+    var curMd = MF.viewToMarkdown(view, Object.assign(this.ui.getRenderOpts(), { hadNewline: false })).trim();
     if (!curMd && nextBlock.type !== 'paragraph' && nextBlock.type !== 'hr') {
-      var keepNextRaw = MF.blockText(app.li, nextBlock);
+      var keepNextRaw = this.doc.getBlockText(nextBlock);
       this.endEditSession();
-      this.cleanupWidgets(app.virt.nodes.get(curIdx));
-      var pulledIdx = app.mergeBlocks(curIdx, nextIdx, keepNextRaw);
+      this.cleanupWidgets(this.viewport.getMountedElement(curIdx));
+      var pulledIdx = this.doc.mergeBlocks(curIdx, nextIdx, keepNextRaw);
       if (pulledIdx >= 0) {
-        app.virt.scrollToIndex(pulledIdx, 'nearest');
+        this.viewport.scrollToIndex(pulledIdx, 'nearest');
         this.enter(pulledIdx, { atStart: true });
         this.keepTypewriterScroll();
       }
@@ -3962,14 +3945,14 @@
     }
     if (nextBlock.type !== 'paragraph' && nextBlock.type !== 'hr') return false;
 
-    var nextMd = (nextBlock.type === 'hr' || nextBlock.empty) ? '' : MF.blockText(app.li, nextBlock).trim();
+    var nextMd = (nextBlock.type === 'hr' || nextBlock.empty) ? '' : this.doc.getBlockText(nextBlock).trim();
     var mergedRaw = (curMd || nextMd) ? (curMd + nextMd) + '\n' : '';
 
     this.endEditSession();
-    this.cleanupWidgets(app.virt.nodes.get(curIdx));
-    var targetIdx = app.mergeBlocks(curIdx, nextIdx, mergedRaw);
+    this.cleanupWidgets(this.viewport.getMountedElement(curIdx));
+    var targetIdx = this.doc.mergeBlocks(curIdx, nextIdx, mergedRaw);
     if (targetIdx >= 0) {
-      app.virt.scrollToIndex(targetIdx, 'nearest');
+      this.viewport.scrollToIndex(targetIdx, 'nearest');
       this.enter(targetIdx, mergedRaw ? { caretOffset: seamOffset } : { atStart: true });
       this.keepTypewriterScroll();
     }
@@ -3995,27 +3978,26 @@
   };
 
   Editor.prototype.moveVertical = function (up) {
-    var app = this.app;
     var from = this.editing;
     var idx = from;
-    for (var guard = 0; guard < app.blocks.length; guard++) {
+    for (var guard = 0; guard < this.doc.getBlocks().length; guard++) {
       idx += up ? -1 : 1;
-      if (idx < 0 || idx >= app.blocks.length) return false;
-      if (app.mode === 'source' ? !(app.blocks[idx].empty && !app.blocks[idx].raw && app.blocks.length > 1) : app.blocks[idx].type !== 'blank') break;
+      if (idx < 0 || idx >= this.doc.getBlocks().length) return false;
+      if (this.ui.getMode() === 'source' ? !(this.doc.getBlock(idx).empty && !this.doc.getBlock(idx).raw && this.doc.getBlocks().length > 1) : this.doc.getBlock(idx).type !== 'blank') break;
     }
-    var targetBlock = app.blocks[idx];
+    var targetBlock = this.doc.getBlock(idx);
     var targetId = targetBlock ? targetBlock.id : null;
     this.commit(false);
-    var target = (targetId !== null && app.indexOfId) ? app.indexOfId(targetId) : idx;
+    var target = (targetId !== null && this.doc.indexOfId) ? this.doc.indexOfId(targetId) : idx;
     if (target < 0) return false;
-    app.virt.scrollToIndex(target, 'nearest');
+    this.viewport.scrollToIndex(target, 'nearest');
     this.enter(target, { atStart: !up });
     this.keepTypewriterScroll();
     return true;
   };
 
   Editor.prototype.wrapSelection = function (before, after) {
-    var el = this.app.virt.nodes.get(this.editing);
+    var el = this.viewport.getMountedElement(this.editing);
     var ta = el && el.querySelector('.mf-src');
     if (!ta) return false;
     var s = ta.selectionStart, e = ta.selectionEnd;
@@ -4063,6 +4045,8 @@
     if (focus !== false) view.focus({ preventScroll: true });
     return true;
   };
+
+  Editor.prototype.hasUncommittedChanges = function () { return !!this.changed; };
 
   Editor.prototype.isEditing = function () { return this.editing >= 0; };
   Editor.prototype.FORMAT_ACTION = FORMAT_ACTION;

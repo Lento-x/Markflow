@@ -118,16 +118,80 @@
       create: function (b, i, el) { self.createBlock(b, i, el); },
       onRange: function (first) { self.updateScrollStatus(); self.updateOutlineActive(first); },
       hasDocSelection: function () { return self.editor && self.editor.hasDocSelection(); },
-      onRender: function () {
+      onRender: function (first, last) {
         if (self.finder && self.finder.isOpen()) self.finder.paintHighlights();
         if (self.editor) {
-          self.editor.syncSelectionAfterRender();
+          self.editor.syncSelectionAfterRender(first, last);
           self.editor.scheduleFloatingTableTools();
         }
       },
       overscanTop: 8, overscanBottom: 12
     });
-    this.editor = new MF.Editor(this);
+    this.editor = new MF.Editor({
+      doc: {
+        getDocId: function () { return self._docId; },
+        getLi: function () { return self.doc.li; },
+        getBlocks: function () { return self.doc.blocks; },
+        getBlock: function (idx) { return self.doc.getBlock(idx); },
+        getBlockText: function (blockOrIdx) {
+          var block = typeof blockOrIdx === 'number' ? self.doc.getBlock(blockOrIdx) : blockOrIdx;
+          return MF.blockText(self.doc.li, block);
+        },
+        indexOfId: function (id) { return self.doc.indexOfId(id); },
+        applyEdit: function (idx, newRaw) { return self.applyEdit(idx, newRaw); },
+        splitBlockIntoTwo: function (idx, leftMd, rightMd) { return self.splitBlockIntoTwo(idx, leftMd, rightMd); },
+        appendEmptyParagraphAfter: function (idx, ephemeral) { return self.appendEmptyParagraphAfter(idx, ephemeral); },
+        insertEmptyParagraphBefore: function (idx) { return self.insertEmptyParagraphBefore(idx); },
+        convertBlockToEmptyParagraph: function (idx) { return self.convertBlockToEmptyParagraph(idx); },
+        removeEmptyBlockAt: function (idx) { return self.removeEmptyBlockAt(idx); },
+        mergeBlocks: function (firstIdx, lastIdx, mergedRaw) { return self.mergeBlocks(firstIdx, lastIdx, mergedRaw); },
+        canUndo: function () { return self.doc.canUndo(); },
+        canRedo: function () { return self.doc.canRedo(); },
+        peekHistory: function (undo) {
+          var stack = undo ? self.doc.undoStack : self.doc.redoStack;
+          return stack[stack.length - 1];
+        },
+        undo: function () { return self.undo(); },
+        redo: function () { return self.redo(); }
+      },
+      viewport: {
+        getScroller: function () { return d.scroller; },
+        getContent: function () { return d.content; },
+        getMountedElement: function (idx) { return self.virt.getMountedElement(idx); },
+        forEachMounted: function (fn) { self.virt.forEachMounted(fn); },
+        invalidate: function (idx) { self.virt.invalidate(idx); },
+        invalidateAll: function () { self.virt.invalidateAll(); },
+        scrollToIndex: function (idx, align) { return self.virt.scrollToIndex(idx, align); },
+        render: function (force, skipReanchor) { self.virt.render(force, skipReanchor); },
+        isRendering: function () { return self.virt.isRendering(); },
+        scrollToAnchor: function (href) { return self.scrollToAnchor(href); },
+        renderMermaid: function (el, block, idx) { self.renderMermaid(el, block, idx); },
+        nextMermaidId: function () { return ++self._mermaidSeq; }
+      },
+      ui: {
+        getMode: function () { return self.mode; },
+        getRenderOpts: function () { return self.renderOpts(); },
+        getSettings: function () { return self.settings; },
+        getBaseUrl: function () { return self.baseUrl; },
+        isDocumentOpen: function () { return d.welcome.classList.contains('hidden'); },
+        isModalOpen: function () { return !!self._modalResolve; },
+        isMenuOpen: function () { return !!self.openMenu; },
+        toast: function (msg, type) { self.toast(msg, type); },
+        promptInput: function (opts) { return self.promptInput(opts); },
+        updateChrome: function () { self.updateChrome(); },
+        updateTitle: function () { self.updateTitle(); },
+        updateFormatButtons: function (formats) { self.updateFormatButtons(formats); },
+        updateFloatingBar: function (sel, view) { self.updateFloatingBar(sel, view); },
+        hideFloatingBar: function () { self.hideFloatingBar(); }
+      },
+      window: {
+        getFilePath: function () { return self.filePath; },
+        isCurrentEditor: function (editor) { return self.editor === editor; },
+        onDirtyChange: function () { self.syncDirty(); self.updateTitle(); },
+        scheduleAutoSave: function () { self.scheduleAutoSave(); },
+        resumeAutoSave: function () { self._resumeAutoSave(); }
+      }
+    });
     this.finder = new MF.FindReplace({
       doc: {
         getDocId: function () { return self._docId; },
@@ -154,7 +218,7 @@
       editor: {
         isEditing: function () { return self.editor.isEditing(); },
         getEditingIndex: function () { return self.editor.isEditing() ? self.editor.editing : -1; },
-        commit: function () { return self.editor.commit(false); },
+        commit: function () { return self.commitActiveEdit(); },
         setLastIndex: function (idx) { self.editor.lastIndex = idx; },
         focusActive: function () {
           var el = self.virt.getMountedElement(self.editor.editing);
@@ -252,10 +316,10 @@
     var body = lines.slice(1, end).join('\n');
     var renderId = 'mmd-' + b.id + '-' + (++this._mermaidSeq);
     Promise.resolve().then(function () { return global.mermaid.render(renderId, body); }).then(function (r) {
-      if (self.virt.nodes.get(i) !== el || !self.blocks[i] || self.blocks[i].id !== b.id) return;
+      if (self.virt.getMountedElement(i) !== el || !self.blocks[i] || self.blocks[i].id !== b.id) return;
       box.innerHTML = r.svg; self.virt.invalidate(i);
     }).catch(function () {
-      if (self.virt.nodes.get(i) !== el || !self.blocks[i] || self.blocks[i].id !== b.id) return;
+      if (self.virt.getMountedElement(i) !== el || !self.blocks[i] || self.blocks[i].id !== b.id) return;
       if (!box.querySelector('.mf-diagram-error')) {
         var note = document.createElement('div'); note.className = 'mf-diagram-error';
         note.textContent = '图表暂时无法渲染，请点击检查 Mermaid 源码。'; box.appendChild(note);
@@ -396,7 +460,7 @@
     var byKey = function (ch, shift) { return function (e) { return mod(e) && low(e) === ch && !!e.shiftKey === !!shift; }; };
     var fmt = function (n) { return function () { self.dispatch(n); }; };
     var editing = function () { return self.editor.isEditing(); };
-    var jump = function (idx) { return function () { if (self.editor.isEditing() && !self.editor.commit(false)) return; self.virt.scrollToIndex(typeof idx === 'function' ? idx() : idx); }; };
+    var jump = function (idx) { return function () { if (!self.commitActiveEdit()) return; self.virt.scrollToIndex(typeof idx === 'function' ? idx() : idx); }; };
     return [
       [byKey('f'), function () { self.dispatch('find'); }],
       [byKey('h'), function () { self.dispatch('replace'); }],

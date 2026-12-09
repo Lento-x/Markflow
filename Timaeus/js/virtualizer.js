@@ -325,8 +325,10 @@
   };
 
   Virtualizer.prototype.forEachMounted = function (fn) {
-    this.nodes.forEach(fn);
+    this.nodes.forEach(function (el, idx) { fn(el, idx); });
   };
+
+  Virtualizer.prototype.isRendering = function () { return !!this._rendering; };
 
   Virtualizer.prototype.render = function (force, skipReanchor) {
     this._rendering = true;

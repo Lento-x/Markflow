@@ -730,6 +730,14 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   eq('virtualizer visibleRange accounts for topOffset', mockVirt.visibleRange().first, 3);
   mockScroller.scrollTop = 0;
   eq('virtualizer visibleRange at top starts at block 0', mockVirt.visibleRange().first, 0);
+  ok('virtualizer exposes mounted element lookup and iteration',
+    typeof MF.Virtualizer.prototype.getMountedElement === 'function' &&
+    typeof MF.Virtualizer.prototype.forEachMounted === 'function');
+  eq('unmounted blocks have no mounted element', mockVirt.getMountedElement(3), null);
+  let renderingDuringPass;
+  mockVirt.renderWindow = () => { renderingDuringPass = mockVirt.isRendering(); };
+  mockVirt.render();
+  ok('virtualizer only reports rendering during the render pass', renderingDuringPass && !mockVirt.isRendering());
   mockVirt.render = () => {};
   mockScroller.scrollTop = 300;
   mockVirt.scrollToIndex(0, 'start');
@@ -994,7 +1002,13 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   eq('single-newline blank doc expands to 2 empty paragraphs and round-trips', exOnlyNl.emptyCount === 2 && exOnlyNl.roundTrip === '\n', true);
 
   /* ============ 8. Rich history grouping and branch handling ============ */
-  const editor = Object.create(MF.Editor.prototype);
+  class HeadlessEditor extends MF.Editor { bind() {} }
+  const host = Object.freeze({ doc: {}, viewport: {}, ui: {}, window: {} });
+  const editor = new HeadlessEditor(host);
+  ok('editor takes four explicit capabilities from its host',
+    Object.keys(host).every(key => editor[key] === host[key]) &&
+    !('app' in editor) && !('dirtyBefore' in editor));
+  eq('new editor has no uncommitted changes', editor.hasUncommittedChanges(), false);
   editor.editing = 0;
   editor.rich = true;
   const view = {};
@@ -1066,7 +1080,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     app.li = lexed.li;
     app.blocks = source ? MF.expandBlankBlocks(app.li, lexed.blocks) : [app._makeEmptyParagraph(0)];
     app.rebuildIdIndex();
-    app.editor = { isEditing: () => false, hasDocSelection: () => false, clearDocSelection: inert };
+    app.editor = { isEditing: () => false, hasUncommittedChanges: () => false, hasDocSelection: () => false, clearDocSelection: inert };
     app.virt = { replaceRange: inert, setDocument: inert };
     app.updateChrome = app.updateTitle = app.updateStatus = app.scheduleOutline =
       app.scheduleCounts = app.scheduleAutoSave = app.toast = inert;
@@ -1102,7 +1116,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     const tail = app.blocks[4], sourceStart = tail.start;
     const visibleGutter = { textContent: '5' };
     app.mode = 'source';
-    app.virt.nodes = new Map([[4, { querySelector: () => visibleGutter }]]);
+    app.virt.forEachMounted = fn => fn({ querySelector: () => visibleGutter }, 4);
     app.applyEdit(2, 'second\r\ncontinued\r\n');
     const edited = state(app);
     eq('source gutter follows edits above an untouched block', app._sourceGutter(4, 1), '6');

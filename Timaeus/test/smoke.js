@@ -349,6 +349,31 @@ async function runSmoke() {
   rec('raw editing preserves exact original and edited line boundaries',
     rawBoundaries.every(c => c.normalized && c.roundTrip && c.untouched && c.actual === c.expected), rawBoundaries);
 
+  const draftLifecycle = await run(String.raw`(async () => {
+    const a = window.__app, editor = a.editor;
+    const original = '原文\n';
+    await a.openText(original, 'draft-lifecycle.md', null);
+    const isolated = !('app' in editor) && !('dirtyBefore' in editor);
+    editor.enter(0);
+    const cleanOnEntry = !editor.hasUncommittedChanges() && !a.dirty;
+    const type = text => {
+      const view = editor.activeView();
+      editor.placeCaret(view, false);
+      document.execCommand('insertText', false, text);
+    };
+    type('取消');
+    const pending = editor.hasUncommittedChanges() && a.dirty && a.doc.serialize() === original;
+    const cancelled = editor.commit(true) && !editor.hasUncommittedChanges() && !a.dirty &&
+      a.doc.serialize() === original;
+    editor.enter(0);
+    type('提交');
+    const committed = editor.hasUncommittedChanges() && a.commitActiveEdit() &&
+      !editor.hasUncommittedChanges() && !editor.isEditing() && a.dirty && a.doc.serialize() === '原文提交\n';
+    return { isolated, cleanOnEntry, pending, cancelled, committed };
+  })()`);
+  rec('editor owns the active draft and clears it on cancel or commit',
+    Object.values(draftLifecycle).every(Boolean), draftLifecycle);
+
   const failedSwitch = await run('(' + (async () => {
     const a = window.__app, editor = a.editor;
     await a.openText('original\n\nnext\n', 'failed-switch.md', null);
@@ -359,6 +384,12 @@ async function runSmoke() {
     view.blur();
     const convert = MF.viewToMarkdown, resume = a._resumeAutoSave;
     const resumed = [];
+    const platformCalls = [];
+    const platformMethods = ['saveAs', 'export', 'pdf', 'print', 'open'];
+    const originals = Object.fromEntries(platformMethods.map(key => [key, PF[key]]));
+    for (const key of platformMethods) {
+      PF[key] = async () => { platformCalls.push(key); return null; };
+    }
     a._resumeAutoSave = () => resumed.push({ editing: editor.isEditing(), revision: a._revision });
     try {
       const revision = a._revision;
@@ -367,20 +398,29 @@ async function runSmoke() {
       const retained = editor.editing === 0 && editor.activeView() === view &&
         view.textContent === 'draft' && document.activeElement === view && a._revision === revision &&
         resumed.length === 0;
+      const blocked = a.serialize() === null && !await a.save() && !await a.saveAs() &&
+        !await a.exportHtml() && !await a.exportPdf() && !await a.print() &&
+        !await a.openFileDialog() && !await a.openText('other', 'other.md', null) &&
+        !a.setTheme('paper') && !a.resetSettings() && platformCalls.length === 0;
+      a.setMode('source');
+      const unchanged = a.mode === 'live' && a.fileName === 'failed-switch.md' &&
+        editor.activeView() === view && editor.hasUncommittedChanges();
       MF.viewToMarkdown = convert;
-      const committed = editor.commit(false) && a.serialize() === 'draft\n\nnext\n';
+      const committed = a.commitActiveEdit() && a.serialize() === 'draft\n\nnext\n';
       editor.enter(0);
       editor.commit(true);
-      return { retained, committed, resumed: resumed.length === 2 &&
+      return { retained, blocked, unchanged, committed, resumed: resumed.length === 2 &&
         resumed.every(call => !call.editing && call.revision === a._revision) };
     } finally {
       MF.viewToMarkdown = convert;
+      Object.assign(PF, originals);
       if (resume) a._resumeAutoSave = resume;
       else delete a._resumeAutoSave;
     }
   }).toString() + ')()');
   rec('failed block switch keeps the focused draft and autosave resumes when editing ends',
     failedSwitch.retained && failedSwitch.committed && failedSwitch.resumed, failedSwitch);
+  rec('window actions abort when the active draft fails to commit', failedSwitch.blocked && failedSwitch.unchanged, failedSwitch);
 
   const findOccurrences = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),parts=["needle needle"];for(var i=0;i<80;i++)parts.push("段落 "+i);parts.push("needle");await a.openText(parts.join(nl+nl)+nl,"find.md",null);a.openFind();a.dom.findInput.value="needle";a.runFind("needle");await new Promise(r=>setTimeout(r,80));var count=a.finder.matches.length,keptFocus=document.activeElement===a.dom.findInput,activeAtSearch=document.activeElement&&(document.activeElement.id||document.activeElement.className||document.activeElement.tagName);a.finder.matchPos=2;a.gotoMatch();var lastIndex=a.finder.matches[2].idx,rendered=!!a.virt.getMountedElement(lastIndex);var tgt=a.finder.activeTarget;var rect=tgt&&tgt.range?tgt.range.getBoundingClientRect():null;var sRect=a.dom.scroller.getBoundingClientRect();var inView=!!rect&&rect.top>=sRect.top&&rect.bottom<=sRect.bottom;var highlighted=!!(window.CSS&&CSS.highlights&&CSS.highlights.has("mf-find-active"));a.closeFind();return {count:count,keptFocus:keptFocus,rendered:rendered,inView:inView,highlighted:highlighted,scrollTop:Math.round(a.dom.scroller.scrollTop),active:activeAtSearch};})()');
   rec('find counts every occurrence, keeps input focus and scrolls to distant matches', findOccurrences.count === 3 && findOccurrences.keptFocus && findOccurrences.rendered && findOccurrences.inView && findOccurrences.highlighted && findOccurrences.scrollTop > 500, findOccurrences);
@@ -2729,21 +2769,27 @@ async function runSmoke() {
       results.failedInstallKeepsIdentity = !await a.openDoc({ error: 'fixture' }) && a._docId === oldId;
       await install('same.md', 20);
       results.reopenHasNewIdentity = a._docId !== oldId;
-      a.applyEdit(0, 'New draft\n');
+      a.setMode('source');
+      editor.enter(0);
+      const firstDraft = a.virt.getMountedElement(0).querySelector('.mf-src');
+      editor.replaceRawSelection(firstDraft, 'New draft', 0, firstDraft.value.length);
       const newSave = a.save();
+      results.saveCommitsDraft = !editor.hasUncommittedChanges() && !editor.isEditing() &&
+        saves[1].args[1] === 'New draft\n';
       const newState = state();
       saves[0].resolve({ path: 'C:/stale/old.md', name: 'old.md', mtime: 11 });
       results.staleSave = !await oldSave && state() === newState && a._savePromise === newSave;
 
-      a.setMode('source');
       editor.enter(0, { atStart: false });
-      const source = a.virt.nodes.get(0).querySelector('.mf-src');
+      const source = a.virt.getMountedElement(0).querySelector('.mf-src');
       editor.replaceRawSelection(source, 'More typing', source.value.length, source.value.length);
+      const draftPending = editor.hasUncommittedChanges() && a.dirty;
       saves[1].resolve({ mtime: 21 });
-      results.typingSurvives = await newSave && editor.isEditing() && editor.changed && a.dirty &&
+      results.typingSurvives = draftPending && await newSave && editor.isEditing() && editor.hasUncommittedChanges() && a.dirty &&
+        a._savedRevision === a.doc.revision && titles.at(-1).startsWith('• ') &&
         source.value === 'New draftMore typing' && saves[1].args[1] === 'New draft\n' && a.fileMtime === 21;
-      editor.commit(true);
-      results.cancelAfterSave = !a.dirty && a.serialize() === 'New draft\n';
+      results.cancelAfterSave = editor.commit(true) && !editor.hasUncommittedChanges() && !a.dirty &&
+        !titles.at(-1).startsWith('• ') && a.doc.serialize() === 'New draft\n';
       a.setMode('live');
 
       a.applyEdit(0, 'Copy snapshot\n');
@@ -2796,7 +2842,7 @@ async function runSmoke() {
   rec('late save, Save As, and autosave results leave the new document and its save alone',
     saveIsolation.staleSave && saveIsolation.staleSaveAs && saveIsolation.staleAutosave, saveIsolation);
   rec('typing during a save stays editable and cancel returns to the just-saved revision',
-    saveIsolation.typingSurvives && saveIsolation.cancelAfterSave, saveIsolation);
+    saveIsolation.saveCommitsDraft && saveIsolation.typingSurvives && saveIsolation.cancelAfterSave, saveIsolation);
   rec('overwrite uses its original snapshot and ignores a stale conflict, choice, or write response',
     saveIsolation.staleConflict && saveIsolation.staleOverwriteChoice && saveIsolation.staleOverwrite, saveIsolation);
 

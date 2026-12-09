@@ -121,7 +121,7 @@
     var plain = (cd.getData('text/plain') || '').replace(/\r\n?/g, '\n');
     if (!this.rich) {
       if (replacingDocSelection) {
-        var el = this.app.virt.nodes.get(this.editing);
+        var el = this.viewport.getMountedElement(this.editing);
         var ta = el && (el.querySelector('.mf-code-area, .mf-math-area') || el.querySelector('.mf-src'));
         if (ta) {
           e.preventDefault();
@@ -169,7 +169,7 @@
       if (largeBlockHtml) {
         var blocks = document.createElement('div');
         blocks.innerHTML = cleanFrag;
-        this.pasteMarkdownBlocks(MF.viewToMarkdown(blocks, Object.assign(this.app.renderOpts(), { hadNewline: false })) || plain);
+        this.pasteMarkdownBlocks(MF.viewToMarkdown(blocks, Object.assign(this.ui.getRenderOpts(), { hadNewline: false })) || plain);
         return;
       }
       if (cleanFrag) {
@@ -319,7 +319,7 @@
 
   Editor.prototype.extractCleanSelection = function (range, withHtml) {
     var div = document.createElement('div');
-    var stop = this.app && this.app.content ? this.app.content : null;
+    var stop = this.viewport.getContent();
     div.appendChild(this.cloneRangeWithInlineAncestors(range, stop));
 
     var drop = div.querySelectorAll(DOC_SELECTION_SKIP + ', .mf-block-blank, .mf-refdef');
@@ -363,13 +363,13 @@
   };
 
   Editor.prototype.activeClipboardRange = function () {
-    if (this.app.mode === 'source' || this.app._modalResolve) return null;
+    if (this.ui.getMode() === 'source' || this.ui.isModalOpen()) return null;
     var active = document.activeElement;
     if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return null;
     var sel = global.getSelection();
     if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
     var range = sel.getRangeAt(0);
-    if (!this.app.content || !this.app.content.contains(range.commonAncestorContainer)) return null;
+    if (!this.viewport.getContent() || !this.viewport.getContent().contains(range.commonAncestorContainer)) return null;
     if (this.isSelectionInsideSingleMarker(range)) return null;
     return range;
   };
@@ -385,10 +385,10 @@
   };
 
   Editor.prototype.docBlockRoot = function (idx, opts) {
-    var el = this.app.virt.nodes.get(idx);
+    var el = this.viewport.getMountedElement(idx);
     if (el) return this.blockSelectionRoot(el);
     var root = document.createElement('div');
-    root.innerHTML = MF.renderBlock(this.app.li, this.app.blocks[idx], opts, 0);
+    root.innerHTML = MF.renderBlock(this.doc.getLi(), this.doc.getBlock(idx), opts, 0);
     return root;
   };
 
@@ -409,7 +409,7 @@
   Editor.prototype.markdownFromSelectionRange = function (range, opts) {
     if (range.collapsed) return '';
     var root = document.createElement('div');
-    root.appendChild(this.cloneRangeWithInlineAncestors(range, this.app.content));
+    root.appendChild(this.cloneRangeWithInlineAncestors(range, this.viewport.getContent()));
     root.querySelectorAll(DOC_SELECTION_SKIP).forEach(function (el) { el.remove(); });
     if (!root.textContent.replace(/\u200b/g, '') && !root.querySelector('img,hr,.mf-math-block')) return '';
     return MF.viewToMarkdown(root, opts);
@@ -425,10 +425,10 @@
   Editor.prototype.extractDocSelectionPayload = function (bounds, markdownOnly) {
     bounds = bounds || this.getDocSelectionBounds();
     if (!bounds) return null;
-    var app = this.app, blocks = app.blocks, li = app.li;
+    var blocks = this.doc.getBlocks(), li = this.doc.getLi();
     var first = bounds.start.blockIdx, last = bounds.end.blockIdx;
     var md = [], text = [], html = [];
-    if (app.mode === 'source') {
+    if (this.ui.getMode() === 'source') {
       for (var i = first; i <= last; i++) {
         var raw = MF.blockText(li, blocks[i]);
         md.push(raw.slice(i === first ? sourceSliceOffset(raw, bounds.start.charOffset) : 0,
@@ -441,7 +441,7 @@
     var total = 0;
     for (var j = first; !markdownOnly && j <= last && total <= 4 * 1024 * 1024; j++) total += MF.blockCharLen(li, blocks[j]);
     var withHtml = !markdownOnly && total <= 4 * 1024 * 1024;
-    var opts = app.renderOpts();
+    var opts = this.ui.getRenderOpts();
     var textOpts = Object.assign({}, opts, { katex: false });
     var clipOpts = Object.assign({}, opts, { forClipboard: true, katex: last - first < 100 && opts.katex });
     var sliceOpts = Object.assign({}, opts, { hadNewline: false });
@@ -647,7 +647,7 @@
     if (!view) return;
     var sel = global.getSelection();
     this.syncMarkerState();
-    var opts = Object.assign(this.app.renderOpts(), { hadNewline: false });
+    var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: false });
     var range = sel && sel.rangeCount && sel.getRangeAt(0);
     var before = '', after = '';
     if (range && view.contains(range.commonAncestorContainer)) {
@@ -664,29 +664,28 @@
     var combined = mdText;
     if (before) combined = before.replace(/\n+$/, '') + '\n\n' + combined.replace(/^\n+/, '');
     if (after) combined = combined.replace(/\n+$/, '') + '\n\n' + after.replace(/^\n+/, '');
-    var app = this.app;
-    if (combined && !/\n$/.test(combined) && (after || idx + 1 < app.blocks.length)) combined += '\n';
-    if (combined === MF.blockText(app.li, app.blocks[idx])) {
+    if (combined && !/\n$/.test(combined) && (after || idx + 1 < this.doc.getBlocks().length)) combined += '\n';
+    if (combined === this.doc.getBlockText(idx)) {
       this.commit(true);
       return;
     }
     this.clearDocSelection(false);
     this.endEditSession();
-    var el = app.virt.nodes.get(idx);
+    var el = this.viewport.getMountedElement(idx);
     this.cleanupWidgets(el);
-    app.applyEdit(idx, combined);
+    this.doc.applyEdit(idx, combined);
   };
 
   Editor.prototype.pasteImageFile = async function (file) {
-    var app = this.app, editor = this;
-    var block = app.blocks[editor.editing];
+    var editor = this;
+    var block = editor.doc.getBlock(editor.editing);
     if (!block) return false;
-    var docId = app._docId, filePath = app.filePath, rich = editor.rich;
+    var docId = editor.doc.getDocId(), filePath = editor.window.getFilePath(), rich = editor.rich;
     var session = editor._editSession;
 
     function isCurrent() {
-      var activeBlock = app.blocks[editor.editing];
-      return app._docId === docId && app.filePath === filePath && app.editor === editor &&
+      var activeBlock = editor.doc.getBlock(editor.editing);
+      return editor.doc.getDocId() === docId && editor.window.getFilePath() === filePath && editor.window.isCurrentEditor(editor) &&
         editor.rich === rich && session === editor._editSession &&
         activeBlock && activeBlock.id === block.id;
     }
@@ -706,11 +705,11 @@
       var ext = (file.type && file.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
       saved = await global.PF.saveImage(filePath, base64, ext);
     } catch (err) {
-      if (isCurrent()) app.toast('保存图片失败：' + (err && err.message || err), 'error');
+      if (isCurrent()) editor.ui.toast('保存图片失败：' + (err && err.message || err), 'error');
       return false;
     }
     if (!isCurrent()) return false;
-    if (!saved || saved.error) { app.toast('保存图片失败：' + (saved && saved.error || ''), 'error'); return false; }
+    if (!saved || saved.error) { editor.ui.toast('保存图片失败：' + (saved && saved.error || ''), 'error'); return false; }
 
     if (rich) {
       var view = editor.activeView();
@@ -718,13 +717,13 @@
       view.focus({ preventScroll: true });
       editor.ensureViewSelection(view);
       editor.syncRichHistoryCaret(view);
-      var resolved = MF.inline.resolveUrl(saved.src, app.renderOpts());
+      var resolved = MF.inline.resolveUrl(saved.src, editor.ui.getRenderOpts());
       editor.exec('insertHTML', '<img class="mf-img" src="' + MF.escapeHtml(resolved) + '" alt="图片">');
       editor.markChanged();
-      app.toast('已插入图片 ' + saved.src);
+      editor.ui.toast('已插入图片 ' + saved.src);
       return true;
     }
-    var el = app.virt.nodes.get(editor.editing);
+    var el = editor.viewport.getMountedElement(editor.editing);
     var ta = el && el.querySelector('.mf-src');
     if (!ta) return false;
     editor.replaceRawSelection(ta, '![](' + saved.src + ')', ta.selectionStart, ta.selectionEnd);
@@ -767,7 +766,7 @@
 
 
   Editor.prototype.isScrollbarEvent = function (e) {
-    var scroller = this.app.dom.scroller;
+    var scroller = this.viewport.getScroller();
     if (e.target !== scroller) return false;
     var rect = scroller.getBoundingClientRect();
     return e.clientX >= rect.left + scroller.clientWidth || e.clientY >= rect.top + scroller.clientHeight;
@@ -858,8 +857,8 @@
 
   Editor.prototype.docPointFromDom = function (node, offset) {
     var idx = this.blockIndexFrom(node && (node.nodeType === 1 ? node : node.parentElement));
-    var el = this.app.virt.nodes.get(idx);
-    var b = this.app.blocks[idx];
+    var el = this.viewport.getMountedElement(idx);
+    var b = this.doc.getBlock(idx);
     if (!el || !b) return null;
     var root = this.blockSelectionRoot(el);
     if (!root.contains(node)) return null;
@@ -872,12 +871,12 @@
   };
 
   Editor.prototype.resolveBlockIdx = function (pt) {
-    var idx = pt.blockId == null ? -1 : this.app.indexOfId(pt.blockId);
-    return idx >= 0 ? idx : Math.min(this.app.blocks.length - 1, Math.max(0, pt.blockIdx));
+    var idx = pt.blockId == null ? -1 : this.doc.indexOfId(pt.blockId);
+    return idx >= 0 ? idx : Math.min(this.doc.getBlocks().length - 1, Math.max(0, pt.blockIdx));
   };
 
   Editor.prototype.getDocSelectionBounds = function () {
-    if (!this._docSel || !this.app.blocks.length) return null;
+    if (!this._docSel || !this.doc.getBlocks().length) return null;
     var anchor = Object.assign({}, this._docSel.anchor, { blockIdx: this.resolveBlockIdx(this._docSel.anchor) });
     var focus = Object.assign({}, this._docSel.focus, { blockIdx: this.resolveBlockIdx(this._docSel.focus) });
     if (anchor.blockIdx === focus.blockIdx && anchor.charOffset === focus.charOffset) return null;
@@ -902,9 +901,8 @@
   };
 
   Editor.prototype.canUseDocSelection = function () {
-    var app = this.app;
     var active = document.activeElement;
-    return !!(app.mode && !app._modalResolve && app.dom.welcome.classList.contains('hidden') &&
+    return !!(this.ui.getMode() && !this.ui.isModalOpen() && this.ui.isDocumentOpen() &&
       !(active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)));
   };
 
@@ -913,7 +911,7 @@
   };
 
   Editor.prototype.selectDocument = function () {
-    var blocks = this.app.blocks;
+    var blocks = this.doc.getBlocks();
     var first = 0, last = blocks.length - 1;
     while (first <= last && (blocks[first].type === 'blank' || blocks[first].empty)) first++;
     while (first <= last && (blocks[last].type === 'blank' || blocks[last].empty)) last--;
@@ -925,7 +923,7 @@
   };
 
   Editor.prototype.closeSelectionEditor = function () {
-    var el = this.app.virt.nodes.get(this.editing);
+    var el = this.viewport.getMountedElement(this.editing);
     var view = this.rich && el && el.querySelector('.mf-view');
     if (!view || this.changed) return this.commit(false);
     this.exitRichInPlace(el, view);
@@ -950,7 +948,7 @@
     var idx = this.resolveBlockIdx(anchor);
     if (idx === this.resolveBlockIdx(focus)) {
       this.clearDocSelection(true);
-      var el = this.app.virt.nodes.get(idx);
+      var el = this.viewport.getMountedElement(idx);
       if (el) {
         var root = this.blockSelectionRoot(el);
         var a = this.pointAtCharOffset(root, anchor.charOffset);
@@ -971,7 +969,7 @@
     var bounds = this.getDocSelectionBounds();
     var first = null, last = null, firstIdx = Infinity, lastIdx = -1;
     if (bounds) {
-      this.app.virt.nodes.forEach(function (el, idx) {
+      this.viewport.forEachMounted(function (el, idx) {
         if (idx < bounds.start.blockIdx || idx > bounds.end.blockIdx || el.classList.contains('mf-block-blank')) return;
         if (idx < firstIdx) { first = el; firstIdx = idx; }
         if (idx > lastIdx) { last = el; lastIdx = idx; }
@@ -1015,8 +1013,8 @@
     if (document.activeElement && el.contains(document.activeElement) && document.activeElement.blur) {
       document.activeElement.blur();
     }
-    if (hadTableTools && idx >= 0) this.app.virt.invalidate(idx);
-    this.app.updateChrome();
+    if (hadTableTools && idx >= 0) this.viewport.invalidate(idx);
+    this.ui.updateChrome();
     this.scheduleContext();
   };
 
@@ -1027,8 +1025,8 @@
   };
 
   Editor.prototype.resolveSelectionPoint = function (clientX, clientY) {
-    var content = this.app.content;
-    var scroller = this.app.dom && this.app.dom.scroller;
+    var content = this.viewport.getContent();
+    var scroller = this.viewport.getScroller();
     if (!content || !scroller) return null;
     var sRect = scroller.getBoundingClientRect();
     var cx = Math.max(sRect.left + 2, Math.min(sRect.left + scroller.clientWidth - 2, clientX));
@@ -1107,22 +1105,22 @@
     return true;
   };
 
-  Editor.prototype.syncSelectionAfterRender = function () {
-    var scrollTop = this.app.dom.scroller.scrollTop;
+  Editor.prototype.syncSelectionAfterRender = function (first, last) {
+    var scrollTop = this.viewport.getScroller().scrollTop;
     if (this.mouseSelecting && this._dragLastPoint && scrollTop !== this._dragScrollTop) {
       this._dragScrollTop = scrollTop;
       if (this.updateDragSelection(this._dragLastPoint.x, this._dragLastPoint.y)) return;
     }
-    var virt = this.app.virt;
     // A clean caret can be remembered after its editing block leaves the
     // overscan window. Keep nearby edits and unsaved changes mounted.
     if (!this.mouseSelecting && this.rich && !this.changed && !this.composing && this._selAnchor &&
-        (this.editing < virt.first - 80 || this.editing > virt.last + 80)) {
-      var el = virt.nodes.get(this.editing);
+        (this.editing < first - 80 || this.editing > last + 80)) {
+      var idx = this.editing;
+      var el = this.viewport.getMountedElement(idx);
       var view = el && el.querySelector('.mf-view');
       if (view && global.getSelection().isCollapsed) {
         this.exitRichInPlace(el, view);
-        virt.requestRender();
+        this.viewport.invalidate(idx);
       }
     }
     this.syncDocSelectionVisual();
@@ -1137,7 +1135,7 @@
 
   Editor.prototype.updateDragScroll = function () {
     var self = this;
-    var scroller = this.app.dom && this.app.dom.scroller;
+    var scroller = this.viewport.getScroller();
     if (!scroller || !(this._shiftSelecting || (this._dragOrigin && this._dragOrigin.crossed)) || !this._dragLastPoint) {
       this.stopDragScroll();
       return;
@@ -1156,7 +1154,7 @@
       var before = scroller.scrollTop;
       scroller.scrollTop += delta;
       if (scroller.scrollTop !== before) {
-        self.app.virt.render(false);
+        self.viewport.render(false);
       }
       self.updateDragScroll();
     });
@@ -1172,7 +1170,7 @@
 
   Editor.prototype.syncEmptyBlockState = function (idx, view) {
     if (idx == null || idx < 0) return;
-    var el = this.app.virt.nodes.get(idx);
+    var el = this.viewport.getMountedElement(idx);
     if (!el) return;
     var v = view || el.querySelector('.mf-view');
     if (!v) return;
@@ -1269,8 +1267,8 @@
   };
 
   Editor.prototype.contentSelectionBlocks = function (range) {
-    if (!range || range.collapsed || !this.app.content) return [];
-    var all = this.app.content.querySelectorAll('.mf-block:not(.mf-block-blank)');
+    if (!range || range.collapsed || !this.viewport.getContent()) return [];
+    var all = this.viewport.getContent().querySelectorAll('.mf-block:not(.mf-block-blank)');
     var hits = [];
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
@@ -1301,11 +1299,10 @@
     var range = sel.getRangeAt(0);
     var hits = this.contentSelectionBlocks(range);
     if (!hits.length) return false;
-    var app = this.app;
 
     if (hits.length === 1) {
       var h = hits[0];
-      var b = app.blocks[h.idx];
+      var b = this.doc.getBlock(h.idx);
       if (!b) return false;
       if (this.isRichBlock(b)) {
         var subRange = h.range.cloneRange();
@@ -1314,7 +1311,7 @@
         if (!view) return false;
         return this.deleteRangeInRichView(view, subRange);
       }
-      app.convertBlockToEmptyParagraph(h.idx);
+      this.doc.convertBlockToEmptyParagraph(h.idx);
       this.enter(h.idx, { atStart: true });
       return true;
     }
@@ -1323,10 +1320,10 @@
     var last = hits[hits.length - 1];
     var startIdx = first.idx;
     var endIdx = last.idx;
-    var opts = Object.assign(app.renderOpts(), { hadNewline: false });
+    var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: false });
 
     var prefixMd = '', seamOffset = 0;
-    if (this.isRichBlock(app.blocks[startIdx]) && first.view && first.view.contains(first.range.startContainer)) {
+    if (this.isRichBlock(this.doc.getBlock(startIdx)) && first.view && first.view.contains(first.range.startContainer)) {
       try {
         var preR = document.createRange();
         preR.selectNodeContents(first.view);
@@ -1341,7 +1338,7 @@
     }
 
     var suffixMd = '';
-    if (this.isRichBlock(app.blocks[endIdx]) && last.view && last.view.contains(last.range.endContainer)) {
+    if (this.isRichBlock(this.doc.getBlock(endIdx)) && last.view && last.view.contains(last.range.endContainer)) {
       try {
         var sufR = document.createRange();
         sufR.selectNodeContents(last.view);
@@ -1351,7 +1348,7 @@
         var sufIg = sufDiv.querySelectorAll('.mf-quote-marker, .mf-delimiter, .mf-table-tools, .mf-fn-label, .mf-fn-back');
         for (var q = 0; q < sufIg.length; q++) sufIg[q].remove();
         suffixMd = MF.viewToMarkdown(sufDiv, opts).replace(/^\n+|\n+$/g, '');
-        if (prefixMd && app.blocks[endIdx] && app.blocks[endIdx].type === 'heading') {
+        if (prefixMd && this.doc.getBlock(endIdx) && this.doc.getBlock(endIdx).type === 'heading') {
           suffixMd = suffixMd.replace(/^#{1,6}[ \t]+/, '');
         }
       } catch (_) {}
@@ -1361,17 +1358,17 @@
   };
 
   Editor.prototype.deleteDocSelection = function (bounds) {
-    var app = this.app, start = bounds.start, end = bounds.end;
+    var start = bounds.start, end = bounds.end;
     var i = start.blockIdx, j = end.blockIdx;
-    var first = app.blocks[i], last = app.blocks[j];
-    if (app.mode === 'source') {
-      var rawFirst = MF.blockRaw(app.li, first), rawLast = MF.blockRaw(app.li, last);
+    var first = this.doc.getBlock(i), last = this.doc.getBlock(j);
+    if (this.ui.getMode() === 'source') {
+      var rawFirst = this.doc.getBlockText(first), rawLast = this.doc.getBlockText(last);
       var prefix = rawFirst.slice(0, sourceSliceOffset(rawFirst, start.charOffset));
       var suffix = rawLast.slice(sourceSliceOffset(rawLast, end.charOffset));
       return this.applySelectionDeletion(i, j, prefix + suffix, prefix.replace(/\r\n/g, '\n').length);
     }
 
-    var opts = Object.assign(app.renderOpts(), { hadNewline: false });
+    var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: false });
     var prefixMd = '', suffixMd = '', seamOffset = start.charOffset;
     if (start.charOffset > 0) {
       var firstRoot = this.docBlockRoot(i, opts);
@@ -1379,7 +1376,7 @@
       prefixMd = this.markdownFromSelectionRange(this.docBlockRange(firstRoot, 0, seamOffset), opts);
     }
     if (end.charOffset === 0) {
-      suffixMd = MF.blockRaw(app.li, last).replace(/\r?\n$/, '');
+      suffixMd = this.doc.getBlockText(last).replace(/\r?\n$/, '');
     } else if (end.charOffset !== Infinity) {
       var lastRoot = i === j && firstRoot ? firstRoot : this.docBlockRoot(j, opts);
       if (end.charOffset < this.charOffsetAtPoint(lastRoot, lastRoot, lastRoot.childNodes.length)) {
@@ -1404,12 +1401,11 @@
   };
 
   Editor.prototype.applySelectionDeletion = function (startIdx, endIdx, mergedRaw, seamOffset) {
-    var app = this.app;
     this.clearDocSelection(false);
-    var targetIdx = app.mergeBlocks(startIdx, endIdx, mergedRaw);
+    var targetIdx = this.doc.mergeBlocks(startIdx, endIdx, mergedRaw);
     if (targetIdx >= 0) {
       this.endEditSession();
-      app.virt.scrollToIndex(targetIdx, 'nearest');
+      this.viewport.scrollToIndex(targetIdx, 'nearest');
       this.enter(targetIdx, mergedRaw ? { caretOffset: seamOffset } : { atStart: true });
       this.keepTypewriterScroll();
       return true;
@@ -1432,7 +1428,7 @@
     if (this._deferFocusOutCommit) {
       this._deferFocusOutCommit = false;
       if (this.editing >= 0) {
-        var curEl = this.app.virt.nodes.get(this.editing);
+        var curEl = this.viewport.getMountedElement(this.editing);
         var actEl = document.activeElement;
         if (curEl && !(actEl && (curEl.contains(actEl) || (actEl.closest && actEl.closest('#toolbar,.dropdown,#ctx-menu,#findbar,#modal,#table-tools-float'))))) {
           if (this.rich && !this.changed) {
@@ -1445,11 +1441,11 @@
         }
       }
     }
-    if (!fromBlur && wasDragged && !this.hasDocSelection() && this.editing < 0 && this.app.mode !== 'source' && this.app.settings.clickMode === 'single') {
+    if (!fromBlur && wasDragged && !this.hasDocSelection() && this.editing < 0 && this.ui.getMode() !== 'source' && this.ui.getSettings().clickMode === 'single') {
       var sel = global.getSelection();
       if (sel && sel.rangeCount && !sel.isCollapsed) {
         var hits = this.contentSelectionBlocks(sel.getRangeAt(0));
-        if (hits.length === 1 && this.isRichBlock(this.app.blocks[hits[0].idx])) {
+        if (hits.length === 1 && this.isRichBlock(this.doc.getBlock(hits[0].idx))) {
           var hit = hits[0];
           var aNode = sel.anchorNode, aOff = sel.anchorOffset, fNode = sel.focusNode, fOff = sel.focusOffset;
           var savedR = hit.range.cloneRange();

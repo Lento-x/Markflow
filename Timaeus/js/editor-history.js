@@ -293,27 +293,25 @@
 
   Editor.prototype.canUndo = function () {
     if (!this.rich) return true;
-    return !!((this._richHistory && this._richHistory.pos > 0) || this.app.undoStack.length);
+    return !!((this._richHistory && this._richHistory.pos > 0) || this.doc.canUndo());
   };
 
   Editor.prototype.canRedo = function () {
     if (!this.rich) return true;
     var hist = this._richHistory;
-    return !!((hist && hist.pos < hist.entries.length - 1) || (!this.changed && this.app.redoStack.length));
+    return !!((hist && hist.pos < hist.entries.length - 1) || (!this.changed && this.doc.canRedo()));
   };
 
   Editor.prototype.applyRichHistory = function (command) {
     var idx = this.editing;
     var hist = this._richHistory;
     var view = this.activeView();
-    var app = this.app;
     if (!hist || hist.idx !== idx || !view || this.composing) return false;
     var next = hist.pos + (command === 'undo' ? -1 : 1);
     if (next < 0 || next >= hist.entries.length) {
-      var stack = command === 'undo' ? app.undoStack : app.redoStack;
-      if (this.changed || !stack.length) return false;
-      this.exitRichInPlace(app.virt.nodes.get(idx), view);
-      return app[command]();
+      if (this.changed || !this.doc.peekHistory(command === 'undo')) return false;
+      this.exitRichInPlace(this.viewport.getMountedElement(idx), view);
+      return this.doc[command]();
     }
 
     this.syncRichHistoryCaret(view);
@@ -337,15 +335,13 @@
       this.updateContext();
       hist.syncedLiveHtml = view.innerHTML;
       this.updateFloatingTableTools();
-      app.virt.invalidate(idx);
+      this.viewport.invalidate(idx);
     } finally {
       this._applyingRichHistory = false;
     }
     this.changed = next !== 0;
-    app.dirty = this.changed || this.dirtyBefore;
-    app.updateTitle();
-    app.updateChrome();
-    app.scheduleAutoSave();
+    this.window.onDirtyChange();
+    this.window.scheduleAutoSave();
     return true;
   };
 
@@ -356,18 +352,16 @@
   Editor.prototype.nativeHistory = function (command) {
     if (this.editing < 0 || this.composing) return false;
     if (this.rich) return this.applyRichHistory(command);
-    var app = this.app;
-    var el = app.virt.nodes.get(this.editing);
+    var el = this.viewport.getMountedElement(this.editing);
     var ta = this.rawHistoryInput(el);
     if (!ta) return false;
     var before = ta.value;
     ta.focus({ preventScroll: true });
     document.execCommand(command);
     if (ta.value === before) {
-      var stack = command === 'undo' ? app.undoStack : app.redoStack;
-      if (this.changed || !stack.length || !this.commit(false)) return false;
+      if (this.changed || !this.doc.peekHistory(command === 'undo') || !this.commit(false)) return false;
       ta.blur();
-      return app[command]();
+      return this.doc[command]();
     }
     var initial = this._rawHistoryStart;
     var language = el.querySelector('.mf-lang-input');
@@ -375,11 +369,11 @@
       var source = el.querySelector('.mf-src');
       if (source && source !== ta) source.value = initial.source;
       this.changed = false;
-      app.dirty = this.dirtyBefore;
-      app.updateTitle();
-      app.scheduleAutoSave();
+      this.window.onDirtyChange();
+      this.window.scheduleAutoSave();
+    } else {
+      this.ui.updateChrome();
     }
-    app.updateChrome();
     return true;
   };
 
