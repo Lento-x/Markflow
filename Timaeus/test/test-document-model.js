@@ -58,6 +58,50 @@ function transact(doc, fn) {
   return checkReceipt(doc, before, fn());
 }
 
+function batchState(doc) {
+  return {
+    text: doc.serialize(), blocks: state(doc), idIndex: new Map(doc.idIndex),
+    sourceLines: doc.blocks.map((_, i) => doc.sourceLineOf(i)), totalSourceLines: doc.totalSourceLines(),
+    refs: structuredClone(doc.refs), countsReady: doc.countsReady,
+    charCount: doc.charCount, wordCount: doc.wordCount, revision: doc.revision
+  };
+}
+
+function assertBatchFailure(doc, error, run) {
+  const before = batchState(doc);
+  const changeSeq = doc.changeSeq;
+  const history = structuredClone([doc.undoStack, doc.redoStack]);
+  const availability = [doc.canUndo(), doc.canRedo()];
+  const blocks = doc.blocks.slice();
+  const undo = doc.undoStack.slice(), redo = doc.redoStack.slice();
+  const fields = ['blocks', 'idIndex', 'sourceLines', 'refs', 'undoStack', 'redoStack'];
+  const references = fields.map(field => doc[field]);
+
+  assert.throws(run, err => err === error);
+  assert.deepEqual(batchState(doc), before);
+  assert.equal(doc.changeSeq, changeSeq);
+  assert.deepEqual([doc.undoStack, doc.redoStack], history);
+  assert.deepEqual([doc.canUndo(), doc.canRedo()], availability);
+  fields.forEach((field, i) => assert.equal(doc[field], references[i], field));
+  blocks.forEach((block, i) => assert.equal(doc.blocks[i], block));
+  undo.forEach((op, i) => assert.equal(doc.undoStack[i], op));
+  redo.forEach((op, i) => assert.equal(doc.redoStack[i], op));
+}
+
+function structuralBatchDocument() {
+  const text = 'alpha open\n\n# inside\n\nalpha close\n\n[link]: https://example.com/old\n\nlast';
+  const doc = load(text);
+  doc.setCounts(text.length, MF.countWords(text));
+  return doc;
+}
+
+function replaceFenceAndRef(raw, block) {
+  if (raw === 'alpha open\n') return { text: FENCE + 'txt\nbody\n', count: 1 };
+  if (raw === 'alpha close\n') return { text: FENCE + '\n', count: 1 };
+  if (block.type === 'refdef') return { text: '[link]: https://example.com/new\n', count: 1 };
+  return null;
+}
+
 test('loads ordinary, empty, terminal LF and CRLF Markdown without a DOM', () => {
   assert.equal(typeof window, 'undefined');
   assert.equal(typeof document, 'undefined');
@@ -197,7 +241,7 @@ test('ephemeral paragraph undo restores a dormant separator and committed flags'
 
 test('a disjoint structural batch reports one splice and replays atomically', () => {
   const doc = load('prefix\n\nleft\n\nkeep\n\nright\n\nend');
-  const initial = state(doc);
+  const initial = batchState(doc);
   const kept = doc.getBlock(4);
   const tail = doc.getBlock(8);
   let prepared = 0;
@@ -205,7 +249,7 @@ test('a disjoint structural batch reports one splice and replays atomically', ()
     if (raw === 'left\n') return { text: '# left\n', count: 1 };
     if (raw === 'right\n') return { text: 'right one\n\nright two\n', count: 2 };
     return null;
-  }, { beforeCommit() { assert.deepEqual(state(doc), initial); prepared++; } }));
+  }, { beforeCommit() { assert.deepEqual(batchState(doc), initial); prepared++; } }));
   assert.equal(prepared, 1);
   assert.equal(batch.fullRefresh, true);
   assert.equal(batch.anyHeading, true);
@@ -214,33 +258,34 @@ test('a disjoint structural batch reports one splice and replays atomically', ()
   assert.deepEqual([batch.idx, batch.removedCount, batch.insertedCount, batch.lineDelta], [2, 5, 7, 2]);
   assert.equal(doc.getBlockById(kept.id), kept);
   assert.equal(doc.getBlockById(tail.id), tail);
+  assert.deepEqual(batch.inserted, doc.blocks.slice(batch.idx, batch.idx + batch.insertedCount));
   assert.deepEqual(partition(doc), partition(load(doc.serialize())));
   assert.equal(doc.undoStack.length, 1);
-  const edited = state(doc);
+  const edited = batchState(doc);
 
   const op = doc.undoStack[0];
   const first = op.batch[0];
   const id = first.id;
   first.id = -1;
   assert.equal(doc.undo({ beforeCommit() { assert.fail('invalid history cannot prepare a commit'); } }), null);
-  assert.deepEqual(state(doc), edited);
+  assert.deepEqual(batchState(doc), edited);
   assert.equal(doc.revision, 1);
   assert.equal(doc.undoStack[0], op);
   assert.equal(doc.canRedo(), false);
   first.id = id;
   transact(doc, () => doc.undo());
-  assert.deepEqual(state(doc), initial);
+  assert.deepEqual(batchState(doc), initial);
   assert.equal(doc.revision, 0);
 
   const last = op.batch.at(-1);
   last.beforeCount++;
   assert.equal(doc.redo({ beforeCommit() { assert.fail('invalid history cannot prepare a commit'); } }), null);
-  assert.deepEqual(state(doc), initial);
+  assert.deepEqual(batchState(doc), initial);
   assert.equal(doc.redoStack[0], op);
   assert.equal(doc.canUndo(), false);
   last.beforeCount--;
   transact(doc, () => doc.redo());
-  assert.deepEqual(state(doc), edited);
+  assert.deepEqual(batchState(doc), edited);
   assert.equal(doc.revision, 1);
 });
 
@@ -279,6 +324,129 @@ test('batch callbacks visit later matches before an opening fence consumes them'
   assert.deepEqual(state(doc), before);
   transact(doc, () => doc.redo());
   assert.deepEqual(state(doc), after);
+});
+
+test('batch callback failure after a match leaves the document and selection untouched', () => {
+  const doc = load('alpha\n\nalpha');
+  const error = new Error('second match failed');
+  const before = batchState(doc);
+  let matches = 0;
+  assertBatchFailure(doc, error, () => doc.applyBatchReplace(raw => {
+    assert.deepEqual(batchState(doc), before);
+    if (++matches === 2) throw error;
+    return { text: raw.replace('alpha', 'beta'), count: 1 };
+  }, { beforeCommit() { assert.fail('callback failure cannot prepare a commit'); } }));
+  assert.equal(matches, 2);
+});
+
+test('batch finalization failure discards plain and structural replacements', () => {
+  const plain = load('alpha\n\nalpha');
+  const structural = structuralBatchDocument();
+  const error = new Error('batch finalization failed');
+  for (const [doc, replace] of [
+    [plain, raw => ({ text: raw.replace('alpha', 'beta'), count: 1 })],
+    [structural, replaceFenceAndRef]
+  ]) {
+    const before = batchState(doc);
+    const finish = doc._finishRangeBatch;
+    doc._finishRangeBatch = function (changes) {
+      assert.notEqual(this, doc);
+      const normalized = finish.call(this, changes);
+      assert.deepEqual(batchState(doc), before);
+      if (doc === structural) {
+        assert.ok(normalized);
+        assert.equal(this.getBlock(0).closed, true);
+        assert.equal(this.refs.link.url, 'https://example.com/new');
+        assert.equal(this.totalSourceLines(), before.totalSourceLines + 1);
+        assert.notEqual(this.charCount, before.charCount);
+        assert.notEqual(this.wordCount, before.wordCount);
+      }
+      throw error;
+    };
+    assertBatchFailure(doc, error, () => doc.applyBatchReplace(replace, {
+      beforeCommit() { assert.fail('finalization failure cannot prepare a commit'); }
+    }));
+  }
+});
+
+test('batch beforeCommit failure leaves the live document untouched after finalization', () => {
+  const doc = structuralBatchDocument();
+  const before = batchState(doc);
+  const error = new Error('beforeCommit failed');
+  const finish = doc._finishRangeBatch;
+  let finalized = false;
+  doc._finishRangeBatch = function (changes) {
+    const normalized = finish.call(this, changes);
+    finalized = true;
+    return normalized;
+  };
+  assertBatchFailure(doc, error, () => doc.applyBatchReplace(replaceFenceAndRef, {
+    beforeCommit() {
+      assert.equal(finalized, true);
+      assert.deepEqual(batchState(doc), before);
+      throw error;
+    }
+  }));
+});
+
+test('batch record failure rolls back publication with existing undo and redo history', () => {
+  const doc = structuralBatchDocument();
+  doc.applyEdit(doc.blocks.length - 1, 'earlier edit');
+  doc.applyEdit(doc.blocks.length - 1, 'future edit');
+  doc.undo();
+  assert.equal(doc.canUndo(), true);
+  assert.equal(doc.canRedo(), true);
+  const before = batchState(doc);
+  const error = new Error('history publication failed');
+  const record = doc._record;
+  doc._record = function (op, receipt) {
+    assert.equal(this, doc);
+    assert.equal(this.revision, 3);
+    assert.equal(this.refs.link.url, 'https://example.com/new');
+    record.call(this, op, receipt);
+    assert.equal(this.undoStack.length, 2);
+    assert.equal(this.canRedo(), false);
+    throw error;
+  };
+  assertBatchFailure(doc, error, () => doc.applyBatchReplace(replaceFenceAndRef, {
+    beforeCommit() { assert.deepEqual(batchState(doc), before); }
+  }));
+  transact(doc, () => doc.redo());
+  assert.equal(doc.revision, 2);
+  transact(doc, () => doc.undo());
+  assert.deepEqual(batchState(doc), before);
+});
+
+test('a fence and changed reference replay together in one undo and redo', () => {
+  const doc = structuralBatchDocument();
+  const before = batchState(doc);
+  const receipt = transact(doc, () => doc.applyBatchReplace(replaceFenceAndRef));
+  assert.equal(receipt.totalReplaced, 3);
+  assert.equal(receipt.touchesRefs, true);
+  assert.equal(receipt.lineDelta, 1);
+  assert.equal(doc.getBlock(0).closed, true);
+  assert.equal(doc.refs.link.url, 'https://example.com/new');
+  assert.equal(doc.serialize(), FENCE + 'txt\nbody\n\n# inside\n\n' + FENCE +
+    '\n\n[link]: https://example.com/new\n\nlast');
+  assert.deepEqual(partition(doc), partition(load(doc.serialize())));
+  assert.deepEqual([doc.charCount, doc.wordCount], [doc.serialize().length, MF.countWords(doc.serialize())]);
+  const after = batchState(doc);
+  assert.equal(after.revision, 1);
+  assert.equal(doc.undoStack.length, 1);
+  transact(doc, () => doc.undo());
+  assert.deepEqual(batchState(doc), before);
+  transact(doc, () => doc.redo());
+  assert.deepEqual(batchState(doc), after);
+  assert.equal(doc.changeSeq, 1);
+});
+
+test('a normalized full-span batch returns the published block array', () => {
+  const doc = load('open\n\nclose');
+  const receipt = transact(doc, () => doc.applyBatchReplace(raw =>
+    ({ text: FENCE + (raw.endsWith('\n') ? 'txt\n' : ''), count: 1 })));
+  assert.equal(doc.blocks.length, 1);
+  assert.equal(doc.getBlock(0).closed, true);
+  assert.equal(receipt.inserted, doc.blocks);
 });
 
 test('reparses fence and YAML boundaries and restores original block snapshots', () => {
@@ -349,6 +517,7 @@ test('invalid ranges, unchanged edits and empty history leave selection hooks un
   assert.equal(doc.applyEdit(0, 'unchanged', opts), null);
   assert.equal(doc.applyEdit(-1, 'invalid', opts), null);
   assert.equal(doc.mergeBlocks(0, 1, 'invalid', opts), null);
+  assert.equal(doc.applyBatchReplace(() => null, opts), null);
   assert.equal(doc.applyBatchReplace(raw => ({ text: raw, count: 1 }), opts), null);
   assert.equal(doc.undo(opts), null);
   assert.equal(doc.redo(opts), null);

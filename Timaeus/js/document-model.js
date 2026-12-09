@@ -447,63 +447,79 @@
    * replacement. It must not mutate the document. All replacements undo together.
    */
   DocumentModel.prototype.applyBatchReplace = function (replaceBlock, opts) {
-    var batch = [], total = 0, range;
-    var applied = [], lines = this.sourceLines;
-    var refs = this.refs, chars = this.charCount, words = this.wordCount;
-    try {
-      for (var i = 0; i < this.blocks.length; i++) {
-        var b = this.blocks[i];
-        if (!b || b.type === 'blank' || b.empty) continue;
-        var raw = MF.blockText(this.li, b);
-        var res = replaceBlock(raw, b, i);
-        if (!res || !res.count || typeof res.text !== 'string' || res.text === raw) continue;
-        var oldLine = lines.get(i), prevLine = lines.get(i - 1);
-        var receipt = this._replaceRange(i, 1, res.text, true, !range ? (opts && opts.beforeCommit) : null);
-        if (!receipt) continue;
-        applied.push({ idx: i, block: b, insertedCount: receipt.insertedCount, oldLine: oldLine, prevLine: prevLine });
-        batch.push(receipt.inserted.change);
-        total += res.count;
-        i += receipt.delta;
-        if (range) extendReceipt(range, receipt);
-        else range = receipt;
+    var staged = this, batch, total = 0, range;
+    for (var i = 0; i < staged.blocks.length; i++) {
+      var b = staged.blocks[i];
+      if (!b || b.type === 'blank' || b.empty) continue;
+      var raw = MF.blockText(this.li, b);
+      var res = replaceBlock(raw, b, i);
+      if (!res || !res.count || typeof res.text !== 'string' || res.text === raw) continue;
+      if (staged === this) {
+        // Splices replace block objects and reference definitions rather than
+        // mutating their entries. The line index has mutable typed arrays.
+        var lines = this.sourceLines;
+        staged = Object.assign(Object.create(DocumentModel.prototype), {
+          li: this.li, _emptyStates: this._emptyStates,
+          blocks: this.blocks.slice(), idIndex: new Map(this.idIndex),
+          sourceLines: Object.assign(Object.create(MF.HeightMap.prototype), lines, {
+            h: lines.h.slice(), bit: lines.bit.slice(), ids: lines.ids.slice()
+          }),
+          refs: this.refs && Object.assign(Object.create(null), this.refs),
+          countsReady: this.countsReady, charCount: this.charCount, wordCount: this.wordCount,
+          revision: this.revision, changeSeq: this.changeSeq
+        });
+        batch = [];
       }
-    } catch (err) {
-      // Restore the original live blocks and line counts, including the
-      // preceding separator that a local replacement may have changed.
-      for (var j = applied.length - 1; j >= 0; j--) {
-        var edit = applied[j], blocks = [edit.block];
-        spliceIndexed(this.blocks, this.idIndex, edit.idx, edit.insertedCount, blocks);
-        if (edit.insertedCount !== 1) lines.splice(edit.idx, edit.insertedCount, blocks, function () { return 0; });
-        lines.set(edit.idx, edit.oldLine);
-        lines.set(edit.idx - 1, edit.prevLine);
-      }
-      this.refs = refs;
-      this.charCount = chars;
-      this.wordCount = words;
-      throw err;
+      var receipt = staged._replaceRange(i, 1, res.text, true);
+      if (!receipt) continue;
+      batch.push(receipt.inserted.change);
+      total += res.count;
+      i += receipt.delta;
+      if (range) extendReceipt(range, receipt);
+      else range = receipt;
     }
     if (!range) return null;
 
-    var normalized = this._finishRangeBatch(batch);
+    var normalized = this._finishRangeBatch.call(staged, batch);
     if (normalized) {
       batch.push(normalized.inserted.change);
       extendReceipt(range, normalized);
     }
     // A disjoint batch exposes one equivalent splice, including unchanged
     // blocks between its endpoints.
-    if (normalized && normalized.idx === range.idx && normalized.insertedCount === range.insertedCount) {
+    if (range.idx === 0 && range.insertedCount === staged.blocks.length) {
+      range.inserted = staged.blocks;
+    } else if (normalized && normalized.idx === range.idx && normalized.insertedCount === range.insertedCount) {
       range.inserted = normalized.inserted;
     } else if (batch.length > 1) {
-      range.inserted = range.idx === 0 && range.insertedCount === this.blocks.length
-        ? this.blocks
-        : this.blocks.slice(range.idx, range.idx + range.insertedCount);
+      range.inserted = staged.blocks.slice(range.idx, range.idx + range.insertedCount);
     }
     range.lineDelta = range.newLines - range.oldLines;
     range.focusIndex = range.idx;
     range.fullRefresh = true;
     range.totalReplaced = total;
-    this._finishEdit(range, false);
-    this._record({ batch: batch, totalReplaced: total }, range);
+    staged._finishEdit(range, false);
+    var op = { batch: batch, totalReplaced: total };
+
+    var previous = {
+      blocks: this.blocks, idIndex: this.idIndex, sourceLines: this.sourceLines, refs: this.refs,
+      charCount: this.charCount, wordCount: this.wordCount,
+      revision: this.revision, changeSeq: this.changeSeq, undoStack: this.undoStack, redoStack: this.redoStack
+    };
+    // Record on separate stacks so history pruning and redo clearing can be rolled back.
+    staged.undoStack = previous.undoStack.slice();
+    staged.redoStack = previous.redoStack.slice();
+    var fields = Object.keys(previous);
+    if (opts && typeof opts.beforeCommit === 'function') opts.beforeCommit();
+    try {
+      for (var field of fields) this[field] = staged[field];
+      this._record(op, range);
+    } catch (err) {
+      for (var field of fields) {
+        if (this[field] !== previous[field]) this[field] = previous[field];
+      }
+      throw err;
+    }
     return range;
   };
 
