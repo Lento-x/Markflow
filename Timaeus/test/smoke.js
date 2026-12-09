@@ -114,6 +114,111 @@ async function checkThemePersistence() {
   }
 }
 
+async function checkSaveRequests() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'timaeus-save-menu-'));
+  const originalDialog = dialog.showSaveDialog;
+  const source = path.join(dir, 'original.md'), copy = path.join(dir, 'copy.md');
+  const pickers = [];
+  let peer;
+  try {
+    fs.writeFileSync(source, 'Original\n');
+    peer = global.__markflowWindows.createWindow({ parentWindow: win });
+    const onPeer = js => peer.webContents.executeJavaScript(js, true);
+    const until = async (check, description) => {
+      for (let i = 0; i < 100; i++) {
+        if (await check()) return;
+        await wait(50);
+      }
+      throw new Error('Timed out waiting for ' + description);
+    };
+    await until(() => onPeer('!!window.__app'), 'save test window');
+    peer.focus();
+    dialog.showSaveDialog = (parent, opts) => new Promise(resolve => pickers.push({ parent, opts, resolve }));
+    await onPeer(`(async () => {
+      const a = window.__app, originalSave = PF.save, saveAs = a.saveAs;
+      a.settings.autoSave = false;
+      await a.openDoc(await PF.read(${JSON.stringify(source)}));
+      const fixture = window.__saveFixture = {
+        writes: [], copies: [],
+        start(text) {
+          this.gate = new Promise(resolve => { this.release = resolve; });
+          a.applyEdit(0, text);
+          this.first = a.save();
+        },
+        edit(text) { a.applyEdit(0, text); },
+        state() { return { path: a.filePath, mtime: a.fileMtime, saved: a._savedRevision,
+          dirty: a.dirty, text: a.doc.serialize(), disabled: a.dom.btnSave.disabled }; }
+      };
+      PF.save = async (...args) => {
+        const gate = fixture.gate;
+        fixture.gate = null;
+        fixture.writes.push(args);
+        if (gate) await gate;
+        return originalSave(...args);
+      };
+      a.saveAs = function () {
+        const pending = saveAs.call(this);
+        fixture.copies.push(pending);
+        return pending;
+      };
+    })()`);
+    const fixture = js => onPeer('((f, a) => ' + js + ')(window.__saveFixture, window.__app)');
+
+    const sameRevision = await fixture(String.raw`(() => {
+      f.start('First write\n');
+      const same = a.save() === f.first;
+      f.edit('Latest write\n');
+      f.second = a.save();
+      return same && f.second !== f.first && f.writes.length === 1 && f.state().disabled;
+    })()`);
+    const edited = await fixture(`(async () => {
+      f.release();
+      const results = await Promise.all([f.first, f.second]);
+      return { results, writes: f.writes.map(args => args[1]), state: f.state() };
+    })()`);
+    rec('saving again during an in-flight write persists the latest revision', sameRevision && edited.results.every(Boolean) &&
+      edited.writes.join('') === 'First write\nLatest write\n' && fs.readFileSync(source, 'utf8') === 'Latest write\n' &&
+      !edited.state.dirty && !edited.state.disabled, edited);
+
+    for (const canceled of [false, true]) {
+      const base = canceled ? 'Before cancel\n' : 'Before copy\n';
+      const draft = canceled ? 'Unsaved after cancel\n' : 'New copy content\n';
+      const currentPath = canceled ? copy : source;
+      await fixture(`(f.start(${JSON.stringify(base)}), f.edit(${JSON.stringify(draft)}))`);
+      const fileMenu = Menu.getApplicationMenu()?.items.find(item => item.label === '文件(&F)');
+      const saveAs = fileMenu?.submenu?.items.find(item => item.label === '另存为…');
+      if (!saveAs) throw new Error('Native File > Save As menu item is missing');
+      const previousPickers = pickers.length;
+      saveAs.click();
+      await until(() => fixture(`f.copies.length > ${previousPickers}`), 'native Save As dispatch');
+      const waited = await fixture('f.copies.at(-1) !== f.first && f.state().disabled') && pickers.length === previousPickers;
+      await fixture('f.release()');
+      await until(() => pickers.length > previousPickers, 'Save As file picker');
+      const picker = pickers[previousPickers];
+      const before = await fixture('f.state()');
+      picker.resolve(canceled ? { canceled: true } : { canceled: false, filePath: copy });
+      const outcome = await fixture(`(async () => ({ first: await f.first, copy: await f.copies.at(-1), state: f.state() }))()`);
+      const expectedTitle = canceled ? '• copy.md — Timaeus' : 'copy.md — Timaeus';
+      await until(() => peer.getTitle() === expectedTitle, 'native window title ' + expectedTitle);
+      const exactlyOnePicker = pickers.length === previousPickers + 1 && picker.parent === peer &&
+        picker.opts.defaultPath === currentPath && picker.opts.title === '另存为';
+      const { state } = outcome;
+      rec('native File > Save As ' + (canceled ? 'cancels without losing unsaved edits' : 'writes a copy and switches the window to it'),
+        waited && exactlyOnePicker && before.disabled && before.dirty && outcome.first && outcome.copy === !canceled &&
+        state.path === copy && state.text === draft && !state.disabled && state.dirty === canceled &&
+        (canceled ? state.path === before.path && state.mtime === before.mtime && state.saved === before.saved &&
+          fs.readFileSync(copy, 'utf8') === base : fs.existsSync(copy) && fs.readFileSync(copy, 'utf8') === draft &&
+          fs.readFileSync(source, 'utf8') === base), { waited, exactlyOnePicker, before, outcome, title: peer.getTitle() });
+    }
+  } finally {
+    dialog.showSaveDialog = originalDialog;
+    for (const picker of pickers) picker.resolve({ canceled: true });
+    if (peer && !peer.isDestroyed()) peer.destroy();
+    win.focus();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
 async function runSmoke() {
   fs.mkdirSync(SHOTS, { recursive: true });
   win = new BrowserWindow({ width: 1200, height: 820, show: true, webPreferences: { preload: path.join(__dirname, '..', 'electron', 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
@@ -2845,6 +2950,7 @@ async function runSmoke() {
     saveIsolation.saveCommitsDraft && saveIsolation.typingSurvives && saveIsolation.cancelAfterSave, saveIsolation);
   rec('overwrite uses its original snapshot and ignores a stale conflict, choice, or write response',
     saveIsolation.staleConflict && saveIsolation.staleOverwriteChoice && saveIsolation.staleOverwrite, saveIsolation);
+  await checkSaveRequests();
 
   const asyncDocumentWork = await run(String.raw`(async () => {
     const a = window.__app, pf = window.PF, editor = a.editor;

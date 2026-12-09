@@ -1062,7 +1062,8 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   /* ============ Document block edits, independent of the browser shell ============ */
   const fs = require('node:fs');
   const vm = require('node:vm');
-  const shell = { MF, PF: {}, document: { readyState: 'loading', addEventListener() {} } };
+  const shell = { MF, PF: {}, performance, queueMicrotask, clearTimeout,
+    document: { readyState: 'loading', addEventListener() {} } };
   shell.window = shell;
   shell.globalThis = shell;
   for (const mod of ['../js/document-model.js', '../js/app.js', '../js/app-document.js', '../js/app-chrome.js']) {
@@ -1086,6 +1087,165 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
       app.scheduleCounts = app.scheduleAutoSave = app.toast = inert;
     return app;
   }
+
+  async function checkSaveRequests() {
+    const assert = require('node:assert/strict');
+    const app = engine('Original\n');
+    const writes = [], disk = new Map(), toasts = [];
+    const hold = (kind, path, text, mtime) => new Promise(resolve => writes.push({
+      kind, path, text, mtime,
+      finish(result) {
+        if (result && !result.error) disk.set(result.path || path, text);
+        resolve(result);
+      }
+    }));
+    shell.PF.save = (path, text, mtime) => hold('save', path, text, mtime);
+    shell.PF.saveAs = (name, text, path) => hold('copy', path, text);
+    const take = kind => {
+      const write = writes.shift();
+      assert.equal(write?.kind, kind);
+      return write;
+    };
+    const btnSave = { disabled: false, setAttribute: inert };
+    app.dom = { btnSave, findbar: { classList: { contains: () => true } },
+      welcome: { classList: { add: inert } }, scroller: {} };
+    app.editor.hideFloatingTableTools = inert;
+    app.showLoading = app.hideLoading = app.hideFloatingBar = app.buildOutline =
+      app.refreshRecent = app.renderFilesList = inert;
+    app.updateChrome = () => { btnSave.disabled = !!app._savePromise; };
+    app.toast = message => toasts.push(message);
+    const open = (name, mtime) => app.openDoc({ path: '/docs/' + name, name, mtime, text: 'Original\n' });
+    const edit = text => app.applyEdit(0, text + '\n');
+
+    assert.equal(await open('source.md', 1), true);
+    edit('Shared snapshot');
+    const shared = app.save({ silent: true });
+    eq('same revision shares the active write', app.save() === shared, true);
+    const sharedWrite = take('save');
+    eq('same revision writes once', writes.length, 0);
+    let conflicts = 0;
+    app.showDialog = async () => { conflicts++; return 'cancel'; };
+    sharedWrite.finish({ code: 'external-modified', error: 'conflict' });
+    eq('shared callers receive a real conflict cancellation', await shared, false);
+    eq('explicit save upgrades an active silent conflict to a prompt', conflicts, 1);
+
+    const first = app.save({ silent: true });
+    const firstWrite = take('save');
+    edit('Queued revision');
+    const queued = app.save({ silent: true });
+    edit('Latest queued revision');
+    eq('adjacent queued saves share a separate promise', queued !== first && app.save() === queued, true);
+    eq('queued save waits for the old snapshot', writes.length, 0);
+    const draft = 'Edited while waiting\n';
+    app.editor.isEditing = () => true;
+    app.editor.hasUncommittedChanges = () => true;
+    app.editor.commit = () => {
+      app.editor.isEditing = app.editor.hasUncommittedChanges = () => false;
+      app.applyEdit(0, draft);
+      return true;
+    };
+    firstWrite.finish({ mtime: 2 });
+    eq('first save reports success and writes its own snapshot', await first && disk.get(app.filePath), 'Shared snapshot\n');
+    eq('save button stays disabled through the handoff', btnSave.disabled && app._savePromise === queued, true);
+    const latest = take('save');
+    eq('queued save uses the latest mtime and commits the waiting draft', JSON.stringify([latest.mtime, latest.text]), JSON.stringify([2, draft]));
+    latest.finish({ mtime: 3 });
+    eq('queued save writes the latest revision and reports success', await queued && disk.get(app.filePath), draft);
+    eq('explicit queued save toasts and leaves the document clean', toasts.at(-1), '已保存 source.md');
+    eq('save button recovers after the queue drains', btnSave.disabled || app.dirty, false);
+
+    const originalPath = app.filePath;
+    const original = app.save();
+    const originalWrite = take('save');
+    edit('Content before copy');
+    const beforeCopy = app.save();
+    const copy = app.saveAs();
+    const afterCopy = app.save();
+    const canceledCopy = app.saveAs();
+    eq('ordinary saves and separate Save As requests have distinct promises',
+      new Set([original, beforeCopy, copy, afterCopy, canceledCopy]).size, 5);
+    eq('Save As waits for the preceding writes', writes.length, 0);
+    originalWrite.finish({ error: 'write failed' });
+    eq('failed ordinary save reports failure and releases its successor', await original, false);
+    take('save').finish({ mtime: 4 });
+    eq('queued ordinary save before Save As reports its own success', await beforeCopy, true);
+    const copyWrite = take('copy');
+    eq('Save As uses the original path and latest text', JSON.stringify([copyWrite.path, copyWrite.text]),
+      JSON.stringify([originalPath, 'Content before copy\n']));
+    const copyPath = '/docs/copy.md';
+    copyWrite.finish({ path: copyPath, name: 'copy.md', mtime: 5 });
+    eq('Save As creates the copy and switches paths', await copy && app.filePath === copyPath && disk.get(copyPath), 'Content before copy\n');
+    const redirected = take('save');
+    eq('ordinary save after Save As uses the copy path and mtime', JSON.stringify([redirected.path, redirected.mtime]), JSON.stringify([copyPath, 5]));
+    redirected.finish({ mtime: 6 });
+    eq('ordinary save after Save As reports its own success', await afterCopy, true);
+    const canceledWrite = take('copy');
+    edit('Unsaved after opening the picker');
+    canceledWrite.finish(null);
+    eq('canceling Save As preserves path, mtime and dirty state', !await canceledCopy && app.filePath === copyPath &&
+      app.fileMtime === 6 && app.dirty && writes.length === 0, true);
+
+    const stale = app.save();
+    const staleWrite = take('save');
+    edit('Queued in old document');
+    const staleQueued = app.save();
+    const staleCopy = app.saveAs();
+    assert.equal(await open('next.md', 20), true);
+    edit('New document changes');
+    const current = app.save();
+    const currentWrite = take('save');
+    const state = () => JSON.stringify([app.filePath, app.fileName, app.fileMtime, app._savedRevision, app.dirty]);
+    const currentState = state();
+    staleWrite.finish({ code: 'external-modified', error: 'stale conflict' });
+    eq('switching documents invalidates active and queued save results', (await Promise.all([stale, staleQueued, staleCopy])).join(','), 'false,false,false');
+    eq('stale saves cannot open a picker or conflict prompt', writes.length === 0 && conflicts === 1, true);
+    eq('stale saves preserve the new document and its active save', app._savePromise === current && state(), currentState);
+    currentWrite.finish({ mtime: 21 });
+    eq('the new document saves independently', await current && app.fileMtime === 21 && !app.dirty, true);
+
+    assert.equal(await app.openText('Untitled\n', 'untitled.md'), true);
+    const choosePath = app.saveAs();
+    const chooseWrite = take('copy');
+    edit('After choosing to save');
+    const afterChoice = app.save();
+    chooseWrite.finish(null);
+    eq('canceling the first picker releases the ordinary save', await choosePath, false);
+    const fallback = take('copy');
+    eq('queued ordinary save opens its own picker when the path is still unset', fallback.text, 'After choosing to save\n');
+    fallback.finish({ path: copyPath, name: 'copy.md', mtime: 30 });
+    eq('the fallback picker reports its own success', await afterChoice && app.filePath === copyPath, true);
+
+    const beforeBlockedCopy = app.save();
+    const beforeBlockedWrite = take('save');
+    const blockedCopy = app.saveAs();
+    app.editor.isEditing = app.editor.hasUncommittedChanges = () => true;
+    app.editor.commit = () => false;
+    eq('a failed initial draft commit cannot join the queue', await app.save(), false);
+    beforeBlockedWrite.finish({ mtime: 31 });
+    eq('a failed draft commit at execution blocks the queued picker', await beforeBlockedCopy &&
+      !await blockedCopy && app.dirty && writes.length === 0 && !btnSave.disabled, true);
+    app.editor.isEditing = app.editor.hasUncommittedChanges = () => false;
+
+    app.settings.autoSave = true;
+    const beforeAuto = app.save();
+    const beforeAutoWrite = take('save');
+    const copyBeforeAuto = app.saveAs();
+    edit('Autosave after queue drains');
+    app._autoSavePending = true;
+    app._resumeAutoSave();
+    beforeAutoWrite.finish({ mtime: 32 });
+    eq('pending autosave yields to the queued copy', await beforeAuto && app._autoSavePending, true);
+    const copyBeforeAutoWrite = take('copy');
+    eq('no autosave starts while the picker is pending', writes.length, 0);
+    copyBeforeAutoWrite.finish(null);
+    eq('canceling the copy preserves its own result before autosave', await copyBeforeAuto, false);
+    const autosave = take('save');
+    eq('autosave resumes with the unsaved revision after the queue drains', autosave.text, 'Autosave after queue drains\n');
+    autosave.finish({ mtime: 33 });
+    eq('resumed autosave clears the saved revision', await app._savePromise && !app.dirty, true);
+  }
+  await checkSaveRequests();
+
   function makeFindHost(app, query, replacement = '') {
     return Object.freeze({
       doc: Object.freeze({

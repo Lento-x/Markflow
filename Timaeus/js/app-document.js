@@ -84,6 +84,8 @@
       this.doc.loadLexed(res.li, res.blocks, text);
       this._docId++;
       this._savePromise = null;
+      this._activeSave = null;
+      this._saveQueue.splice(0).forEach(function (request) { request.resolve(false); });
       clearTimeout(this._autoSaveT);
       this._autoSaveT = null;
       this._autoSavePending = false;
@@ -332,7 +334,6 @@
   };
 
   App.prototype.save = function (opts) {
-    if (!this.filePath) return this.saveAs();
     return this._saveDocument(false, !!(opts && opts.silent));
   };
   App.prototype.saveAs = function () {
@@ -340,65 +341,100 @@
   };
   App.prototype._saveDocument = function (saveAs, silent) {
     if (!this.commitActiveEdit()) return Promise.resolve(false);
-    if (this._savePromise) return this._savePromise;
+    var active = this._activeSave, queue = this._saveQueue;
+    if (!saveAs) {
+      // Merge only adjacent ordinary saves so Save As keeps its place in the queue.
+      var tail = queue[queue.length - 1];
+      if (tail && !tail.saveAs) {
+        tail.silent = tail.silent && silent;
+        return tail.promise;
+      }
+      if (!tail && active && !active.saveAs && active.docId === this._docId &&
+          active.path === this.filePath && active.revision === this.doc.revision &&
+          !(this.editor && this.editor.hasUncommittedChanges())) {
+        active.silent = active.silent && silent;
+        return active.promise;
+      }
+    }
+    var request = { docId: this._docId, saveAs: saveAs, silent: silent };
+    request.promise = new Promise(function (resolve) { request.resolve = resolve; });
+    if (active) queue.push(request);
+    else this._startSave(request, false);
+    return request.promise;
+  };
+
+  App.prototype._startSave = function (request, queued) {
     var self = this;
-    var text = this.doc.serialize();
-    var snapshot = {
-      docId: this._docId, path: this.filePath, name: this.fileName,
-      mtime: this.fileMtime, revision: this.doc.revision, text: text
-    };
+    this._activeSave = request;
+    this._savePromise = request.promise;
+    this.updateChrome();
+    request.resolve(this._writeSave(request, queued).finally(function () {
+      if (self._activeSave !== request) return;
+      var next = self._saveQueue.shift();
+      if (next) self._startSave(next, true);
+      else {
+        self._activeSave = null;
+        self._savePromise = null;
+        self.updateChrome();
+        self._resumeAutoSave();
+      }
+    }));
+  };
+
+  App.prototype._writeSave = async function (request, queued) {
+    if (request.docId !== this._docId || (queued && !this.commitActiveEdit())) return false;
+    var self = this;
+    if (!this.filePath) {
+      request.saveAs = true;
+      request.silent = false;
+    }
+    var saveAs = request.saveAs;
+    var snapshot = Object.assign(request, {
+      path: this.filePath, name: this.fileName, mtime: this.fileMtime,
+      revision: this.doc.revision, text: this.doc.serialize()
+    });
     function isCurrent() {
       return self._docId === snapshot.docId && self.filePath === snapshot.path;
     }
-    var pending = (async function () {
-      var r;
-      try {
-        r = saveAs
-          ? await PF.saveAs(snapshot.name, snapshot.text, snapshot.path || undefined)
-          : await PF.save(snapshot.path, snapshot.text, snapshot.mtime, false);
-        if (!isCurrent()) return false;
-        if (!saveAs && r && r.code === 'external-modified') {
-          if (silent) return false;
-          var choice = await self.showDialog({
-            title: '文件已在其他程序中修改',
-            tone: 'danger',
-            icon: 'i-alert',
-            message: '直接保存将会覆盖磁盘上的新版本。',
-            detail: '建议取消并使用“另存为”保留两个版本；也可以明确选择覆盖保存。',
-            buttons: [
-              { id: 'overwrite', label: '覆盖保存', danger: true, splitLeft: true },
-              { id: 'cancel', label: '取消', primary: true, default: true }
-            ]
-          });
-          if (choice !== 'overwrite' || !isCurrent()) return false;
-          r = await PF.save(snapshot.path, snapshot.text, snapshot.mtime, true);
-        }
-      } catch (err) {
-        if (isCurrent() && (!err || err.name !== 'AbortError')) self.toast('保存失败：' + (err && err.message || err), 'error');
-        return false;
-      }
+    var r;
+    try {
+      r = saveAs
+        ? await PF.saveAs(snapshot.name, snapshot.text, snapshot.path || undefined)
+        : await PF.save(snapshot.path, snapshot.text, snapshot.mtime, false);
       if (!isCurrent()) return false;
-      if (r && r.error) { self.toast('保存失败：' + r.error, 'error'); return false; }
-      if (!r) return false;
-      self.filePath = r.path || snapshot.path; self.fileName = r.name || snapshot.name;
-      self.baseUrl = self.computeBaseUrl(self.filePath);
-      self.fileMtime = r.mtime == null ? (saveAs ? null : snapshot.mtime) : r.mtime;
-      self._savedRevision = snapshot.revision;
-      self.syncDirty();
-      self.updateTitle(); self.updateStatus();
-      if (saveAs) self.refreshRecent();
-      if (self.filePath) self.loadFolderForPath(self.filePath);
-      if (!silent) self.toast(self.dirty ? '已保存；此后的修改仍未保存' : '已保存 ' + self.fileName);
-      return true;
-    })().finally(function () {
-      if (self._savePromise !== pending) return;
-      self._savePromise = null;
-      self.updateChrome();
-      self._resumeAutoSave();
-    });
-    this._savePromise = pending;
-    this.updateChrome();
-    return pending;
+      if (!saveAs && r && r.code === 'external-modified') {
+        if (request.silent) return false;
+        var choice = await self.showDialog({
+          title: '文件已在其他程序中修改',
+          tone: 'danger',
+          icon: 'i-alert',
+          message: '直接保存将会覆盖磁盘上的新版本。',
+          detail: '建议取消并使用“另存为”保留两个版本；也可以明确选择覆盖保存。',
+          buttons: [
+            { id: 'overwrite', label: '覆盖保存', danger: true, splitLeft: true },
+            { id: 'cancel', label: '取消', primary: true, default: true }
+          ]
+        });
+        if (choice !== 'overwrite' || !isCurrent()) return false;
+        r = await PF.save(snapshot.path, snapshot.text, snapshot.mtime, true);
+      }
+    } catch (err) {
+      if (isCurrent() && (!err || err.name !== 'AbortError')) self.toast('保存失败：' + (err && err.message || err), 'error');
+      return false;
+    }
+    if (!isCurrent()) return false;
+    if (r && r.error) { self.toast('保存失败：' + r.error, 'error'); return false; }
+    if (!r) return false;
+    self.filePath = r.path || snapshot.path; self.fileName = r.name || snapshot.name;
+    self.baseUrl = self.computeBaseUrl(self.filePath);
+    self.fileMtime = r.mtime == null ? (saveAs ? null : snapshot.mtime) : r.mtime;
+    self._savedRevision = snapshot.revision;
+    self.syncDirty();
+    self.updateTitle(); self.updateStatus();
+    if (saveAs) self.refreshRecent();
+    if (self.filePath) self.loadFolderForPath(self.filePath);
+    if (!request.silent) self.toast(self.dirty ? '已保存；此后的修改仍未保存' : '已保存 ' + self.fileName);
+    return true;
   };
 
   /* ---------------- incremental editing & block operations ---------------- */
@@ -550,11 +586,12 @@
     // The editor can close its session before it finishes committing or canceling.
     queueMicrotask(function () {
       if (docId !== self._docId || !self._autoSavePending) return;
+      if (self._activeSave || self._saveQueue.length) return;
       if (!self.settings.autoSave || !self.filePath || !self.dirty) {
         self._autoSavePending = false;
         return;
       }
-      if (self._savePromise || self._modalResolve || self._transitioning || (self.editor && self.editor.isEditing())) return;
+      if (self._modalResolve || self._transitioning || (self.editor && self.editor.isEditing())) return;
       self._autoSavePending = false;
       self.save({ silent: true });
     });

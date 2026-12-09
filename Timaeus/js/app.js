@@ -37,6 +37,8 @@
     this._recentRequest = 0;
     this._mermaidSeq = 0;
     this._savePromise = null;
+    this._activeSave = null;
+    this._saveQueue = [];
     this._autoSaveT = null;
     this._autoSavePending = false;
     this._transitioning = false;
