@@ -7,7 +7,7 @@ const path = require('node:path');
 const { app } = require('electron');
 
 const SENTINEL = 'TIMAEUS_END_SENTINEL';
-const EDIT_SUFFIX = ' TIMAEUS_END_EDITED';
+const EDIT_SUFFIX = ' TIMAEUS END EDITED';
 const paragraph = 'A paragraph of **prose** with a [link](https://e.com), some `inline code` and a trailing clause that keeps the line a plausible length.';
 const fence = '```';
 // Match bench-large and bench-edit without running either benchmark.
@@ -16,7 +16,7 @@ const unit = ['## Section heading', '', paragraph, '',
   'const total = items.reduce((n, x) => n + x.value, 0);', fence, '',
   '| column a | column b |', '|---|---|', '| value | value |', '',
   '> A quoted note spanning one line.', ''].join('\n');
-const tail = paragraph + ' ' + SENTINEL;
+const tail = paragraph + ' `' + SENTINEL + '`';
 
 function fixturePrefix(unit) {
   return unit.repeat(Math.ceil(20 * 1048576 / unit.length)) + '\n';
@@ -30,6 +30,75 @@ async function openFixture(file) {
   const disk = await window.PF.read(file);
   if (disk?.error || !await a.openDoc(disk)) throw new Error(disk?.error || 'Could not open fixture');
   if (a.serialize() !== disk.text) throw new Error('Fixture did not round-trip after opening');
+}
+
+async function preparePageChange(programmatic) {
+  const a = window.__app;
+  const virt = a.virt;
+  const scroller = a.dom.scroller;
+  const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const name = programmatic ? 'programmatic-page-change' : 'wheel-page-change';
+  virt.setScrollTop(0);
+  await frames();
+  const maxPhysical = scroller.scrollHeight - scroller.clientHeight;
+  const target = maxPhysical - scroller.clientHeight - 16;
+  virt.setScrollTop(target);
+  await frames();
+  const bounds = scroller.getBoundingClientRect();
+  const { first, last } = virt.visibleRange();
+  const idx = a.blocks.findIndex((block, i) => {
+    if (i < first || i > last || block.type !== 'paragraph') return false;
+    const rect = virt.getMountedElement(i)?.getBoundingClientRect();
+    return rect && rect.top > bounds.top + 60 && rect.bottom < bounds.bottom - 60;
+  });
+  if (idx < 0) throw new Error('No visible paragraph for the page-change check');
+  a.editor.enter(idx);
+  const node = virt.getMountedElement(idx);
+  const view = node.querySelector('.mf-view');
+  a.editor.selectText(view, 'paragraph');
+  await frames();
+  // The editor can change measured heights when it opens. Start from the
+  // physical edge only after its layout is stable.
+  virt.setScrollTop(0);
+  virt.setScrollTop(target);
+  virt.render(true, true);
+  await frames();
+  const logicalBefore = virt.getScrollTop();
+  const physicalBefore = scroller.scrollTop;
+  const nodeTop = node.getBoundingClientRect().top;
+  const scrollHeight = scroller.scrollHeight;
+  const selection = getSelection();
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  if (selection.toString() !== 'paragraph' || document.activeElement !== view) {
+    throw new Error('Could not establish the active editor and selection');
+  }
+
+  let wheelDelta = null;
+  if (!programmatic) scroller.addEventListener('wheel', event => { wheelDelta = event.deltaY; }, { once: true });
+  async function finish() {
+    await frames();
+    const logicalDelta = virt.getScrollTop() - logicalBefore;
+    const physicalDelta = scroller.scrollTop - physicalBefore;
+    const visualDelta = nodeTop - node.getBoundingClientRect().top;
+    const sameSelection = selection.anchorNode === anchorNode && selection.focusNode === focusNode &&
+      selection.anchorOffset === anchorOffset && selection.focusOffset === focusOffset &&
+      selection.toString() === 'paragraph';
+    const sameEditor = virt.getMountedElement(idx) === node && a.editor.editing === idx &&
+      node.classList.contains('mf-editing') && document.activeElement === view;
+    const pass = (programmatic ? Math.abs(logicalDelta - 32) <= 1 : wheelDelta > 0 && logicalDelta > 16) &&
+      Math.abs(logicalDelta - visualDelta) <= 2 && logicalDelta < scroller.clientHeight &&
+      physicalDelta < -scroller.clientHeight && scroller.scrollHeight === scrollHeight &&
+      sameSelection && sameEditor;
+    a.commitActiveEdit();
+    return { name, pass, wheelDelta, logicalDelta, physicalDelta, visualDelta, logicalBefore, physicalBefore,
+      target, sameSelection, sameEditor };
+  }
+  if (programmatic) {
+    virt.scrollBy(32);
+    return finish();
+  }
+  window.finishReachabilityWheel = finish;
+  return { x: Math.round(bounds.left + bounds.width / 2), y: Math.round(bounds.top + bounds.height / 2) };
 }
 
 async function checkRenderer({ file, tail, sentinel, editSuffix, zoomFactor }) {
@@ -77,7 +146,8 @@ async function checkRenderer({ file, tail, sentinel, editSuffix, zoomFactor }) {
         idx, mounted, visible, blockRect: block?.toJSON() ?? null, viewport,
         logicalHeight: a.virt.heights.total, contentStyleHeight: a.virt.content.style.height,
         scrollHeight: scroller.scrollHeight, maxScrollTop: scroller.scrollHeight - scroller.clientHeight,
-        scrollTop: scroller.scrollTop, targetTop: a.virt.topOf(idx), devicePixelRatio, zoomFactor
+        scrollTop: scroller.scrollTop, logicalScrollTop: a.virt.getScrollTop(),
+        targetTop: a.virt.topOf(idx), devicePixelRatio, zoomFactor
       };
     }
 
@@ -89,7 +159,12 @@ async function checkRenderer({ file, tail, sentinel, editSuffix, zoomFactor }) {
     scroller.scrollTop = scroller.scrollHeight;
     await frames();
     const bottom = position(lastIdx);
-    report.checks.push({ name: 'scroll-bottom', pass: bottom.visible, ...bottom });
+    report.checks.push({
+      name: 'scroll-bottom',
+      pass: bottom.visible && a.virt.progress() === 1 && Number(bottom.contentStyleHeight.slice(0, -2)) === 8000000 &&
+        Math.abs(bottom.blockRect.bottom - bottom.viewport.bottom) <= 2,
+      ...bottom
+    });
 
     await resetTop();
     a.dom.findInput.value = sentinel;
@@ -114,20 +189,6 @@ async function checkRenderer({ file, tail, sentinel, editSuffix, zoomFactor }) {
       report.checks.push({ name, pass: target.visible, ...target });
     }
 
-    // If any route reached the tail, use it again before exercising save and undo.
-    if (!position(lastIdx).visible && bottom.visible) {
-      scroller.scrollTop = scroller.scrollHeight;
-      await frames();
-    }
-    if (!position(lastIdx).visible && found.visible) {
-      await resetTop();
-      a.openFind(false);
-      const retryDeadline = performance.now() + 30000;
-      while (!a.finder.done && performance.now() < retryDeadline) await frames();
-      await frames();
-      a.closeFind();
-      await frames();
-    }
     const editTarget = position(lastIdx);
     if (!editTarget.visible) {
       report.checks.push({ name: 'edit-save-reopen-undo', pass: false, skipped: 'Final block is outside the viewport', ...editTarget });
@@ -136,8 +197,15 @@ async function checkRenderer({ file, tail, sentinel, editSuffix, zoomFactor }) {
 
     const editedRaw = tail + editSuffix;
     const expected = original.slice(0, -lastRaw.length) + editedRaw;
-    const edited = a.applyEdit(lastIdx, editedRaw) && a.serialize() === expected;
-    report.checks.push({ name: 'edit-serialize', pass: edited, ...editTarget });
+    a.editor.enter(lastIdx);
+    const view = a.virt.getMountedElement(lastIdx).querySelector('.mf-view');
+    a.editor.placeCaret(view, false);
+    const inserted = document.execCommand('insertText', false, editSuffix);
+    const committed = inserted && a.commitActiveEdit();
+    const actual = a.serialize();
+    const edited = committed && actual === expected;
+    report.checks.push({ name: 'edit-serialize', pass: edited, ...editTarget,
+      ...(edited ? {} : { inserted, committed, actualTail: actual?.slice(-editedRaw.length - 4) }) });
     const saved = edited && await a.save();
     report.checks.push({ name: 'save', pass: saved });
   } catch (error) {
@@ -201,11 +269,36 @@ function run(createWindow) {
     );
     const { checks } = report.renderer;
     if (checks.some(check => check.name === 'save' && check.pass)) {
+      const pageChange = '(' + preparePageChange + ')';
+      checks.push(await web.executeJavaScript(pageChange + '(true)'));
+      const wheelPoint = await web.executeJavaScript(pageChange + '(false)');
+      win.focus();
+      web.sendInputEvent({ ...wheelPoint, type: 'mouseWheel', deltaY: -32, deltaX: 0, canScroll: true });
+      await new Promise(resolve => setTimeout(resolve, 250));
+      checks.push(await web.executeJavaScript('window.finishReachabilityWheel()'));
+      const savedScroll = await web.executeJavaScript(`(async () => {
+        const a = window.__app;
+        a.virt.scrollToIndex(a.blocks.length - 1, 'center');
+        a.saveScrollPosition();
+        await new Promise(resolve => setTimeout(resolve, 450));
+        return JSON.parse(localStorage.getItem('markflow.scroll'))[a.filePath];
+      })()`);
       // Reopen in a separate window to preserve the original document's undo history.
       const reopened = await openWindow();
       const diskMatches = fs.readFileSync(file, 'utf8') === prefix + tail + EDIT_SUFFIX;
-      await reopened.webContents.executeJavaScript('(' + openFixture + ')(' + JSON.stringify(file) + ')');
-      checks.push({ name: 'reopen', pass: diskMatches });
+      const restored = await reopened.webContents.executeJavaScript(`(async () => {
+        await (${openFixture})(${JSON.stringify(file)});
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const a = window.__app;
+        const node = a.virt.getMountedElement(a.blocks.length - 1);
+        const viewport = a.dom.scroller.getBoundingClientRect();
+        const block = node?.getBoundingClientRect();
+        return { logicalScrollTop: a.virt.getScrollTop(), maxLogicalScrollTop: a.virt.maxScrollTop(),
+          tailVisible: !!block && block.top < viewport.bottom && block.bottom > viewport.top };
+      })()`);
+      checks.push({ name: 'reopen', pass: diskMatches && restored.tailVisible && savedScroll > 8000000 &&
+        Math.abs(restored.logicalScrollTop - Math.min(savedScroll, restored.maxLogicalScrollTop)) <= 2,
+        savedScroll, ...restored });
       const pass = await web.executeJavaScript(
         '(() => { const a = window.__app; a.undo(); return a.serialize() === (' +
         fixturePrefix + ')(' + JSON.stringify(unit) + ') + ' + JSON.stringify(tail) + '; })()'

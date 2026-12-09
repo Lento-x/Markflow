@@ -139,6 +139,8 @@
   /* ====================================================================== *
    * Virtualizer
    * ====================================================================== */
+  var MAX_PHYSICAL_HEIGHT = 8000000;
+
   function Virtualizer(o) {
     this.scroller = o.scroller;
     this.content = o.content;
@@ -159,6 +161,10 @@
     this.onRender = o.onRender || null;
     this.hasDocSelection = o.hasDocSelection || null;
     this._rendering = false;
+    this._physicalTotal = 0;
+    this._paged = false;
+    this._pageOffset = 0;
+    this._lastPhysScrollTop = 0;
     this._onScroll = this.requestRender.bind(this);
     this.scroller.addEventListener('scroll', this._onScroll, { passive: true });
     this._ro = null;
@@ -177,11 +183,12 @@
   }
 
   Virtualizer.prototype.setDocument = function (li, blocks, resetHeights) {
+    var savedSt = this.getScrollTop();
     this.li = li;
     this.blocks = blocks;
     this.releaseAll();
     this.heights.rebuild(blocks, this.estimate, !!resetHeights);
-    this.applyTotal();
+    this._resetScrollPage(savedSt);
     this.first = 0; this.last = -1;
     this.render(true);
   };
@@ -192,10 +199,11 @@
    * does not twitch while you type.
    */
   Virtualizer.prototype.setBlocks = function (blocks) {
+    var savedSt = this.getScrollTop();
     this.blocks = blocks;
     this.releaseAll();
     this.heights.rebuild(blocks, this.estimate);
-    this.applyTotal();
+    this._resetScrollPage(savedSt);
     this.first = 0;
     this.last = -1;
     this.render(true);
@@ -218,7 +226,8 @@
     // Capture scroll anchor BEFORE mutating heights so a stale estimate on an
     // edited block can never shift anchorIdx down the document and cause a jump.
     var off = this.topOffset();
-    var savedSt = this.scroller.scrollTop;
+    var savedSt = this.getScrollTop();
+    var wasPaged = this._paged;
     var relSt = Math.max(0, savedSt - off);
     var prevAnchorIdx = this.heights.indexAt(relSt);
     var prevAnchorOff = (savedSt - off) - this.heights.prefix(prevAnchorIdx);
@@ -252,6 +261,10 @@
         }
       }
     }
+    if (wasPaged !== (this.heights.total > MAX_PHYSICAL_HEIGHT)) {
+      this.applyTotal();
+      this.setScrollTop(savedSt);
+    }
     this.render(true, true);
     // Re-measure boundary neighbors whose sibling-dependent top margins (e.g.
     // first-block or subordinate heading-after-heading) may have changed.
@@ -267,27 +280,135 @@
         boundaryChanged = true;
       }
     }
-    if (boundaryChanged) {
-      var self2 = this;
-      this.nodes.forEach(function (nel, nIdx) {
-        applyNodeY(nel, self2.heights.prefix(nIdx));
-      });
-      this.applyTotal();
-    }
+    var before = this._pageOffset;
+    if (boundaryChanged) this.applyTotal();
+    var want = savedSt;
     if (editStrictlyAbove) {
       var nextAnchorIdx = Math.max(0, Math.min(this.blocks.length - 1, prevAnchorIdx + delta));
-      var want = Math.max(0, off + this.heights.prefix(nextAnchorIdx) + prevAnchorOff);
-      if (Math.abs(want - this.scroller.scrollTop) > 0.5) this.scroller.scrollTop = want;
-    } else if (Math.abs(savedSt - this.scroller.scrollTop) > 0.5) {
-      var maxSt = Math.max(0, this.scroller.scrollHeight - this.scroller.clientHeight);
-      this.scroller.scrollTop = Math.min(savedSt, maxSt);
+      want = Math.max(0, off + this.heights.prefix(nextAnchorIdx) + prevAnchorOff);
     }
+    if (wasPaged !== this._paged || Math.abs(want - this.getScrollTop()) > 0.5) this.setScrollTop(want);
+    if (boundaryChanged || this._pageOffset !== before) this._positionNodes();
   };
 
   Virtualizer.prototype.count = function () { return this.blocks.length; };
 
   Virtualizer.prototype.applyTotal = function () {
-    this.content.style.height = Math.ceil(this.heights.total) + 'px';
+    var logicalTotal = Math.ceil(this.heights.total);
+    var paged = logicalTotal > MAX_PHYSICAL_HEIGHT;
+    this._physicalTotal = Math.min(logicalTotal, MAX_PHYSICAL_HEIGHT);
+    this.content.style.height = this._physicalTotal + 'px';
+    if (paged === this._paged) return;
+    this._paged = paged;
+    if (!paged) this._pageOffset = 0;
+    // Retained editing/selection nodes can sit far outside the current page.
+    // Clip their overflow so it cannot extend the browser's scroll range.
+    this.content.style.overflow = paged ? 'clip' : '';
+    if (this.scroller.style) this.scroller.style.overflowAnchor = paged ? 'none' : '';
+  };
+
+  Virtualizer.prototype._resetScrollPage = function (savedSt) {
+    var wasPaged = this._paged;
+    this.applyTotal();
+    this._pageOffset = 0;
+    this._lastPhysScrollTop = this.scroller.scrollTop;
+    if (this._paged || wasPaged) this.setScrollTop(savedSt);
+  };
+
+  Virtualizer.prototype.maxScrollTop = function () {
+    return Math.max(0, this.topOffset() + this.heights.total - (this.scroller.clientHeight || 1));
+  };
+
+  Virtualizer.prototype._maxPhysicalScrollTop = function (vh) {
+    return Math.max(0, (this.scroller.scrollHeight || this.topOffset() + this._physicalTotal) - vh);
+  };
+
+  Virtualizer.prototype._setPhysicalScrollTop = function (phys, logical) {
+    var previousPhys = this.scroller.scrollTop;
+    var previousOffset = this._pageOffset;
+    this.scroller.scrollTop = phys;
+    var actualPhys = this.scroller.scrollTop;
+    this._pageOffset = logical - actualPhys;
+    this._lastPhysScrollTop = actualPhys;
+    // A rounded write can change logical position without a native scroll event.
+    if (previousPhys === actualPhys && previousOffset !== this._pageOffset) this.requestRender();
+  };
+
+  Virtualizer.prototype.setScrollTop = function (logicalY) {
+    var maxLogical = this.maxScrollTop();
+    var target = Math.max(0, Math.min(maxLogical, logicalY));
+    if (!this._paged) {
+      this._pageOffset = 0;
+      this.scroller.scrollTop = target;
+      return;
+    }
+    var vh = this.scroller.clientHeight || 1;
+    var maxPhysical = this._maxPhysicalScrollTop(vh);
+    if (maxLogical <= maxPhysical) {
+      this._pageOffset = 0;
+      this.scroller.scrollTop = target;
+      this._lastPhysScrollTop = this.scroller.scrollTop;
+      return;
+    }
+    var candidate = target - this._pageOffset;
+    var keepPage = target > 0 && target < maxLogical && candidate >= vh && candidate <= maxPhysical - vh;
+    this._setPhysicalScrollTop(Math.round(keepPage ? candidate : target / maxLogical * maxPhysical), target);
+  };
+
+  Virtualizer.prototype._logicalScrollTop = function () {
+    var phys = this.scroller.scrollTop;
+    var vh = this.scroller.clientHeight || 1;
+    var maxLogical = this.maxScrollTop();
+    var maxPhysical = this._maxPhysicalScrollTop(vh);
+    if (maxLogical <= maxPhysical) {
+      this._pageOffset = 0;
+      this._lastPhysScrollTop = phys;
+      return phys;
+    }
+    if (phys === this._lastPhysScrollTop) return Math.min(maxLogical, phys + this._pageOffset);
+
+    var logical;
+    if (phys <= 0) logical = 0;
+    else if (phys >= maxPhysical - 1) logical = maxLogical;
+    else if (Math.abs(phys - this._lastPhysScrollTop) >= Math.max(vh * 2, 1600)) {
+      logical = phys / maxPhysical * maxLogical;
+    } else {
+      logical = Math.max(0, Math.min(maxLogical, phys + this._pageOffset));
+      if (logical === 0 || logical === maxLogical) {
+        this._setPhysicalScrollTop(logical === 0 ? 0 : maxPhysical, logical);
+        return logical;
+      }
+      if ((phys < vh && logical > vh * 2) ||
+          (phys > maxPhysical - vh && logical < maxLogical - vh * 2)) {
+        // Move the thumb away from the edge while keeping the same content in view.
+        var center = Math.round(logical / maxLogical * maxPhysical);
+        center = Math.max(vh, Math.min(maxPhysical - vh, center));
+        this._setPhysicalScrollTop(center, logical);
+        return logical;
+      }
+    }
+    this._pageOffset = logical - phys;
+    this._lastPhysScrollTop = phys;
+    return logical;
+  };
+
+  Virtualizer.prototype.getScrollTop = function () {
+    return this._paged ? this._logicalScrollTop() : this.scroller.scrollTop;
+  };
+
+  Virtualizer.prototype.scrollBy = function (deltaY) {
+    var before = this.getScrollTop();
+    if (!this._paged) this.scroller.scrollTop = before + deltaY;
+    else this.setScrollTop(before + deltaY);
+    return this.getScrollTop() !== before;
+  };
+
+  Virtualizer.prototype._positionNodes = function () {
+    var heights = this.heights;
+    var pageOffset = this._pageOffset;
+    this.nodes.forEach(function (el, idx) {
+      applyNodeY(el, heights.prefix(idx) - pageOffset);
+    });
   };
 
   Virtualizer.prototype.releaseAll = function () {
@@ -313,7 +434,7 @@
 
   Virtualizer.prototype.visibleRange = function () {
     var off = this.topOffset();
-    var st = this.scroller.scrollTop - off;
+    var st = this.getScrollTop() - off;
     var vh = this.scroller.clientHeight || 1;
     var first = this.heights.indexAt(Math.max(0, st));
     var last = this.heights.indexAt(Math.max(0, st + vh));
@@ -345,9 +466,11 @@
     if (!n) { this.releaseAll(); this.applyTotal(); this.first = 0; this.last = -1; return; }
 
     var off = this.topOffset();
-    var st = this.scroller.scrollTop;
+    var st = this.getScrollTop();
     var relSt = Math.max(0, st - off);
     var vh = this.scroller.clientHeight || 1;
+    var wasPaged = this._paged;
+    var atBottom = wasPaged && st === this.maxScrollTop();
 
     // Anchor before anything is re-measured, so estimates that turn out wrong
     // above the viewport cannot make the page jump under the reader.
@@ -436,18 +559,17 @@
       }
     }
 
-    // Reposition live nodes whose vertical offset changed.
-    this.nodes.forEach(function (el, idx) {
-      applyNodeY(el, self.heights.prefix(idx));
-    });
-
     this.applyTotal();
 
-    // 4. Re-anchor only when a measurement above the viewport moved the content.
-    if (changed && !skipReanchor) {
-      var want = Math.max(0, off + this.heights.prefix(anchorIdx) + anchorOff);
-      if (Math.abs(want - this.scroller.scrollTop) > 0.5) this.scroller.scrollTop = want;
+    // 4. Re-anchor after measurements and position every node in the same page.
+    if (changed) {
+      var want = st;
+      if (!skipReanchor) {
+        want = atBottom ? this.maxScrollTop() : Math.max(0, off + this.heights.prefix(anchorIdx) + anchorOff);
+      }
+      if (wasPaged !== this._paged || Math.abs(want - st) > 0.5) this.setScrollTop(want);
     }
+    this._positionNodes();
 
     if (this.first !== first || this.last !== last || force) {
       this.first = first; this.last = last;
@@ -467,6 +589,8 @@
   Virtualizer.prototype.invalidate = function (idx) {
     var el = this.nodes.get(idx);
     if (!el) return;
+    var st = this._paged ? this.getScrollTop() : null;
+    var atBottom = st !== null && st === this.maxScrollTop();
     var m = this.measure(el, this.blocks[idx]);
     this.heights.set(idx, m);
     for (var d = 1; d <= 2; d++) {
@@ -475,18 +599,29 @@
         this.heights.set(idx + d, this.measure(nel, this.blocks[idx + d]));
       }
     }
-    this.applyTotal();
-    this.requestRender();
+    this._finishInvalidation(st, atBottom);
   };
 
   /** Invalidate every live node - used when fonts, theme or width change. */
   Virtualizer.prototype.invalidateAll = function () {
     var self = this;
+    var st = this._paged ? this.getScrollTop() : null;
+    var atBottom = st !== null && st === this.maxScrollTop();
     this.nodes.forEach(function (el, idx) {
       self.heights.set(idx, self.measure(el, self.blocks[idx]));
     });
     // Off-screen blocks keep their estimates until they enter the viewport.
+    this._finishInvalidation(st, atBottom);
+  };
+
+  Virtualizer.prototype._finishInvalidation = function (st, atBottom) {
+    var wasPaged = this._paged;
+    if (!wasPaged && this.heights.total > MAX_PHYSICAL_HEIGHT) st = this.scroller.scrollTop;
     this.applyTotal();
+    var target = atBottom ? this.maxScrollTop() : st;
+    if (wasPaged !== this._paged || (wasPaged && (target !== st || st > this.maxScrollTop()))) {
+      this.setScrollTop(target);
+    }
     this.requestRender();
   };
 
@@ -499,7 +634,7 @@
     for (var pass = 0; pass < 4; pass++) {
       var top = off + this.heights.prefix(idx);
       var bh = this.heights.get(idx) || 32;
-      var st = this.scroller.scrollTop;
+      var st = this.getScrollTop();
       var targetY;
       if (align === 'nearest') {
         if (pass === 0 && top >= st + 28 && top + bh <= st + vh - 40 && this.nodes.has(idx)) {
@@ -513,17 +648,18 @@
         targetY = idx === 0 ? 0 : (top - 24);
       }
       targetY = Math.max(0, targetY);
-      if (targetY + vh > off + this.heights.total) {
+      if (!this._paged && targetY + vh > off + this.heights.total) {
         this.content.style.height = Math.ceil(Math.max(this.heights.total, targetY + vh - off)) + 'px';
       }
-      this.scroller.scrollTop = targetY;
+      if (this._paged) this.setScrollTop(targetY);
+      else this.scroller.scrollTop = targetY;
       this.render(true, true);
       if (this.nodes.has(idx)) {
         var realTop = off + this.heights.prefix(idx);
         var realBh = this.heights.get(idx) || 32;
         var desiredY;
         if (align === 'nearest') {
-          var curSt = this.scroller.scrollTop;
+          var curSt = this.getScrollTop();
           if (realTop >= curSt + 16 && realTop + realBh <= curSt + vh - 24) break;
           desiredY = Math.max(0, realTop < curSt + 16 ? (idx === 0 ? 0 : realTop - 28) : (realTop + realBh - vh + 56));
         } else if (align === 'center') {
@@ -531,7 +667,8 @@
         } else {
           desiredY = Math.max(0, idx === 0 ? 0 : (realTop - 24));
         }
-        if (Math.abs(desiredY - this.scroller.scrollTop) <= 2) break;
+        if (this._paged) desiredY = Math.min(desiredY, this.maxScrollTop());
+        if (Math.abs(desiredY - this.getScrollTop()) <= 2) break;
       }
     }
     return this.nodes.get(idx) || null;
@@ -539,9 +676,8 @@
 
   /** Fraction 0..1 of the document scrolled - stable even with estimated heights. */
   Virtualizer.prototype.progress = function () {
-    var t = this.heights.total + this.topOffset();
-    if (!t) return 0;
-    return Math.min(1, Math.max(0, this.scroller.scrollTop / (t - (this.scroller.clientHeight || 1) || 1)));
+    var max = this.maxScrollTop();
+    return max ? Math.min(1, Math.max(0, this.getScrollTop() / max)) : 0;
   };
 
   Virtualizer.prototype.destroy = function () {

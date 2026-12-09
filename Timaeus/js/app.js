@@ -158,6 +158,8 @@
       },
       viewport: {
         getScroller: function () { return d.scroller; },
+        scrollBy: function (deltaY) { return self.virt.scrollBy(deltaY); },
+        getScrollTop: function () { return self.virt.getScrollTop(); },
         getContent: function () { return d.content; },
         getMountedElement: function (idx) { return self.virt.getMountedElement(idx); },
         forEachMounted: function (fn) { self.virt.forEachMounted(fn); },
@@ -211,6 +213,8 @@
       },
       viewport: {
         getScroller: function () { return d.scroller; },
+        scrollBy: function (deltaY) { return self.virt.scrollBy(deltaY); },
+        getScrollTop: function () { return self.virt.getScrollTop(); },
         getVisibleRange: function () { return self.virt.visibleRange(); },
         scrollToIndex: function (idx, align) { return self.virt.scrollToIndex(idx, align); },
         invalidate: function (idx) { self.virt.invalidate(idx); },

@@ -1106,7 +1106,7 @@
   };
 
   Editor.prototype.syncSelectionAfterRender = function (first, last) {
-    var scrollTop = this.viewport.getScroller().scrollTop;
+    var scrollTop = this.viewport.getScrollTop();
     if (this.mouseSelecting && this._dragLastPoint && scrollTop !== this._dragScrollTop) {
       this._dragScrollTop = scrollTop;
       if (this.updateDragSelection(this._dragLastPoint.x, this._dragLastPoint.y)) return;
@@ -1151,9 +1151,7 @@
     this._dragScrollRaf = requestAnimationFrame(function () {
       self._dragScrollRaf = 0;
       if (!self.mouseSelecting || !(self._shiftSelecting || (self._dragOrigin && self._dragOrigin.crossed)) || !self._dragLastPoint) return;
-      var before = scroller.scrollTop;
-      scroller.scrollTop += delta;
-      if (scroller.scrollTop !== before) {
+      if (self.viewport.scrollBy(delta)) {
         self.viewport.render(false);
       }
       self.updateDragScroll();

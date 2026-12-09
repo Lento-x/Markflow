@@ -83,7 +83,7 @@
       self.ui.hideFloatingBar();
 
       self.mouseSelecting = true;
-      self._dragScrollTop = scroller.scrollTop;
+      self._dragScrollTop = self.viewport.getScrollTop();
       self._dragLastPoint = { x: e.clientX, y: e.clientY };
       if (isShiftSelection(e)) {
         self.startShiftSelection(e);
@@ -402,7 +402,7 @@
     var targetCenter = sRect.top + sRect.height * 0.45;
     var delta = (rect.top + rect.height / 2) - targetCenter;
     if (Math.abs(delta) > 18) {
-      scroller.scrollTop += delta;
+      this.viewport.scrollBy(delta);
     }
   };
 

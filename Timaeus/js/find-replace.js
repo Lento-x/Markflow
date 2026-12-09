@@ -924,9 +924,9 @@
     var topSafe = sRect.top + 88;
     var bottomSafe = sRect.bottom - 72;
     if (rect.top < topSafe || rect.bottom > bottomSafe || Math.abs(deltaY) > sRect.height * 0.28) {
-      var nextTop = Math.max(0, scroller.scrollTop + deltaY);
-      if (Math.abs(nextTop - scroller.scrollTop) > 1) {
-        scroller.scrollTop = nextTop;
+      var before = viewport.getScrollTop ? viewport.getScrollTop() : scroller.scrollTop;
+      if (Math.abs(Math.max(0, before + deltaY) - before) > 1 &&
+          (viewport.scrollBy ? viewport.scrollBy(deltaY) : (scroller.scrollTop += deltaY) !== before)) {
         viewport.render(true, true);
         this.paintHighlights();
       }

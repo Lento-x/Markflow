@@ -50,7 +50,7 @@
       if (!self.filePath) return;
       try {
         var map = JSON.parse(localStorage.getItem('markflow.scroll') || '{}') || {};
-        map[self.filePath] = self.dom.scroller.scrollTop;
+        map[self.filePath] = self.virt.getScrollTop();
         var keys = Object.keys(map);
         if (keys.length > 40) delete map[keys[0]];
         localStorage.setItem('markflow.scroll', JSON.stringify(map));
@@ -96,14 +96,14 @@
       if (this.finder) this.finder.onDocumentReset();
       this.editor.lastIndex = -1;
       this._lastOpenMs = performance.now() - t0;
-      this.dom.scroller.scrollTop = 0;
+      this.virt.setScrollTop(0);
       this.virt.setDocument(this.li, this.blocks, true);
       if (this.filePath) {
         try {
           var scrollMap = JSON.parse(localStorage.getItem('markflow.scroll') || '{}') || {};
           var savedY = Number(scrollMap[this.filePath]);
           if (savedY > 0) {
-            this.dom.scroller.scrollTop = savedY;
+            this.virt.setScrollTop(savedY);
             this.virt.render(true);
           }
         } catch (e) {}
@@ -484,10 +484,9 @@
       if (receipt.fullRefresh || receipt.touchesRefs || !this.virt.replaceRange) this.virt.setDocument(this.li, this.blocks);
       else this.virt.replaceRange(this.blocks, idx, count, receipt.inserted);
 
-      if (receipt.fullRefresh && this.dom.scroller) {
-        var scroller = this.dom.scroller;
-        var topOff = this.virt.topOffset ? this.virt.topOffset() : 0;
-        scroller.scrollTop = Math.min(opts.scrollTop, Math.max(0, this.virt.heights.total + topOff - scroller.clientHeight));
+      if (receipt.fullRefresh && opts.scrollTop != null && opts.scrollTop !== this.virt.getScrollTop()) {
+        this.virt.setScrollTop(opts.scrollTop);
+        this.virt.render(true);
       }
       if (this.mode === 'source' && receipt.lineDelta) {
         var self = this, end = idx + receipt.insertedCount;
@@ -558,7 +557,7 @@
 
   App.prototype.applyBatchReplace = function (replaceBlock) {
     if (!this.blocks.length) return 0;
-    var savedScroll = this.dom.scroller ? this.dom.scroller.scrollTop : 0;
+    var savedScroll = this.virt.getScrollTop();
     var receipt = this.doc.applyBatchReplace(replaceBlock, this._prepareModelEdit());
     return this._applyModelReceipt(receipt, { scrollTop: savedScroll }) ? receipt.totalReplaced : 0;
   };

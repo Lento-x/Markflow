@@ -747,6 +747,62 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   mockScroller.scrollTop = mockVirt.heights.total + 48 - 400;
   eq('virtualizer progress reaches 1 at bottom with topOffset', mockVirt.progress(), 1);
 
+  const longContent = { offsetTop: 48, style: {} };
+  let physicalTop = 0;
+  const longScroller = {
+    clientHeight: 400,
+    addEventListener() {},
+    get scrollHeight() { return parseInt(longContent.style.height, 10) + 48 + 248; },
+    get scrollTop() { return physicalTop; },
+    set scrollTop(y) { physicalTop = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, Math.round(y / 2) * 2)); }
+  };
+  const longVirt = new MF.Virtualizer({ scroller: longScroller, content: longContent, estimate: () => 100 });
+  longVirt.requestRender = () => {};
+  longVirt.render = () => {};
+  const longBlocks = Array.from({ length: 250000 }, (_, id) => ({ id }));
+  longVirt.setDocument(null, longBlocks);
+  const maxPhysical = longScroller.scrollHeight - longScroller.clientHeight;
+  const maxLogical = 25000000 + 48 - longScroller.clientHeight;
+  eq('long document caps physical content height', longContent.style.height, '8000000px');
+  eq('long document exposes logical max scroll', longVirt.maxScrollTop(), maxLogical);
+  const middle = maxLogical / 2;
+  longVirt.setScrollTop(middle);
+  eq('long document jumps the physical thumb to the middle', longScroller.scrollTop, maxPhysical / 2);
+  eq('long document reports logical progress at the middle', longVirt.progress(), 0.5);
+  ok('long document scrollBy moves by real pixels', longVirt.scrollBy(21.25));
+  eq('long document keeps exact logical position after browser readback', longVirt.getScrollTop(), middle + 21.25);
+
+  longScroller.scrollTop = maxPhysical;
+  eq('native bottom reaches logical bottom', longVirt.getScrollTop(), maxLogical);
+  eq('logical bottom includes final block in visible range', longVirt.visibleRange().last, longBlocks.length - 1);
+  eq('logical bottom progress is 1', longVirt.progress(), 1);
+  ok('scrollBy reports no movement beyond logical bottom', !longVirt.scrollBy(100));
+  longScroller.scrollTop = maxPhysical / 4;
+  eq('large native movement remaps scrollbar proportionally', longVirt.getScrollTop(), longScroller.scrollTop / maxPhysical * maxLogical);
+  longScroller.scrollTop = 0;
+  eq('native top clears the page offset', longVirt.getScrollTop(), 0);
+
+  longVirt.setScrollTop(maxPhysical - 410);
+  const blockIdx = longVirt.visibleRange().first + 1;
+  const block = { style: {} };
+  const adjacent = { style: {} };
+  longVirt.nodes.set(blockIdx, block);
+  longVirt.nodes.set(blockIdx + 1, adjacent);
+  longVirt._positionNodes();
+  const beforeShift = parseFloat(block._lastY) - longScroller.scrollTop;
+  longScroller.scrollTop += 30;
+  eq('small native delta preserves logical pixels across a page change', longVirt.getScrollTop(), maxPhysical - 380);
+  ok('native page change moves thumb away from the edge', longScroller.scrollTop < maxPhysical - 400);
+  longVirt._positionNodes();
+  eq('repositioned block moves only by native delta', parseFloat(block._lastY) - longScroller.scrollTop, beforeShift - 30);
+  eq('adjacent blocks preserve their physical spacing', parseFloat(adjacent._lastY) - parseFloat(block._lastY), 100);
+  longVirt.nodes.clear();
+  longVirt.setBlocks(longBlocks);
+  eq('rebuilding long blocks preserves logical scroll position', longVirt.getScrollTop(), maxPhysical - 380);
+  longVirt.setDocument(null, longBlocks.slice(0, 20), true);
+  eq('returning to a regular document resets the page offset', longVirt._pageOffset, 0);
+  eq('regular content keeps its full CSS height', longContent.style.height, '2000px');
+
   /* ============ 7j. Connected multi-paragraph blockquote serialization & round-trip ============ */
   const makeQuoteP = (text, markerText) => {
     const marker = markerText != null ? {
@@ -1082,7 +1138,12 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     app.blocks = source ? MF.expandBlankBlocks(app.li, lexed.blocks) : [app._makeEmptyParagraph(0)];
     app.rebuildIdIndex();
     app.editor = { isEditing: () => false, hasUncommittedChanges: () => false, hasDocSelection: () => false, clearDocSelection: inert };
-    app.virt = { replaceRange: inert, setDocument: inert };
+    let scrollTop = 0;
+    app.virt = {
+      replaceRange: inert, setDocument: inert, render: inert,
+      getScrollTop: () => scrollTop,
+      setScrollTop: y => { scrollTop = y; }
+    };
     app.updateChrome = app.updateTitle = app.updateStatus = app.scheduleOutline =
       app.scheduleCounts = app.scheduleAutoSave = app.toast = inert;
     return app;
