@@ -1072,6 +1072,24 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
       app.scheduleCounts = app.scheduleAutoSave = app.toast = inert;
     return app;
   }
+  function makeFindHost(app, query, replacement = '') {
+    return Object.freeze({
+      doc: Object.freeze({
+        getDocId: () => app._docId,
+        getRevision: () => app.doc.revision,
+        getBlocks: () => app.doc.blocks,
+        getBlock: idx => app.doc.getBlock(idx),
+        getBlockText: block => MF.blockText(app.doc.li, block),
+        getBlockCharLen: block => MF.blockCharLen(app.doc.li, block),
+        indexOfId: id => app.doc.indexOfId(id),
+        applyEdit: (idx, raw) => app.applyEdit(idx, raw),
+        applyBatchReplace: replaceBlock => app.applyBatchReplace(replaceBlock)
+      }),
+      ui: Object.freeze({ dom: Object.freeze({
+        findInput: { value: query }, replaceInput: { value: replacement }
+      }) })
+    });
+  }
   const state = app => JSON.stringify(app.blocks.map(b => [b.id, b.type, MF.blockText(app.li, b),
     !!b.empty, !!b.hadNl, !!b.ephemeral]));
   const partition = app => JSON.stringify(app.blocks.map(b => [b.type, MF.blockText(app.li, b),
@@ -1151,10 +1169,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   {
     const a = engine('find\n\nsecond find\n\nthird find');
     const before = state(a);
-    a.dom.findInput = { value: 'find' };
-    a.dom.replaceInput = { value: F };
-    const finder = new MF.FindReplace(a);
-    finder.runFind = inert;
+    const finder = new MF.FindReplace(makeFindHost(a, 'find', F));
     eq('replace all still visits later matches when an opener consumes their blocks', finder.replaceAll(), 3);
     const after = state(a), revision = a._revision;
     eq('structural batch matches full lex', partition(a), partition(engine(a.serialize())));
@@ -1174,13 +1189,48 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   {
     const a = engine('<x>\nbody\n\nold\n\n<x>\n# heading\n- list\n$$\nbody\n\n' +
       'continuation\n\n'.repeat(12) + '$$\nend');
-    a.dom.findInput = { value: '<x>' };
-    a.dom.replaceInput = { value: 'plain' };
-    const finder = new MF.FindReplace(a);
-    finder.runFind = inert;
+    const finder = new MF.FindReplace(makeFindHost(a, '<x>', 'plain'));
     eq('batch changes both HTML blocks before reparsing', finder.replaceAll(), 2);
     eq('batch exposes math opener inside old HTML and finds its distant close', partition(a), partition(engine(a.serialize())));
     ok('batch restores original HTML and replays normalized math', a.undo() && a.redo() && indexesMatch(a));
+  }
+  {
+    const original = 'needle and needle\n\nunchanged\n\nneedle again\n';
+    const a = engine(original);
+    const host = makeFindHost(a, 'needle', 'changed');
+    const finder = new MF.FindReplace(host);
+    finder.toggleCase();
+    finder.toggleWord();
+    finder.toggleRegex();
+    eq('narrow find host replaces every match across blocks', finder.replaceAll(), 3);
+    eq('narrow find host commits the expected text', a.serialize(), original.replaceAll('needle', 'changed'));
+    ok('replace all undoes in exactly one document transaction',
+      a.undoStack.length === 1 && a.undo() && a.serialize() === original && !a.undoStack.length);
+    const fields = ['matches', 'matchPos', 'findCase', 'findWord', 'findRegex', '_findDone', '_findToken'];
+    ok('find state stays on the finder and leaves the App and host untouched',
+      finder.caseSensitive && finder.wholeWord && finder.useRegex && finder.done &&
+      fields.every(field => !(field in a) && !(field in host)));
+  }
+  {
+    const a = engine('needle old\n\n'.repeat(2600));
+    const finder = new MF.FindReplace(makeFindHost(a, 'needle'));
+    finder.runFind('needle');
+    const oldMatches = finder.matches, partialCount = oldMatches.length;
+    ok('large find has queued slices after publishing its first results',
+      a.doc.blocks.length > 2500 && !finder.done && partialCount > 0 && partialCount < 2600);
+    const nextText = 'needle new\n';
+    const next = MF.lex(nextText);
+    a.doc.loadLexed(next.li, next.blocks, nextText);
+    a._docId++;
+    finder.onDocumentReset();
+    ok('document reset clears the pending find',
+      finder.done && finder.matches.length === 0 && finder.matchPos === -1);
+    finder.runFind('needle');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    eq('queued old find slices stop scanning', oldMatches.length, partialCount);
+    ok('queued old find slices leave the new document results intact',
+      finder.done && finder.matchPos === 0 && finder.matches.length === 1 &&
+      finder.matches[0].snapshot.block === a.doc.getBlock(0) && finder.matches[0].snapshot.raw === nextText);
   }
   {
     const a = engine('paragraph\n\n'.repeat(16000) + 'end');

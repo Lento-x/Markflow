@@ -382,7 +382,7 @@ async function runSmoke() {
   rec('failed block switch keeps the focused draft and autosave resumes when editing ends',
     failedSwitch.retained && failedSwitch.committed && failedSwitch.resumed, failedSwitch);
 
-  const findOccurrences = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),parts=["needle needle"];for(var i=0;i<80;i++)parts.push("段落 "+i);parts.push("needle");await a.openText(parts.join(nl+nl)+nl,"find.md",null);a.openFind();a.dom.findInput.value="needle";a.runFind("needle");await new Promise(r=>setTimeout(r,80));var count=a.matches.length,keptFocus=document.activeElement===a.dom.findInput,activeAtSearch=document.activeElement&&(document.activeElement.id||document.activeElement.className||document.activeElement.tagName);a.matchPos=2;a.gotoMatch();var lastIndex=a.matches[2].idx,rendered=a.virt.nodes.has(lastIndex);var tgt=a.finder.activeTarget;var rect=tgt&&tgt.range?tgt.range.getBoundingClientRect():null;var sRect=a.dom.scroller.getBoundingClientRect();var inView=!!rect&&rect.top>=sRect.top&&rect.bottom<=sRect.bottom;var highlighted=!!(window.CSS&&CSS.highlights&&CSS.highlights.has("mf-find-active"));a.closeFind();return {count:count,keptFocus:keptFocus,rendered:rendered,inView:inView,highlighted:highlighted,scrollTop:Math.round(a.dom.scroller.scrollTop),active:activeAtSearch};})()');
+  const findOccurrences = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),parts=["needle needle"];for(var i=0;i<80;i++)parts.push("段落 "+i);parts.push("needle");await a.openText(parts.join(nl+nl)+nl,"find.md",null);a.openFind();a.dom.findInput.value="needle";a.runFind("needle");await new Promise(r=>setTimeout(r,80));var count=a.finder.matches.length,keptFocus=document.activeElement===a.dom.findInput,activeAtSearch=document.activeElement&&(document.activeElement.id||document.activeElement.className||document.activeElement.tagName);a.finder.matchPos=2;a.gotoMatch();var lastIndex=a.finder.matches[2].idx,rendered=!!a.virt.getMountedElement(lastIndex);var tgt=a.finder.activeTarget;var rect=tgt&&tgt.range?tgt.range.getBoundingClientRect():null;var sRect=a.dom.scroller.getBoundingClientRect();var inView=!!rect&&rect.top>=sRect.top&&rect.bottom<=sRect.bottom;var highlighted=!!(window.CSS&&CSS.highlights&&CSS.highlights.has("mf-find-active"));a.closeFind();return {count:count,keptFocus:keptFocus,rendered:rendered,inView:inView,highlighted:highlighted,scrollTop:Math.round(a.dom.scroller.scrollTop),active:activeAtSearch};})()');
   rec('find counts every occurrence, keeps input focus and scrolls to distant matches', findOccurrences.count === 3 && findOccurrences.keptFocus && findOccurrences.rendered && findOccurrences.inView && findOccurrences.highlighted && findOccurrences.scrollTop > 500, findOccurrences);
 
   /* ---- Real keyboard & IME find-input focus + code/prose jump + replace E2E ---- */
@@ -397,15 +397,15 @@ async function runSmoke() {
   win.webContents.sendInputEvent({ type: 'char', keyCode: 'c' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'c' });
   await wait(260);
-  const continuousTyping = await run('(function(){var a=window.__app;return {value:a.dom.findInput.value,focused:document.activeElement===a.dom.findInput,matches:a.matches.length,hasHighlight:!!(window.CSS&&CSS.highlights&&CSS.highlights.has("mf-find-active"))};})()');
+  const continuousTyping = await run('(function(){var a=window.__app;return {value:a.dom.findInput.value,focused:document.activeElement===a.dom.findInput,matches:a.finder.matches.length,hasHighlight:!!(window.CSS&&CSS.highlights&&CSS.highlights.has("mf-find-active"))};})()');
   rec('continuous typing in find input keeps focus after live search results display', continuousTyping.value === 'sc' && continuousTyping.focused && continuousTyping.matches >= 3 && continuousTyping.hasHighlight, continuousTyping);
 
   // Chinese IME composition guard: mid-composition input must not steal focus or prematurely search
-  const imeFind = await run('(async()=>{var a=window.__app,inp=a.dom.findInput;inp.focus();inp.value="";inp.dispatchEvent(new Event("input",{bubbles:true}));await new Promise(r=>setTimeout(r,150));var runsBefore=a.finder._token;inp.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));inp.value="s";inp.dispatchEvent(new Event("input",{bubbles:true}));await new Promise(r=>setTimeout(r,180));var duringMid=a.finder._token===runsBefore&&a.finder.composing===true;inp.value="shu";inp.dispatchEvent(new Event("input",{bubbles:true}));await new Promise(r=>setTimeout(r,180));var stillMid=a.finder._token===runsBefore&&document.activeElement===inp;inp.value="数据";inp.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true,data:"数据"}));await new Promise(r=>setTimeout(r,60));var afterCommit={val:inp.value,focused:document.activeElement===inp,matches:a.matches.length,scrollTop:Math.round(a.dom.scroller.scrollTop)};return {duringMid,stillMid,afterCommit};})()');
+  const imeFind = await run('(async()=>{var a=window.__app,inp=a.dom.findInput;inp.focus();inp.value="";inp.dispatchEvent(new Event("input",{bubbles:true}));await new Promise(r=>setTimeout(r,150));var runsBefore=a.finder._token;inp.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));inp.value="s";inp.dispatchEvent(new Event("input",{bubbles:true}));await new Promise(r=>setTimeout(r,180));var duringMid=a.finder._token===runsBefore&&a.finder.composing===true;inp.value="shu";inp.dispatchEvent(new Event("input",{bubbles:true}));await new Promise(r=>setTimeout(r,180));var stillMid=a.finder._token===runsBefore&&document.activeElement===inp;inp.value="数据";inp.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true,data:"数据"}));await new Promise(r=>setTimeout(r,60));var afterCommit={val:inp.value,focused:document.activeElement===inp,matches:a.finder.matches.length,scrollTop:Math.round(a.dom.scroller.scrollTop)};return {duringMid,stillMid,afterCommit};})()');
   rec('CJK IME composition does not interrupt input or fire mid-pinyin searches', imeFind.duringMid && imeFind.stillMid && imeFind.afterCommit.val === '数据' && imeFind.afterCommit.focused && imeFind.afterCommit.matches >= 1 && imeFind.afterCommit.scrollTop > 200, imeFind);
 
   // Clicking Next jumps accurately across distant prose, tall code blocks (line 4 -> line 38), and link-bearing tail
-  const resJump = await run('(async()=>{var a=window.__app,sRect=a.dom.scroller.getBoundingClientRect();a.dom.scroller.scrollTop=0;a.virt.render(true,true);a.dom.findInput.value="res";a.runFind("res");await new Promise(r=>setTimeout(r,60));var nextBtn=a.dom.findNext;var steps=[];var total=a.matches.length;for(var k=0;k<total;k++){var t=a.finder.activeTarget;var rect=t&&t.range?t.range.getBoundingClientRect():(t&&t.element?t.element.getBoundingClientRect():null);steps.push({pos:a.matchPos,idx:a.matches[a.matchPos].idx,scrollTop:Math.round(a.dom.scroller.scrollTop),inView:!!rect&&rect.top>=sRect.top-4&&rect.bottom<=sRect.bottom+4,focused:document.activeElement===a.dom.findInput});if(k+1<total){nextBtn.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true}));nextBtn.click();await new Promise(r=>setTimeout(r,30));}}var jumpedDown=steps.some(s=>s.scrollTop>1500);var codeMoves=steps.filter(s=>a.blocks[s.idx]&&a.blocks[s.idx].type==="code");var codeScrolledDiff=codeMoves.length>=2&&Math.abs(codeMoves[1].scrollTop-codeMoves[0].scrollTop)>200;var allInView=steps.every(s=>s.inView);var allFocused=steps.every(s=>s.focused);return {total,jumpedDown,codeMovesCount:codeMoves.length,codeScrolledDiff,allInView,allFocused,sample:steps};})()');
+  const resJump = await run('(async()=>{var a=window.__app,sRect=a.dom.scroller.getBoundingClientRect();a.dom.scroller.scrollTop=0;a.virt.render(true,true);a.dom.findInput.value="res";a.runFind("res");await new Promise(r=>setTimeout(r,60));var nextBtn=a.dom.findNext;var steps=[];var total=a.finder.matches.length;for(var k=0;k<total;k++){var t=a.finder.activeTarget;var rect=t&&t.range?t.range.getBoundingClientRect():(t&&t.element?t.element.getBoundingClientRect():null);steps.push({pos:a.finder.matchPos,idx:a.finder.matches[a.finder.matchPos].idx,scrollTop:Math.round(a.dom.scroller.scrollTop),inView:!!rect&&rect.top>=sRect.top-4&&rect.bottom<=sRect.bottom+4,focused:document.activeElement===a.dom.findInput});if(k+1<total){nextBtn.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true}));nextBtn.click();await new Promise(r=>setTimeout(r,30));}}var jumpedDown=steps.some(s=>s.scrollTop>1500);var codeMoves=steps.filter(s=>a.blocks[s.idx]&&a.blocks[s.idx].type==="code");var codeScrolledDiff=codeMoves.length>=2&&Math.abs(codeMoves[1].scrollTop-codeMoves[0].scrollTop)>200;var allInView=steps.every(s=>s.inView);var allFocused=steps.every(s=>s.focused);return {total,jumpedDown,codeMovesCount:codeMoves.length,codeScrolledDiff,allInView,allFocused,sample:steps};})()');
   rec('clicking Next jumps accurately across distant prose, tall code blocks and links while keeping focus', resJump.total >= 6 && resJump.jumpedDown && resJump.codeScrolledDiff && resJump.allInView && resJump.allFocused, resJump);
 
   // Tab from find input jumps directly to replace input when replace bar is open, Shift+Tab returns to find input
@@ -414,7 +414,7 @@ async function runSmoke() {
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
   await wait(40);
-  const tabToReplace = await run('({ activeId: document.activeElement && document.activeElement.id, matches: window.__app.matches.length })');
+  const tabToReplace = await run('({ activeId: document.activeElement && document.activeElement.id, matches: window.__app.finder.matches.length })');
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab', modifiers: ['shift'] });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab', modifiers: ['shift'] });
   await wait(40);
@@ -937,14 +937,14 @@ async function runSmoke() {
   const replaceCheck = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);await a.openText("苹果 香蕉"+nl+nl+"再来一个苹果"+nl,"rep.md",null);document.getElementById("btn-replace").click();var rowOpen=!a.dom.replaceRow.classList.contains("hidden");a.dom.findInput.value="苹果";a.dom.replaceInput.value="橙子";a.runFind("苹果");var n=a.replaceAll();var afterRep=a.serialize();a.closeFind();a.undo();var afterUndo=a.serialize();return {rowOpen,n,afterRep,afterUndo};})()');
   rec('find & replace opens from toolbar, replaces all matches and undoes atomically', replaceCheck.rowOpen && replaceCheck.n === 2 && replaceCheck.afterRep.indexOf('橙子') >= 0 && replaceCheck.afterRep.indexOf('苹果') < 0 && replaceCheck.afterUndo.indexOf('苹果') >= 0, replaceCheck);
 
-  const replaceOneFlow = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);await a.openText("res and result and res"+nl,"rep-one.md",null);a.openFind(true);a.toggleFindWord();a.dom.findInput.value="res";a.dom.replaceInput.value="result";a.runFind("res");var wordMatches=a.matches.length;a.replaceOne();await new Promise(r=>setTimeout(r,260));var afterFirst=a.serialize().trim();var remainingAfterFirst=a.matches.length;a.replaceOne();var afterSecond=a.serialize().trim();var remainingAfterSecond=a.matches.length;a.toggleFindWord();a.closeFind();return {wordMatches,afterFirst,remainingAfterFirst,afterSecond,remainingAfterSecond};})()');
+  const replaceOneFlow = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);await a.openText("res and result and res"+nl,"rep-one.md",null);a.openFind(true);a.toggleFindWord();a.dom.findInput.value="res";a.dom.replaceInput.value="result";a.runFind("res");var wordMatches=a.finder.matches.length;a.replaceOne();await new Promise(r=>setTimeout(r,260));var afterFirst=a.serialize().trim();var remainingAfterFirst=a.finder.matches.length;a.replaceOne();var afterSecond=a.serialize().trim();var remainingAfterSecond=a.finder.matches.length;a.toggleFindWord();a.closeFind();return {wordMatches,afterFirst,remainingAfterFirst,afterSecond,remainingAfterSecond};})()');
   rec('whole-word single replace advances past replacement without looping', replaceOneFlow.wordMatches === 2 && replaceOneFlow.afterFirst === 'result and result and res' && replaceOneFlow.remainingAfterFirst === 1 && replaceOneFlow.afterSecond === 'result and result and result' && replaceOneFlow.remainingAfterSecond === 0, replaceOneFlow);
 
   await run('(async()=>{var a=window.__app;await a.openDemo();a.openFind(true);a.dom.findInput.value="支持";a.dom.replaceInput.value="全面支持";a.runFind("支持");})()');
   await wait(200); await shot('25-find-replace');
   await run('window.__app.closeFind()');
 
-  const regexReplace = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);await a.openText("v1.0 和 v2.0"+nl,"regex.md",null);a.openFind(true);if(!a.findRegex)a.toggleFindRegex();a.dom.findInput.value="v(\\\\d+)\\\\.0";a.dom.replaceInput.value="版本$1";a.runFind(a.dom.findInput.value);var cnt=a.matches.length;var n=a.replaceAll();var out=a.serialize();a.toggleFindRegex();a.closeFind();return {cnt,n,out};})()');
+  const regexReplace = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);await a.openText("v1.0 和 v2.0"+nl,"regex.md",null);a.openFind(true);if(!a.finder.useRegex)a.toggleFindRegex();a.dom.findInput.value="v(\\\\d+)\\\\.0";a.dom.replaceInput.value="版本$1";a.runFind(a.dom.findInput.value);var cnt=a.finder.matches.length;var n=a.replaceAll();var out=a.serialize();a.toggleFindRegex();a.closeFind();return {cnt,n,out};})()');
   rec('regex find & replace supports capture groups', regexReplace.cnt === 2 && regexReplace.n === 2 && regexReplace.out.trim() === '版本1 和 版本2', regexReplace);
 
   const freshReplace = await run('(' + (async () => {
@@ -1089,6 +1089,64 @@ async function runSmoke() {
   }).toString() + ')()');
   rec('single replace respects literal, case, whole-word, capture, split and immediate IME input',
     Object.values(replaceModes).every(Boolean), replaceModes);
+
+  const switchedFind = await run('(' + (async () => {
+    const a = window.__app, finder = a.finder;
+    const query = 'switch-needle';
+    await a.openText((query + ' old\n\n').repeat(2600), 'find-old.md', null);
+    a.openFind();
+    a.dom.findInput.value = query;
+    a.runFind(query);
+    const oldDocId = a._docId, oldBlocks = a.doc.blocks;
+    const oldMatches = finder.matches, partialCount = oldMatches.length;
+    const pending = oldBlocks.length > 2500 && !finder.done && partialCount > 0 && partialCount < 2600;
+
+    const nextText = query + ' new\n';
+    await a.openText(nextText, 'find-new.md', null);
+    const reset = a._docId !== oldDocId && a.doc.blocks !== oldBlocks &&
+      finder.done && finder.matches.length === 0 && finder.matchPos === -1 &&
+      !CSS.highlights.has('mf-find-active') && !CSS.highlights.has('mf-find-match');
+    a.openFind();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const newResults = finder.done && finder.matchPos === 0 && finder.matches.length === 1 &&
+      finder.matches[0].snapshot.block === a.doc.getBlock(0) && finder.matches[0].snapshot.raw === nextText;
+    const oldScanStopped = oldMatches.length === partialCount;
+    const mirrors = ['matches', 'matchPos', 'findCase', 'findWord', 'findRegex', '_findDone', '_findToken']
+      .filter(field => field in a);
+    a.closeFind();
+    return { pending, reset, newResults, oldScanStopped, mirrors };
+  }).toString() + ')()');
+  rec('switching documents discards pending find slices and keeps search state on the finder',
+    switchedFind.pending && switchedFind.reset && switchedFind.newResults &&
+    switchedFind.oldScanStopped && !switchedFind.mirrors.length, switchedFind);
+
+  const findHighlightsAndUndo = await run('(' + (async () => {
+    const a = window.__app;
+    const original = '**stage-needle** here\n\nuntouched\n\nSecond stage-needle\n';
+    a.setMode('live');
+    await a.openText(original, 'find-modes.md', null);
+    a.openFind(true);
+    a.dom.findInput.value = 'stage-needle';
+    a.dom.replaceInput.value = 'changed';
+    a.runFind(a.dom.findInput.value);
+    function highlightedWithin(selector) {
+      const highlight = CSS.highlights.get('mf-find-active');
+      const range = highlight && [...highlight][0];
+      return !!range && range.toString() === 'stage-needle' &&
+        !!range.startContainer.parentElement.closest(selector) && range.getClientRects().length > 0;
+    }
+    const live = highlightedWithin('.mf-view');
+    a.setMode('source');
+    const source = highlightedWithin('.mf-source');
+    const count = a.replaceAll();
+    const replaced = count === 2 && a.serialize() === original.replaceAll('stage-needle', 'changed');
+    const undone = a.undoStack.length === 1 && a.undo() && a.serialize() === original && !a.undoStack.length;
+    a.closeFind();
+    a.setMode('live');
+    return { live, source, replaced, undone };
+  }).toString() + ')()');
+  rec('active find highlight survives switching to source and replace all undoes in one step',
+    Object.values(findHighlightsAndUndo).every(Boolean), findHighlightsAndUndo);
 
   const modalPromptCheck = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);await a.openText("点击这里"+nl,"modal-link.md",null);var view=a.dom.content.querySelector(".mf-view");a.editor.selectText(view,"点击这里");var p=a.action("link");await new Promise(r=>setTimeout(r,20));var modalOpen=!document.getElementById("modal").classList.contains("hidden")&&!document.getElementById("modal-input").classList.contains("hidden");var inp=document.getElementById("modal-input");inp.value="https://markflow.dev";document.querySelector("#modal-actions [data-choice=ok]").click();await p;await new Promise(r=>setTimeout(r,20));var raw=a.serialize();return {modalOpen,raw,ok:modalOpen&&raw.indexOf("[点击这里](https://markflow.dev)")>=0};})()');
   rec('custom inline modal prompt works in Electron without window.prompt', modalPromptCheck.ok, modalPromptCheck);

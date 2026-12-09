@@ -35,7 +35,6 @@
     this._countsToken = 0;
     this._folderRequest = 0;
     this._recentRequest = 0;
-    this._findToken = 0;
     this._mermaidSeq = 0;
     this._savePromise = null;
     this._autoSaveT = null;
@@ -44,11 +43,6 @@
     this._modalResolve = null;
     this.mode = 'live';
     this.settings = Object.assign({}, DEFAULTS);
-    this.matches = [];
-    this.matchPos = -1;
-    this.findCase = false;
-    this.findWord = false;
-    this.findRegex = false;
     this.finder = null;
     this._nativePrompt = global.prompt;
     this.outline = [];
@@ -134,7 +128,54 @@
       overscanTop: 8, overscanBottom: 12
     });
     this.editor = new MF.Editor(this);
-    this.finder = new MF.FindReplace(this);
+    this.finder = new MF.FindReplace({
+      doc: {
+        getDocId: function () { return self._docId; },
+        getRevision: function () { return self.doc.revision; },
+        getBlocks: function () { return self.doc.blocks; },
+        getBlock: function (idx) { return self.doc.getBlock(idx); },
+        getBlockText: function (blockOrIdx) {
+          var block = typeof blockOrIdx === 'number' ? self.doc.getBlock(blockOrIdx) : blockOrIdx;
+          return MF.blockText(self.doc.li, block);
+        },
+        getBlockCharLen: function (block) { return MF.blockCharLen(self.doc.li, block); },
+        indexOfId: function (id) { return self.doc.indexOfId(id); },
+        applyEdit: function (idx, newRaw) { return self.applyEdit(idx, newRaw); },
+        applyBatchReplace: function (replaceBlock) { return self.applyBatchReplace(replaceBlock); }
+      },
+      viewport: {
+        getScroller: function () { return d.scroller; },
+        getVisibleRange: function () { return self.virt.visibleRange(); },
+        scrollToIndex: function (idx, align) { return self.virt.scrollToIndex(idx, align); },
+        invalidate: function (idx) { self.virt.invalidate(idx); },
+        render: function (force, skipReanchor) { self.virt.render(force, skipReanchor); },
+        forEachMounted: function (fn) { self.virt.forEachMounted(fn); }
+      },
+      editor: {
+        isEditing: function () { return self.editor.isEditing(); },
+        getEditingIndex: function () { return self.editor.isEditing() ? self.editor.editing : -1; },
+        commit: function () { return self.editor.commit(false); },
+        setLastIndex: function (idx) { self.editor.lastIndex = idx; },
+        focusActive: function () {
+          var el = self.virt.getMountedElement(self.editor.editing);
+          var target = el && (el.querySelector('.mf-code-area') || el.querySelector('.mf-math-area') ||
+            el.querySelector('.mf-src') || el.querySelector('.mf-view'));
+          if (target) target.focus({ preventScroll: true });
+        }
+      },
+      ui: {
+        dom: {
+          findbar: d.findbar, findInput: d.findInput, replaceRow: d.replaceRow, replaceInput: d.replaceInput,
+          findCount: d.findCount, findPrev: d.findPrev, findNext: d.findNext, btnFindCase: d.btnFindCase,
+          btnFindWord: d.btnFindWord, btnFindRegex: d.btnFindRegex, btnFindExpand: d.btnFindExpand,
+          btnReplace: d.btnReplace, btnReplaceOne: d.btnReplaceOne, btnReplaceAll: d.btnReplaceAll
+        },
+        getMode: function () { return self.mode; },
+        prepareOpen: function () { self.closeMenus(); self.closeSettings(); },
+        updateChrome: function () { self.updateChrome(); },
+        toast: function (msg, type) { self.toast(msg, type); }
+      }
+    });
 
     this.bindDialog(); this.bindHelp(); this.bindToolbar(); this.bindMenus(); this.bindContextMenu();
     this.bindKeys(); this.bindDrop(); this.bindFind(); this.bindSidebar(); this.bindZoom();

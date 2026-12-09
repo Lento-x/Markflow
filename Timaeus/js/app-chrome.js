@@ -651,9 +651,7 @@
   App.prototype.findNext = function () { if (this.finder) this.finder.findNext(); };
   App.prototype.findPrev = function () { if (this.finder) this.finder.findPrev(); };
   App.prototype.gotoMatch = function () {
-    if (!this.finder) return;
-    if (this.matchPos !== this.finder.matchPos) this.finder.matchPos = this.matchPos;
-    this.finder.gotoMatch();
+    if (this.finder) this.finder.gotoMatch();
   };
   App.prototype.replaceOne = function () { return this.finder ? this.finder.replaceOne() : false; };
   App.prototype.replaceAll = function () { return this.finder ? this.finder.replaceAll() : 0; };

@@ -92,7 +92,6 @@
       this.dirty = false;
       this._savedRevision = 0;
       if (this.finder) this.finder.onDocumentReset();
-      else { this.matches = []; this.matchPos = -1; }
       this.editor.lastIndex = -1;
       this._lastOpenMs = performance.now() - t0;
       this.dom.scroller.scrollTop = 0;

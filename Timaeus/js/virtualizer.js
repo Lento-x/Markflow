@@ -320,6 +320,14 @@
     return { first: first, last: last };
   };
 
+  Virtualizer.prototype.getMountedElement = function (idx) {
+    return this.nodes.get(idx) || null;
+  };
+
+  Virtualizer.prototype.forEachMounted = function (fn) {
+    this.nodes.forEach(fn);
+  };
+
   Virtualizer.prototype.render = function (force, skipReanchor) {
     this._rendering = true;
     try {

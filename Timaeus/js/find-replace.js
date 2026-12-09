@@ -21,14 +21,14 @@
   var SYNC_BLOCK_LIMIT = 2500;
   var CHUNK_BLOCKS = 2000;
 
-  function isSameDocument(app, docId, blocks) {
-    return app._docId === docId && app.blocks === blocks;
+  function isSameDocument(doc, docId, blocks) {
+    return doc.getDocId() === docId && doc.getBlocks() === blocks;
   }
 
-  function matchBlockIndex(app, match) {
+  function matchBlockIndex(doc, match) {
     if (match.blockId == null) return -1;
-    var idx = app.indexOfId(match.blockId);
-    var block = app.blocks[idx];
+    var idx = doc.indexOfId(match.blockId);
+    var block = doc.getBlock(idx);
     return block && block.id === match.blockId ? idx : -1;
   }
 
@@ -427,8 +427,12 @@
   /* ====================================================================== *
    * FindReplace Controller
    * ====================================================================== */
-  function FindReplace(app) {
-    this.app = app;
+  function FindReplace(host) {
+    this.doc = host.doc;
+    this.viewport = host.viewport;
+    this.editor = host.editor;
+    this.ui = host.ui || {};
+    this.dom = this.ui.dom || {};
     this.matches = [];
     this.byBlock = new Map();
     this.matchPos = -1;
@@ -451,7 +455,7 @@
 
   FindReplace.prototype.bind = function () {
     var self = this;
-    var d = this.app.dom;
+    var d = this.dom;
     var bar = d.findbar;
     var inp = d.findInput;
     var rep = d.replaceInput;
@@ -530,27 +534,18 @@
   };
 
   FindReplace.prototype.isOpen = function () {
-    return !!(this.app.dom.findbar && !this.app.dom.findbar.classList.contains('hidden'));
+    return !!(this.dom.findbar && !this.dom.findbar.classList.contains('hidden'));
   };
 
   FindReplace.prototype.isReplaceOpen = function () {
-    return !!(this.app.dom.replaceRow && !this.app.dom.replaceRow.classList.contains('hidden'));
-  };
-
-  FindReplace.prototype._syncAppState = function () {
-    var app = this.app;
-    app.matches = this.matches;
-    app.matchPos = this.matchPos;
-    app.findCase = this.caseSensitive;
-    app.findWord = this.wholeWord;
-    app.findRegex = this.useRegex;
-    app._findDone = this.done;
+    return !!(this.dom.replaceRow && !this.dom.replaceRow.classList.contains('hidden'));
   };
 
   FindReplace.prototype.scheduleFind = function (delay) {
     var self = this;
     clearTimeout(this._debounceT);
-    var q = this.app.dom.findInput.value;
+    if (!this.dom.findInput) return;
+    var q = this.dom.findInput.value;
     if (!delay) {
       this._debounceT = null;
       this.runFind(q, { jump: true });
@@ -558,7 +553,7 @@
     }
     this._debounceT = setTimeout(function () {
       self._debounceT = null;
-      if (!self.composing) self.runFind(self.app.dom.findInput.value, { jump: true });
+      if (!self.composing) self.runFind(self.dom.findInput.value, { jump: true });
     }, delay);
   };
 
@@ -568,8 +563,8 @@
     var self = this;
     clearTimeout(this._editRefindT);
     this._editRefindT = setTimeout(function () {
-      if (!self.isOpen() || self.composing) return;
-      self.runFind(self.app.dom.findInput.value, { jump: false });
+      if (!self.isOpen() || !self.dom.findInput || self.composing) return;
+      self.runFind(self.dom.findInput.value, { jump: false });
     }, 180);
   };
 
@@ -583,16 +578,16 @@
     this.matches = [];
     this.byBlock = new Map();
     this.matchPos = -1;
+    this.done = true;
     this.activeTarget = null;
     this.clearHighlights();
-    this._syncAppState();
   };
 
   FindReplace.prototype.open = function (withReplace) {
-    var app = this.app, d = app.dom;
-    if (app.editor && app.editor.isEditing() && !app.editor.commit(false)) return;
-    app.closeMenus();
-    d.settings.classList.add('hidden');
+    var d = this.dom, editor = this.editor;
+    if (!d.findbar || !d.findInput) return;
+    if (editor && editor.isEditing() && !editor.commit()) return;
+    if (this.ui.prepareOpen) this.ui.prepareOpen();
     d.findbar.classList.remove('hidden');
     if (withReplace) this.setReplaceRowVisible(true);
     else this.syncReplaceToggle();
@@ -610,8 +605,8 @@
       }
     }
 
-    app.updateChrome();
-    if (withReplace && d.findInput.value) {
+    if (this.ui.updateChrome) this.ui.updateChrome();
+    if (withReplace && d.replaceInput && d.findInput.value) {
       d.replaceInput.focus();
       d.replaceInput.select();
     } else {
@@ -629,14 +624,14 @@
   };
 
   FindReplace.prototype.setReplaceRowVisible = function (visible) {
-    var d = this.app.dom;
+    var d = this.dom;
     if (!d.replaceRow) return;
     d.replaceRow.classList.toggle('hidden', !visible);
     this.syncReplaceToggle();
   };
 
   FindReplace.prototype.syncReplaceToggle = function () {
-    var d = this.app.dom;
+    var d = this.dom;
     var expanded = this.isReplaceOpen();
     if (d.btnFindExpand) {
       d.btnFindExpand.classList.toggle('active', expanded);
@@ -653,47 +648,44 @@
   FindReplace.prototype.toggleReplaceRow = function () {
     var next = !this.isReplaceOpen();
     this.setReplaceRowVisible(next);
-    if (next && this.app.dom.replaceInput) {
-      this.app.dom.replaceInput.focus();
-      this.app.dom.replaceInput.select();
+    if (next && this.dom.replaceInput) {
+      this.dom.replaceInput.focus();
+      this.dom.replaceInput.select();
     }
   };
 
   FindReplace.prototype.toggleCase = function () {
     this.caseSensitive = !this.caseSensitive;
-    var btn = this.app.dom.btnFindCase;
+    var btn = this.dom.btnFindCase;
     if (btn) {
       btn.classList.toggle('active', this.caseSensitive);
       btn.setAttribute('aria-pressed', this.caseSensitive ? 'true' : 'false');
     }
-    this._syncAppState();
-    if (this.app.dom.findInput.value) this.runFind(this.app.dom.findInput.value, { jump: true });
+    if (this.dom.findInput && this.dom.findInput.value) this.runFind(this.dom.findInput.value, { jump: true });
   };
 
   FindReplace.prototype.toggleWord = function () {
     this.wholeWord = !this.wholeWord;
-    var btn = this.app.dom.btnFindWord;
+    var btn = this.dom.btnFindWord;
     if (btn) {
       btn.classList.toggle('active', this.wholeWord);
       btn.setAttribute('aria-pressed', this.wholeWord ? 'true' : 'false');
     }
-    this._syncAppState();
-    if (this.app.dom.findInput.value) this.runFind(this.app.dom.findInput.value, { jump: true });
+    if (this.dom.findInput && this.dom.findInput.value) this.runFind(this.dom.findInput.value, { jump: true });
   };
 
   FindReplace.prototype.toggleRegex = function () {
     this.useRegex = !this.useRegex;
-    var btn = this.app.dom.btnFindRegex;
+    var btn = this.dom.btnFindRegex;
     if (btn) {
       btn.classList.toggle('active', this.useRegex);
       btn.setAttribute('aria-pressed', this.useRegex ? 'true' : 'false');
     }
-    this._syncAppState();
-    if (this.app.dom.findInput.value) this.runFind(this.app.dom.findInput.value, { jump: true });
+    if (this.dom.findInput && this.dom.findInput.value) this.runFind(this.dom.findInput.value, { jump: true });
   };
 
   FindReplace.prototype.close = function () {
-    var app = this.app, d = app.dom;
+    var d = this.dom;
     clearTimeout(this._debounceT);
     clearTimeout(this._editRefindT);
     this._debounceT = null;
@@ -701,39 +693,37 @@
     this._highlightCache = new WeakMap();
     this._token++;
     this.composing = false;
-    d.findbar.classList.add('hidden');
-    d.findbar.classList.remove('no-results');
+    if (d.findbar) {
+      d.findbar.classList.add('hidden');
+      d.findbar.classList.remove('no-results');
+    }
     this.matches = [];
     this.byBlock = new Map();
     this.matchPos = -1;
+    this.done = true;
     this.activeTarget = null;
     this.clearHighlights();
-    this._syncAppState();
     this.syncReplaceToggle();
-    app.updateChrome();
+    if (this.ui.updateChrome) this.ui.updateChrome();
 
-    var el = app.editor ? app.virt.nodes.get(app.editor.editing) : null;
-    var target = el && (el.querySelector('.mf-code-area') || el.querySelector('.mf-math-area') || el.querySelector('.mf-src') || el.querySelector('.mf-view'));
-    if (target) target.focus({ preventScroll: true });
+    if (this.editor) this.editor.focusActive();
   };
 
   FindReplace.prototype.updateUI = function (done) {
-    var d = this.app.dom;
-    var q = d.findInput.value;
+    var d = this.dom;
+    var q = d.findInput ? d.findInput.value : '';
     var count = this.matches.length;
     var invalid = !!(this.matcher && this.matcher.error);
     this.done = done;
-    this._syncAppState();
 
-    if (invalid) {
+    if (d.findCount && invalid) {
       d.findCount.textContent = '正则无效';
-      d.findbar.classList.add('no-results');
-    } else {
+    } else if (d.findCount) {
       d.findCount.textContent = count
         ? ((this.matchPos >= 0 ? this.matchPos + 1 : 0) + ' / ' + count + (done ? '' : '…'))
         : (q ? (done ? '无结果' : '查找中…') : '0 / 0');
-      d.findbar.classList.toggle('no-results', !!q && done && !count);
     }
+    if (d.findbar) d.findbar.classList.toggle('no-results', invalid || (!!q && done && !count));
 
     var noNav = !count || invalid;
     if (d.findPrev) d.findPrev.disabled = noNav;
@@ -745,7 +735,7 @@
   FindReplace.prototype.runFind = function (q, opts) {
     opts = opts || {};
     var self = this;
-    var app = this.app;
+    var doc = this.doc, viewport = this.viewport;
     var token = ++this._token;
     clearTimeout(this._debounceT);
     clearTimeout(this._editRefindT);
@@ -758,12 +748,12 @@
       regex: this.useRegex
     };
     var matcher = compileMatcher(query, options);
-    var blocks = app.blocks;
-    var docId = app._docId, revision = app._revision;
+    var blocks = doc.getBlocks();
+    var docId = doc.getDocId(), revision = doc.getRevision();
     var jump = opts.jump !== false;
     var anchor = opts.anchor || null;
-    if (!anchor && jump && app.virt && blocks.length) {
-      anchor = { idx: app.virt.visibleRange().first, offset: 0 };
+    if (!anchor && jump && viewport && blocks.length) {
+      anchor = { idx: viewport.getVisibleRange().first, offset: 0 };
     }
     this._search = { docId: docId, revision: revision, blocks: blocks, query: query,
       options: options, matcher: matcher, anchor: anchor };
@@ -779,19 +769,18 @@
       return;
     }
 
-    var li = app.li;
     var matches = this.matches;
     var byBlock = this.byBlock;
 
     function isCurrent() {
-      return token === self._token && isSameDocument(app, docId, blocks) && app._revision === revision;
+      return token === self._token && isSameDocument(doc, docId, blocks) && doc.getRevision() === revision;
     }
 
     function scanRange(start, end) {
       for (var i = start; i < end; i++) {
         var b = blocks[i];
         if (!b || b.type === 'blank' || b.empty) continue;
-        var rawSrc = MF.blockText(li, b);
+        var rawSrc = doc.getBlockText(b);
         var found = findInText(rawSrc, matcher);
         if (!found.length) continue;
         var snapshot = Object.freeze({ block: b, raw: rawSrc });
@@ -818,7 +807,7 @@
       if (matches.length) {
         var resolvedAnchor = anchor;
         if (resolvedAnchor && resolvedAnchor.blockId != null) {
-          var bIdx = app.indexOfId(resolvedAnchor.blockId);
+          var bIdx = doc.indexOfId(resolvedAnchor.blockId);
           var offset = resolvedAnchor.offset || 0;
           resolvedAnchor = bIdx >= 0 ? { idx: bIdx, offset: offset } : { idx: 0, offset: 0 };
         }
@@ -843,7 +832,7 @@
     this.updateUI(false);
     var idx = 0;
     function step() {
-      if (!isCurrent() || app.dom.findInput.value !== query) return;
+      if (!isCurrent() || (self.dom.findInput && self.dom.findInput.value !== query)) return;
       var end = Math.min(blocks.length, idx + CHUNK_BLOCKS);
       scanRange(idx, end);
       idx = end;
@@ -871,35 +860,36 @@
   };
 
   FindReplace.prototype.gotoMatch = function () {
-    var app = this.app;
+    var doc = this.doc, viewport = this.viewport, editor = this.editor;
     var match = this.matches[this.matchPos];
     if (!match) return;
     var idx = match.idx;
 
     // Commit edits in another block without letting reportEdit overwrite our navigation
-    if (app.editor && app.editor.isEditing() && app.editor.editing !== idx) {
+    if (editor && editor.isEditing() && editor.getEditingIndex() !== idx) {
       this._suppressEditRefind = true;
-      try { app.editor.commit(false); } finally { this._suppressEditRefind = false; }
+      try { editor.commit(); } finally { this._suppressEditRefind = false; }
       if (match.blockId != null) {
-        var mapped = app.indexOfId(match.blockId);
+        var mapped = doc.indexOfId(match.blockId);
         if (mapped >= 0) idx = match.idx = mapped;
       }
     }
-    if (app.editor) app.editor.lastIndex = idx;
+    if (editor) editor.setLastIndex(idx);
 
     this.updateUI(this.done);
 
     // 1. Convergent scroll to mount & measure target block reliably
-    var el = app.virt.scrollToIndex(idx, 'center');
+    if (!viewport) return;
+    var el = viewport.scrollToIndex(idx, 'center');
 
     // 2. Auto-expand collapsed frontmatter <details> if active match lives inside it
-    var block = app.blocks[idx];
-    if (el && block && block.type === 'frontmatter' && app.mode !== 'source') {
+    var block = doc.getBlock(idx);
+    if (el && block && block.type === 'frontmatter' && (!this.ui.getMode || this.ui.getMode() !== 'source')) {
       var details = el.querySelector('details.mf-frontmatter');
       if (details && !details.open) {
         details.open = true;
-        app.virt.invalidate(idx);
-        app.virt.scrollToIndex(idx, 'center');
+        viewport.invalidate(idx);
+        viewport.scrollToIndex(idx, 'center');
       }
     }
 
@@ -913,8 +903,8 @@
   };
 
   FindReplace.prototype.scrollTargetIntoView = function (target) {
-    var app = this.app;
-    var scroller = app.dom.scroller;
+    var viewport = this.viewport;
+    var scroller = viewport && viewport.getScroller();
     if (!scroller || !target) return;
     var rect = null;
     if (target.range) {
@@ -937,7 +927,7 @@
       var nextTop = Math.max(0, scroller.scrollTop + deltaY);
       if (Math.abs(nextTop - scroller.scrollTop) > 1) {
         scroller.scrollTop = nextTop;
-        app.virt.render(true, true);
+        viewport.render(true, true);
         this.paintHighlights();
       }
     }
@@ -970,12 +960,12 @@
   };
 
   FindReplace.prototype.paintHighlights = function () {
-    if (!this.isOpen() || !this.matches.length || !this.matcher || this.matcher.empty || this.matcher.error) {
+    if (!this.viewport || !this.isOpen() || !this.matches.length || !this.matcher || this.matcher.empty || this.matcher.error) {
       this.clearHighlights();
       this.activeTarget = null;
       return;
     }
-    var app = this.app;
+    var doc = this.doc, viewport = this.viewport, editor = this.editor;
     var activeMatch = this.matchPos >= 0 ? this.matches[this.matchPos] : null;
     var passiveRanges = [];
     var activeRange = null;
@@ -983,14 +973,14 @@
     var activeTarget = null;
 
     var self = this;
-    var editingIdx = app.editor && app.editor.isEditing() ? app.editor.editing : -1;
-    var cacheToken = this._token, cacheRev = app._revision, cacheMode = app.mode;
-    app.virt.nodes.forEach(function (el, idx) {
+    var editingIdx = editor ? editor.getEditingIndex() : -1;
+    var cacheToken = this._token, cacheRev = doc.getRevision(), cacheMode = this.ui.getMode ? this.ui.getMode() : 'live';
+    viewport.forEachMounted(function (el, idx) {
       var blockMatches = self.byBlock.get(idx);
       if (!blockMatches || !blockMatches.length) return;
-      var block = app.blocks[idx];
+      var block = doc.getBlock(idx);
       if (!block) return;
-      var rawSrc = MF.blockText(app.li, block);
+      var rawSrc = doc.getBlockText(block);
       var resolved = null;
       var canCache = idx !== editingIdx;
       if (canCache) {
@@ -1060,20 +1050,20 @@
   };
 
   FindReplace.prototype.replaceOne = function () {
-    var app = this.app, d = app.dom;
-    if (this.composing) return false;
-    var docId = app._docId, blocks = app.blocks;
-    if (app.editor && app.editor.isEditing()) {
+    var doc = this.doc, d = this.dom, editor = this.editor;
+    if (this.composing || !d.findInput) return false;
+    var docId = doc.getDocId(), blocks = doc.getBlocks();
+    if (editor && editor.isEditing()) {
       this._suppressEditRefind = true;
       var okCommit;
-      try { okCommit = app.editor.commit(false); } finally { this._suppressEditRefind = false; }
+      try { okCommit = editor.commit(); } finally { this._suppressEditRefind = false; }
       if (!okCommit) return false;
     }
 
     var q = d.findInput.value;
     var search = this._search;
-    if (!isSameDocument(app, docId, blocks) ||
-        (search && !isSameDocument(app, search.docId, search.blocks))) {
+    if (!isSameDocument(doc, docId, blocks) ||
+        (search && !isSameDocument(doc, search.docId, search.blocks))) {
       this.runFind(q, { jump: false, sync: true });
       return false;
     }
@@ -1081,18 +1071,18 @@
       search.options.wholeWord === this.wholeWord && search.options.regex === this.useRegex &&
       search.matcher === this.matcher;
     var selected = sameQuery ? this.matches[this.matchPos] : null;
-    var refresh = !sameQuery || search.revision !== app._revision || this._debounceT || !this.done;
+    var refresh = !sameQuery || search.revision !== doc.getRevision() || this._debounceT || !this.done;
     var refreshAnchor = sameQuery ? search.anchor : null;
     var mappedOffset = -1;
     if (selected) {
-      var selectedIdx = matchBlockIndex(app, selected);
-      var currentBlock = app.blocks[selectedIdx];
+      var selectedIdx = matchBlockIndex(doc, selected);
+      var currentBlock = doc.getBlock(selectedIdx);
       var snapshot = selected.snapshot;
       if (currentBlock && snapshot && snapshot.block.id === selected.blockId) {
         refreshAnchor = { blockId: selected.blockId, offset: 0 };
         var start = selected.offset, end = start + selected.length;
         if (start >= 0 && selected.length > 0 && snapshot.raw.slice(start, end) === selected.text) {
-          var currentRaw = MF.blockText(app.li, currentBlock);
+          var currentRaw = doc.getBlockText(currentBlock);
           refreshAnchor.offset = start;
           if (currentRaw === snapshot.raw) {
             mappedOffset = start;
@@ -1125,14 +1115,14 @@
     if (selected && (match.blockId !== selected.blockId || match.offset !== mappedOffset ||
         match.length !== selected.length || match.text !== selected.text)) return false;
 
-    var idx = matchBlockIndex(app, match);
+    var idx = matchBlockIndex(doc, match);
     if (idx < 0) {
       this.runFind(q, { jump: false, sync: true });
       return false;
     }
 
-    var b = app.blocks[idx];
-    var oldRaw = MF.blockText(app.li, b);
+    var b = doc.getBlock(idx);
+    var oldRaw = doc.getBlockText(b);
     var matcher = this.matcher;
     var exact = new RegExp(matcher.source, (matcher.caseSensitive ? '' : 'i') + 'y');
     exact.lastIndex = match.offset;
@@ -1148,28 +1138,28 @@
 
     this._suppressEditRefind = true;
     try {
-      app.applyEdit(idx, newRaw);
+      doc.applyEdit(idx, newRaw);
     } finally {
       this._suppressEditRefind = false;
     }
 
     // Relexing can split the replacement across blocks. Advance past the inserted text.
     var offset = match.offset + replacement.length;
-    idx = matchBlockIndex(app, match);
-    while (idx >= 0 && idx + 1 < app.blocks.length) {
-      var length = MF.blockCharLen(app.li, app.blocks[idx]);
+    idx = matchBlockIndex(doc, match);
+    while (idx >= 0 && idx + 1 < doc.getBlocks().length) {
+      var length = doc.getBlockCharLen(doc.getBlock(idx));
       if (offset < length) break;
       offset -= length;
       idx++;
     }
-    var anchor = idx >= 0 ? { blockId: app.blocks[idx].id, offset: offset } : null;
+    var anchor = idx >= 0 ? { blockId: doc.getBlock(idx).id, offset: offset } : null;
     this.runFind(q, { jump: true, anchor: anchor });
     return true;
   };
 
   FindReplace.prototype.replaceAll = function () {
-    var app = this.app, d = app.dom;
-    var q = d.findInput.value;
+    var doc = this.doc, d = this.dom, editor = this.editor;
+    var q = d.findInput && d.findInput.value;
     if (!q) return 0;
 
     var matcher = compileMatcher(q, {
@@ -1180,15 +1170,15 @@
     this.matcher = matcher;
     if (matcher.error) {
       this.updateUI(true);
-      app.toast('正则表达式无效：' + matcher.error, 'error');
+      if (this.ui.toast) this.ui.toast('正则表达式无效：' + matcher.error, 'error');
       return 0;
     }
     if (matcher.empty) return 0;
 
-    if (app.editor && app.editor.isEditing()) {
+    if (editor && editor.isEditing()) {
       this._suppressEditRefind = true;
       var okCommit;
-      try { okCommit = app.editor.commit(false); } finally { this._suppressEditRefind = false; }
+      try { okCommit = editor.commit(); } finally { this._suppressEditRefind = false; }
       if (!okCommit) return 0;
     }
 
@@ -1196,7 +1186,7 @@
     var totalReplaced = 0;
     this._suppressEditRefind = true;
     try {
-      totalReplaced = app.applyBatchReplace(function (raw) {
+      totalReplaced = doc.applyBatchReplace(function (raw) {
         return replaceAllInText(raw, rep, matcher);
       });
     } finally {
@@ -1204,12 +1194,12 @@
     }
 
     if (!totalReplaced) {
-      app.toast('未找到可替换的内容');
+      if (this.ui.toast) this.ui.toast('未找到可替换的内容');
       return 0;
     }
 
     this.runFind(q, { jump: false });
-    app.toast('已全部替换 ' + totalReplaced + ' 处');
+    if (this.ui.toast) this.ui.toast('已全部替换 ' + totalReplaced + ' 处');
     return totalReplaced;
   };
 
