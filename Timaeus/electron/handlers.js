@@ -16,6 +16,7 @@ let windowManager = null;
 let katexCssPromise = null;
 const destinationWrites = new Map();
 const renameRetryCodes = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const renameRetryDelays = process.platform === 'win32' ? [15, 30, 60, 120] : [];
 
 const MD_FILTERS = [
   { name: 'Markdown 文档', extensions: ['md', 'markdown', 'mdown', 'mkd', 'mkdn', 'mdx', 'txt'] },
@@ -46,14 +47,13 @@ async function readDoc(p) {
 }
 
 async function renameDestination(tmp, destination) {
-  const delays = process.platform === 'win32' ? [15, 30, 60, 120] : [];
   for (let attempt = 0; ; attempt++) {
     try {
       await fsp.rename(tmp, destination);
       return;
     } catch (err) {
-      if (attempt === delays.length || !renameRetryCodes.has(err.code)) throw err;
-      await delay(delays[attempt]);
+      if (attempt === renameRetryDelays.length || !renameRetryCodes.has(err.code)) throw err;
+      await delay(renameRetryDelays[attempt]);
     }
   }
 }
@@ -140,6 +140,72 @@ function addRecent(p) {
   return a;
 }
 
+function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
+
+function isSettingsObject(value) {
+  if (!value || typeof value !== 'object') return false;
+  const prototype = Object.getPrototypeOf(value);
+  return (prototype === Object.prototype || prototype === null) && Object.keys(value).length > 0;
+}
+
+function loadPersistedSettings() {
+  try {
+    const settings = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+    return isSettingsObject(settings) ? settings : null;
+  } catch (_) { return null; }
+}
+
+function savePersistedSettings(settings) {
+  if (!isSettingsObject(settings)) return false;
+  let tmp;
+  try {
+    const destination = settingsFile();
+    const dir = path.dirname(destination);
+    fs.mkdirSync(dir, { recursive: true });
+    tmp = path.join(dir, '.settings-tmp-' + randomUUID());
+    fs.writeFileSync(tmp, JSON.stringify(settings), { encoding: 'utf8', flag: 'wx', flush: true });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.renameSync(tmp, destination);
+        return true;
+      } catch (err) {
+        if (attempt === renameRetryDelays.length || !renameRetryCodes.has(err.code)) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, renameRetryDelays[attempt]);
+      }
+    }
+  } catch (_) {
+    if (tmp) { try { fs.unlinkSync(tmp); } catch (_) {} }
+    return false;
+  }
+}
+
+function registerSettingsHandlers() {
+  if (typeof ipcMain.on !== 'function') return;
+  ipcMain.on('settings:getSync', event => { event.returnValue = loadPersistedSettings(); });
+  ipcMain.on('settings:saveSync', (event, data, seed, changedKeys) => {
+    if (!isSettingsObject(data)) { event.returnValue = false; return; }
+    // Synchronous IPC serializes the read, merge and atomic write in the main process.
+    const current = loadPersistedSettings();
+    if (seed === true && current) {
+      event.returnValue = true;
+      return;
+    }
+    const updates = current && Array.isArray(changedKeys)
+      ? Object.fromEntries(Object.entries(data).filter(([key]) => changedKeys.includes(key)))
+      : data;
+    const settings = { ...current, ...updates };
+    const saved = savePersistedSettings(settings);
+    event.returnValue = saved;
+    if (!saved) return;
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (w.isDestroyed()) continue;
+      const contents = w.webContents;
+      if (contents === event.sender || contents.isDestroyed() || contents.isCrashed()) continue;
+      try { contents.send('settings:updated', settings); } catch (_) {}
+    }
+  });
+}
+
 function win() { return BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null; }
 function senderWin(e) {
   const w = e && e.sender ? BrowserWindow.fromWebContents(e.sender) : null;
@@ -206,6 +272,7 @@ function registerHandlers(options) {
   onRecentChange = options && options.onRecentChange;
   trackRecent = !options || options.trackRecent !== false;
   windowManager = (options && options.windowManager) || null;
+  registerSettingsHandlers();
   const handle = (ch, fn) => ipcMain.handle(ch, async (e, arg) => {
     try { return await fn(arg, e); }
     catch (err) { return { error: String(err && err.message || err) }; }
@@ -280,8 +347,9 @@ function registerHandlers(options) {
     const source = e.sender && BrowserWindow.fromWebContents(e.sender);
     return windowManager && source ? windowManager.setWindowFile(source, info) : false;
   });
-  handle('win:themeBg', async (color) => {
-    if (windowManager && windowManager.setThemeBg) return windowManager.setThemeBg(color);
+  handle('win:themeBg', async (color, e) => {
+    const source = e.sender && BrowserWindow.fromWebContents(e.sender);
+    if (source && windowManager && windowManager.setThemeBg) return windowManager.setThemeBg(color, source);
     return false;
   });
   handle('win:focusFile', async (filePath, e) => {
@@ -330,7 +398,8 @@ function registerHandlers(options) {
   handle('app:dirty', async (_arg, e) => { const w = senderWin(e); if (!w) return false; try { return await w.webContents.executeJavaScript('!!(window.__app && window.__app.dirty)'); } catch (_) { return false; } });
   handle('typora:raw', async () => {
     const live = path.join(process.env.APPDATA || '', 'Typora', 'themes');
-    const base = fs.existsSync(live) ? live : path.join(__dirname, '..', 'assets', 'typora-themes');
+    const base = process.argv.includes('--smoke') || !fs.existsSync(live)
+      ? path.join(__dirname, '..', 'assets', 'typora-themes') : live;
     const files = {};
     (function walk(dir, rel) {
       let ents = [];

@@ -2,6 +2,25 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+// Keep the native background visible until the first renderer theme is ready.
+let revealPage = () => {};
+function hidePageUntilThemed() {
+  const root = document.documentElement;
+  if (!root) return false;
+  root.style.opacity = '0';
+  const fallback = setTimeout(() => revealPage(), 4000);
+  revealPage = () => {
+    clearTimeout(fallback);
+    root.style.removeProperty('opacity');
+    revealPage = () => {};
+  };
+  return true;
+}
+if (!hidePageUntilThemed()) {
+  const observer = new MutationObserver(() => { if (hidePageUntilThemed()) observer.disconnect(); });
+  observer.observe(document, { childList: true });
+}
+
 contextBridge.exposeInMainWorld('markflow', {
   isElectron: true,
   open: (defaultPath, opts) => ipcRenderer.invoke('doc:open', opts ? Object.assign({ defaultPath }, opts) : defaultPath),
@@ -16,7 +35,14 @@ contextBridge.exposeInMainWorld('markflow', {
   clearRecent: () => ipcRenderer.invoke('recent:clear'),
   setTitle: (t) => ipcRenderer.invoke('win:title', t),
   setWindowFile: (info) => ipcRenderer.invoke('win:setFile', info),
-  setThemeBg: (color) => ipcRenderer.invoke('win:themeBg', color),
+  setThemeBg: (color) => { revealPage(); return ipcRenderer.invoke('win:themeBg', color); },
+  loadSettingsSync: () => ipcRenderer.sendSync('settings:getSync'),
+  saveSettingsSync: (settings, seed, changedKeys) => ipcRenderer.sendSync('settings:saveSync', settings, seed === true, changedKeys),
+  onSettingsUpdated: (cb) => {
+    const handler = (_event, settings) => cb(settings);
+    ipcRenderer.on('settings:updated', handler);
+    return () => ipcRenderer.removeListener('settings:updated', handler);
+  },
   focusWindowByFile: (p) => ipcRenderer.invoke('win:focusFile', p),
   newWindow: (opts) => ipcRenderer.invoke('win:new', opts),
   openInWindows: (paths, forceNewWindow) => ipcRenderer.invoke('win:openPaths', { paths, forceNewWindow: !!forceNewWindow }),

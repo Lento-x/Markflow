@@ -180,50 +180,66 @@
   };
 
   App.prototype.setTheme = function (t) {
-    var imported = t && t.indexOf('typora:') === 0 && this.typoraThemes && this.typoraThemes[t.slice(7)];
-    if (!imported && !Object.prototype.hasOwnProperty.call(THEME_NAMES, t)) t = DEFAULTS.theme;
+    var imported = isTyporaTheme(t) && this.typoraThemes?.[t.slice(7)];
+    if (!imported && (typeof t !== 'string' || !Object.prototype.hasOwnProperty.call(THEME_NAMES, t))) t = DEFAULTS.theme;
     if (this.editor.isEditing() && !this.editor.commit(false)) return false;
     this.editor.clearDocSelection(false);
-    this.settings.theme = t; this.applyTheme(t); this.saveSettings(); this.syncSettingsUI(); this.virt.setDocument(this.li, this.blocks, true);
+    this.settings.theme = t;
+    this.saveSettings();
+    this.applyTheme(t);
+    this.syncSettingsUI();
+    this.refreshSettingsView();
     return true;
   };
+  function isTyporaTheme(t) { return typeof t === 'string' && t.startsWith('typora:') && t.length > 7; }
+
+  App.prototype.themeForDisplay = function () {
+    var theme = this.settings.theme;
+    return this._typoraReady && isTyporaTheme(theme) && !this.typoraThemes?.[theme.slice(7)]
+      ? DEFAULTS.theme : theme;
+  };
   App.prototype.applyTheme = function (t) {
+    var vars = isTyporaTheme(t) && this.typoraThemes?.[t.slice(7)];
+    if (isTyporaTheme(t) && !vars) {
+      if (!this._typoraReady) return;
+      t = DEFAULTS.theme;
+    }
     var root = document.documentElement;
     if (this._themeKeys) { this._themeKeys.forEach(function (k) { root.style.removeProperty(k); }); this._themeKeys = null; }
-    if (t && t.indexOf('typora:') === 0) {
-      var vars = this.typoraThemes && this.typoraThemes[t.slice(7)];
-      if (!vars) { root.setAttribute('data-theme', 'light'); return; }
+    if (vars) {
       this._themeKeys = Object.keys(vars);
-      for (var k in vars) root.style.setProperty(k, vars[k]);
-      root.setAttribute('data-theme', 'typora');
-      if (global.mermaid) { try { global.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: vars['--mermaid-theme'] || 'default' }); } catch (e) {} }
-    } else {
-      root.setAttribute('data-theme', t);
-      if (global.mermaid) { try { global.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: /^(dark|nord|terminal)$/.test(t) ? 'dark' : 'default' }); } catch (e) {} }
+      this._themeKeys.forEach(function (k) { root.style.setProperty(k, vars[k]); });
+    }
+    root.setAttribute('data-theme', vars ? 'typora' : t);
+    if (global.mermaid) {
+      var theme = vars ? vars['--mermaid-theme'] || 'default' : (/^(dark|nord|terminal)$/.test(t) ? 'dark' : 'default');
+      try { global.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: theme }); } catch (e) {}
     }
     if (PF.setThemeBg) {
       try {
-        var bg = getComputedStyle(root).getPropertyValue('--bg').trim();
-        if (/^#[0-9a-fA-F]{6}$/.test(bg)) PF.setThemeBg(bg);
+        var rgb = getComputedStyle(document.body).backgroundColor.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+        var bg = rgb ? '#' + rgb.slice(1).map(function (n) { return Number(n).toString(16).padStart(2, '0'); }).join('') : null;
+        Promise.resolve(PF.setThemeBg(bg)).catch(function () {});
       } catch (e) {}
     }
   };
   App.prototype.loadTyporaThemes = async function () {
-    var raw = null;
+    var raw;
     try { raw = await PF.typoraRaw(); } catch (e) {}
-    if (!raw || !raw.files) return;
-    this.typoraThemes = Object.create(null);
-    var names = Object.keys(raw.files).filter(function (k) { return k.indexOf('/') < 0 && /\.css$/.test(k) && !/\.dark\.css$/.test(k); });
-    for (var i = 0; i < names.length; i++) {
-      var key = names[i];
-      this.typoraThemes[key.replace(/\.css$/, '')] = MF.Typora.compile(MF.Typora.resolve(raw.files[key], raw.files, key, 0));
+    if (raw && raw.files) {
+      this.typoraThemes = Object.create(null);
+      Object.keys(raw.files).forEach(function (key) {
+        if (key.indexOf('/') >= 0 || !/\.css$/.test(key) || /\.dark\.css$/.test(key)) return;
+        try {
+          this.typoraThemes[key.replace(/\.css$/, '')] = MF.Typora.compile(MF.Typora.resolve(raw.files[key], raw.files, key, 0));
+        } catch (e) {}
+      }, this);
     }
-    var current = this.settings.theme;
-    if (current.indexOf('typora:') === 0 && this.typoraThemes[current.slice(7)]) {
-      this.applyTheme(current);
-      this.virt.invalidateAll();
-    }
+    this._typoraReady = true;
+    this.applyTheme(this.settings.theme);
     this.buildThemeMenu();
+    this.syncSettingsUI();
+    this.refreshSettingsView();
   };
   App.prototype.themeName = function (t) {
     if (Object.prototype.hasOwnProperty.call(THEME_NAMES, t)) return THEME_NAMES[t];
@@ -611,7 +627,7 @@
       s[0].setAttribute('aria-pressed', s[1] ? 'true' : 'false');
     });
     d.btnSource.title = (this.mode === 'source' ? '返回实时模式' : '查看源码') + ' (Ctrl+/)';
-    var themeLabel = '主题：' + this.themeName(this.settings.theme);
+    var themeLabel = '主题：' + this.themeName(this.themeForDisplay());
     d.btnTheme.setAttribute('aria-label', themeLabel);
     d.btnTheme.title = themeLabel + ' · 点击选择 (Ctrl+Shift+L)';
     if (this.openMenu === 'theme-menu') this.positionThemeMenu();
@@ -821,21 +837,92 @@
   };
 
   /* ---------------- settings ---------------- */
+  function validSettings(value) {
+    if (!value || typeof value !== 'object') return null;
+    var prototype = Object.getPrototypeOf(value);
+    return (prototype === Object.prototype || prototype === null) && Object.keys(value).length ? value : null;
+  }
+
+  function normalizeSettings(raw) {
+    var s = raw || {};
+    var settings = Object.assign({}, DEFAULTS);
+    Object.keys(DEFAULTS).forEach(function (k) {
+      if (typeof DEFAULTS[k] === 'boolean' && typeof s[k] === 'boolean') settings[k] = s[k];
+    });
+    if (s.gfm === false) {
+      ['tables', 'tasks', 'strike', 'autolink'].forEach(function (k) {
+        if (typeof s[k] !== 'boolean') settings[k] = false;
+      });
+    }
+    function boundedNumber(k, min, max) {
+      var value = s[k];
+      var number = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+      return Math.max(min, Math.min(max, number || DEFAULTS[k]));
+    }
+    settings.fontSize = boundedNumber('fontSize', 12, 32);
+    settings.lineWidth = boundedNumber('lineWidth', 560, 1400);
+    if (s.clickMode === 'double') settings.clickMode = 'double';
+    if (typeof s.theme === 'string' && (Object.prototype.hasOwnProperty.call(THEME_NAMES, s.theme) || isTyporaTheme(s.theme))) settings.theme = s.theme;
+    return settings;
+  }
+
+  function readDesktopSettings() {
+    try { return validSettings(PF.loadSettingsSync()); } catch (e) { return null; }
+  }
+
+  function writeDesktopSettings(settings, seed, changedKeys) {
+    try { return PF.saveSettingsSync(settings, seed, changedKeys) === true; } catch (e) { return false; }
+  }
+
   App.prototype.loadSettings = function () {
-    var s = {};
-    try { s = JSON.parse(localStorage.getItem('markflow.settings') || '{}') || {}; } catch (e) {}
-    if (s.gfm === false) { s.tables = s.tasks = s.strike = s.autolink = false; }
-    this.settings = Object.assign({}, DEFAULTS, s);
-    this.settings.fontSize = Math.max(12, Math.min(32, Number(this.settings.fontSize) || DEFAULTS.fontSize));
-    this.settings.lineWidth = Math.max(560, Math.min(1400, Number(this.settings.lineWidth) || DEFAULTS.lineWidth));
-    if (this.settings.clickMode !== 'single' && this.settings.clickMode !== 'double') this.settings.clickMode = DEFAULTS.clickMode;
-    if (typeof this.settings.theme !== 'string' || !this.settings.theme) this.settings.theme = DEFAULTS.theme;
-    ['autoSave', 'focusMode', 'typewriter', 'showToolbar', 'tables', 'tasks', 'strike', 'autolink', 'mark', 'footnotes', 'math', 'frontmatter', 'html', 'sanitize'].forEach(function (k) {
-      if (typeof s[k] === 'boolean') this.settings[k] = s[k]; else this.settings[k] = DEFAULTS[k];
-    }, this);
-    delete this.settings.gfm;
+    var raw = readDesktopSettings();
+    if (!raw) {
+      try { raw = validSettings(JSON.parse(localStorage.getItem('markflow.settings'))); } catch (e) {}
+      if (raw && PF.isElectron) {
+        writeDesktopSettings(normalizeSettings(raw), true);
+        raw = readDesktopSettings() || raw;
+      }
+    }
+    this.settings = normalizeSettings(raw);
+    this._settingsBaseline = Object.assign({}, this.settings);
+    if (raw) this.mirrorSettings();
   };
-  App.prototype.saveSettings = function () { try { localStorage.setItem('markflow.settings', JSON.stringify(this.settings)); } catch (e) {} };
+  App.prototype.mirrorSettings = function () {
+    try { localStorage.setItem('markflow.settings', JSON.stringify(this.settings)); } catch (e) {}
+  };
+  App.prototype.saveSettings = function () {
+    if (PF.isElectron) {
+      var baseline = this._settingsBaseline;
+      var changedKeys = Object.keys(DEFAULTS).filter(function (k) {
+        return this.settings[k] !== baseline[k];
+      }, this);
+      if (changedKeys.length && writeDesktopSettings(this.settings, false, changedKeys)) {
+        this._settingsBaseline = Object.assign({}, this.settings);
+      }
+    }
+    this.mirrorSettings();
+  };
+  App.prototype.syncDesktopSettings = function () {
+    // A queued notification can predate this window's latest save. Read the current snapshot.
+    var raw = readDesktopSettings();
+    if (!raw) return;
+    var settings = normalizeSettings(raw);
+    var previous = this._settingsBaseline;
+    var changed = Object.keys(settings).filter(function (k) { return settings[k] !== previous[k]; });
+    if (!changed.length) return;
+    changed.forEach(function (k) { this.settings[k] = settings[k]; }, this);
+    this._settingsBaseline = settings;
+    this.mirrorSettings();
+    this.applySettings();
+    if (changed.includes('theme')) this.applyTheme(this.settings.theme);
+    if (changed.includes('autoSave')) this.scheduleAutoSave();
+    this.syncSettingsUI();
+    this.refreshSettingsView();
+  };
+  App.prototype.refreshSettingsView = function () {
+    if (this.blocks.length && !this.editor.isEditing()) this.virt.setDocument(this.li, this.blocks, true);
+    else this.virt.invalidateAll();
+  };
   App.prototype.applySettings = function () {
     var r = document.documentElement.style;
     r.setProperty('--font-size', this.settings.fontSize + 'px');
@@ -1431,7 +1518,7 @@
     }
   };
   App.prototype.syncThemeMenu = function () {
-    var current = this.settings.theme;
+    var current = this.themeForDisplay();
     var options = byId('theme-menu').querySelectorAll('[data-theme-value]');
     for (var i = 0; i < options.length; i++) {
       var active = options[i].getAttribute('data-theme-value') === current;

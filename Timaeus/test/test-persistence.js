@@ -1,12 +1,13 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const fsp = require('node:fs/promises');
+const fs = require('node:fs');
+const fsp = fs.promises;
 const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { setImmediate: tick } = require('node:timers/promises');
+const { setImmediate: tick, setTimeout: wait } = require('node:timers/promises');
 const vm = require('node:vm');
 
 const ipc = new Map();
@@ -28,8 +29,9 @@ class MockWindow extends EventEmitter {
   static getAllWindows() { return global.__markflowWindows.getWindows(); }
   static fromWebContents(contents) { return contents.window; }
 
-  constructor({ width, height }) {
+  constructor({ width, height, backgroundColor }) {
     super();
+    this.backgroundColor = backgroundColor;
     this.bounds = { width, height, x: 0, y: 0 };
     this.page = {};
     this.sent = [];
@@ -47,7 +49,8 @@ class MockWindow extends EventEmitter {
   isDestroyed() { return !!this.destroyed; }
   isMinimized() { return false; }
   isMaximized() { return false; }
-  show() {}
+  setBackgroundColor(color) { this.backgroundColor = color; }
+  show() { this.visible = true; }
   focus() { focused = this; this.emit('focus'); }
 
   loadFile() {
@@ -79,7 +82,10 @@ function bootMain(userData) {
   app.getPath = () => userData;
   const electron = {
     app, dialog, BrowserWindow: MockWindow,
-    ipcMain: { handle: (name, handler) => ipc.set(name, handler) },
+    ipcMain: {
+      handle: (name, handler) => ipc.set(name, handler),
+      on: (name, handler) => ipc.set(name, handler)
+    },
     Menu: { setApplicationMenu() {}, buildFromTemplate: items => items },
     screen: { getDisplayMatching: () => null }
   };
@@ -98,6 +104,19 @@ function invoke(name, arg, window) {
   return ipc.get(name)({ sender: window?.webContents }, arg);
 }
 
+function invokeSync(name, arg, window, ...options) {
+  let reply;
+  const event = {
+    sender: window?.webContents,
+    set returnValue(value) {
+      assert.equal(reply, undefined, 'a synchronous IPC can only reply once');
+      reply = value;
+    }
+  };
+  ipc.get(name)(event, arg, ...options);
+  return reply;
+}
+
 function save(file, text, expectedMtime, force) {
   return invoke('doc:save', { path: file, text, expectedMtime, force });
 }
@@ -107,13 +126,100 @@ const alias = destination => path.dirname(destination) + '/./' +
 
 test('disk persistence and window lifecycle through Electron IPC', async t => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'timaeus-persistence-'));
-  bootMain(path.join(dir, 'profile'));
+  const profile = path.join(dir, 'profile');
+  const stateFile = path.join(profile, 'window-state.json');
+  const settingsFile = path.join(profile, 'settings.json');
+  await fsp.mkdir(profile);
+  await fsp.writeFile(stateFile, JSON.stringify({ width: 1250, height: 850, themeBg: '#363B40' }));
+  bootMain(profile);
   await tick();
   const manager = global.__markflowWindows;
   const blank = manager.getWindows()[0];
   t.after(async () => {
     for (const w of manager.getWindows()) w.destroy();
     await fsp.rm(dir, { recursive: true, force: true });
+  });
+
+  await t.test('saved native background survives resize and close before the renderer reports', async t => {
+    assert.equal(blank.backgroundColor, '#363B40');
+    blank.bounds.width++;
+    blank.emit('resize');
+    await wait(300);
+    assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).themeBg, '#363B40');
+    const child = manager.createWindow();
+    t.mock.method(dialog, 'showMessageBox', async () => ({ response: 1 }));
+    child.close();
+    assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).themeBg, '#363B40');
+    await tick();
+    assert.ok(child.isDestroyed());
+
+    const themed = manager.createWindow();
+    themed.emit('ready-to-show');
+    assert.equal(themed.visible, undefined);
+    await invoke('win:themeBg', '#363B40', themed);
+    assert.equal(themed.visible, true);
+    assert.equal(themed.backgroundColor, '#363B40');
+    themed.destroy();
+  });
+
+  await t.test('settings IPC reads and atomically merges preferences and notifies peers', t => {
+    const other = manager.createWindow();
+    const destroyed = new MockWindow({});
+    destroyed.destroy();
+    const crashed = new MockWindow({});
+    crashed.crashed = true;
+    const disconnected = new MockWindow({});
+    disconnected.webContents.isDestroyed = () => true;
+    t.mock.method(MockWindow, 'getAllWindows', () => [blank, other, destroyed, crashed, disconnected]);
+    t.after(() => { other.destroy(); blank.sent.length = 0; });
+    const get = () => invokeSync('settings:getSync', undefined, blank);
+    const persist = (settings, w = blank, ...options) => invokeSync('settings:saveSync', settings, w, ...options);
+    const disk = () => JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+    assert.equal(get(), null);
+    for (const invalid of ['broken', 'null', '[]', '"dark"', '42', '{}']) {
+      fs.writeFileSync(settingsFile, invalid, 'utf8');
+      assert.equal(get(), null);
+    }
+    for (const invalid of [null, [], 'dark', {}, new Date()]) assert.equal(persist(invalid), false);
+
+    const rename = fs.renameSync;
+    const transient = process.platform === 'win32' ? ['EPERM', 'EACCES', 'EBUSY'] : [];
+    const observed = [];
+    let blocked = false;
+    const renameMock = t.mock.method(fs, 'renameSync', (tmp, destination) => {
+      assert.equal(path.dirname(tmp), profile);
+      assert.match(path.basename(tmp), /^\.settings-tmp-[\da-f-]{36}$/);
+      assert.equal(destination, settingsFile);
+      observed.push(JSON.parse(fs.readFileSync(tmp, 'utf8')));
+      if (blocked) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+      if (transient.length) throw Object.assign(new Error('locked'), { code: transient.shift() });
+      rename(tmp, destination);
+    });
+    const dark = { theme: 'dark' };
+    assert.equal(persist(dark), true);
+    assert.equal(renameMock.mock.callCount(), process.platform === 'win32' ? 4 : 1);
+    assert.deepEqual(get(), dark);
+    assert.deepEqual(disk(), dark);
+    assert.equal(persist({ theme: 'light', fontSize: 16 }, other, true), true);
+    assert.deepEqual(disk(), dark);
+    const night = { theme: 'typora:night' };
+    assert.equal(persist(night), true);
+    assert.deepEqual(get(), night);
+    assert.deepEqual(disk(), night);
+    assert.equal(persist({ theme: 'dark', fontSize: 22 }, other, false, ['fontSize']), true);
+    const merged = { ...night, fontSize: 22 };
+    assert.deepEqual(get(), merged);
+    assert.deepEqual(disk(), merged);
+    assert.deepEqual(observed.at(-1), merged);
+    assert.deepEqual(blank.sent, [['settings:updated', merged]]);
+    assert.deepEqual(other.sent, [['settings:updated', dark], ['settings:updated', night]]);
+    for (const window of [destroyed, crashed, disconnected]) assert.deepEqual(window.sent, []);
+
+    blocked = true;
+    assert.equal(persist({ theme: 'paper' }), false);
+    assert.deepEqual(disk(), merged);
+    assert.equal(other.sent.length, 2);
+    assert.ok(fs.readdirSync(profile).every(name => !name.startsWith('.settings-tmp-')));
   });
 
   await t.test('only one concurrent save can use the same mtime, even on the same tick', async t => {

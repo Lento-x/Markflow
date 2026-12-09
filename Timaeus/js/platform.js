@@ -8,6 +8,7 @@
   if (mf && mf.isElectron) {
     global.PF = {
       isElectron: true,
+      loadSettingsSync: mf.loadSettingsSync, saveSettingsSync: mf.saveSettingsSync, onSettingsUpdated: mf.onSettingsUpdated,
       open: mf.open, read: mf.read, save: mf.save, saveAs: mf.saveAs,
       export: mf.export, print: mf.print, pdf: mf.pdf, stat: mf.stat,
       recent: mf.recent, clearRecent: mf.clearRecent, setTitle: mf.setTitle,
@@ -51,6 +52,9 @@
 
   global.PF = {
     isElectron: false,
+    loadSettingsSync: function () { return null; },
+    saveSettingsSync: function () { return false; },
+    onSettingsUpdated: function () { return function () {}; },
     open: pickOpen,
     read: async function () { return null; },
     save: async function (p, text) {
@@ -82,8 +86,13 @@
     typoraRaw: async function () {
       var names = ['github.css', 'newsprint.css', 'night.css', 'pixyll.css', 'whitey.css', 'codeblock.dark.css', 'mermaid.dark.css', 'sourcemode.dark.css'];
       var files = {};
-      await Promise.all(names.map(async function (n) { try { var r = await fetch('assets/typora-themes/' + n); files[n] = await r.text(); } catch (e) {} }));
-      return { base: 'bundled', files: files };
+      await Promise.all(names.map(async function (n) {
+        try {
+          var r = await fetch('assets/typora-themes/' + n);
+          if (r.ok) files[n] = await r.text();
+        } catch (e) {}
+      }));
+      return Object.keys(files).length ? { base: 'bundled', files: files } : null;
     },
     openExternal: async function (u) { global.open(u, '_blank', 'noopener'); return true; },
     revealInFolder: async function () { return { error: '仅桌面版支持在文件夹中显示' }; },

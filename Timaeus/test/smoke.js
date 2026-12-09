@@ -5,6 +5,7 @@
 'use strict';
 const { app, BrowserWindow, Menu, dialog, clipboard, nativeImage } = require('electron');
 const { randomBytes } = require('crypto');
+const { once } = require('events');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -23,6 +24,96 @@ function makeDoc(bytes) {
   let s = ''; while (s.length < bytes) s += unit; return s;
 }
 
+async function checkThemePersistence() {
+  const manager = global.__markflowWindows;
+  const settingsFile = path.join(app.getPath('userData'), 'settings.json');
+  const diskTheme = () => {
+    try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')).theme; } catch (_) { return null; }
+  };
+  const snapshot = `window.__app ? {
+    theme: document.documentElement.dataset.theme,
+    label: document.getElementById('theme-current').textContent,
+    preference: window.__app.settings.theme,
+    mirroredTheme: JSON.parse(localStorage.getItem('markflow.settings'))?.theme,
+    mermaidTheme: window.mermaid?.mermaidAPI.getConfig().theme
+  } : null`;
+  const matches = (state, expected) => state && Object.keys(expected).every(key => state[key] === expected[key]);
+  async function waitForTheme(window, expected) {
+    let state;
+    for (let i = 0; i < 80; i++) {
+      state = await window.webContents.executeJavaScript(snapshot);
+      if (matches(state, expected)) break;
+      await wait(60);
+    }
+    return state;
+  }
+  async function reload() {
+    await run('localStorage.setItem("markflow.settings", JSON.stringify({ theme: "light" }))');
+    const loaded = once(win.webContents, 'did-finish-load', { signal: AbortSignal.timeout(12000) });
+    win.webContents.reload();
+    await loaded;
+  }
+
+  const paper = { theme: 'paper', label: '学术纸面', preference: 'paper', mirroredTheme: 'paper' };
+  const dark = { theme: 'dark', label: '深色', preference: 'dark', mirroredTheme: 'dark', mermaidTheme: 'dark' };
+  const night = { theme: 'typora', label: 'Night', preference: 'typora:night', mirroredTheme: 'typora:night' };
+  let peer;
+  try {
+    const selectedPaper = await run('window.__app.setTheme("paper")');
+    rec('Paper is written to desktop settings immediately', selectedPaper && diskTheme() === paper.preference);
+    await reload();
+    const paperReload = await waitForTheme(win, paper);
+    peer = manager.createWindow({ parentWindow: win });
+    const paperNew = await waitForTheme(peer, paper);
+    rec('Paper restores on reload and in a new window', matches(paperReload, paper) && matches(paperNew, paper), { paperReload, paperNew });
+
+    await peer.webContents.executeJavaScript(`(async () => {
+      const a = window.__app;
+      await a.openText('Theme draft fixture' + String.fromCharCode(10), 'theme-draft.md', null);
+      a.setMode('source');
+      a.editor.enter(0, { atStart: false });
+      const node = a.virt.nodes.get(0);
+      const input = node.querySelector('.mf-src');
+      input.value += ' draft';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      window.__themeDraft = { node, input, text: input.value };
+    })()`);
+
+    const selectedDark = await run('window.__app.setTheme("dark")');
+    rec('Dark is written to desktop settings immediately', selectedDark && diskTheme() === dark.preference);
+    const darkRemote = await waitForTheme(peer, dark);
+    const draftPreserved = await peer.webContents.executeJavaScript(`(() => {
+      const a = window.__app, draft = window.__themeDraft;
+      return a.editor.isEditing() && a.virt.nodes.get(0) === draft.node &&
+        draft.node.querySelector('.mf-src') === draft.input && draft.input.value === draft.text;
+    })()`);
+    rec('Remote theme updates preserve the active editor node and draft', matches(darkRemote, dark) && draftPreserved, darkRemote);
+    peer.destroy();
+    peer = null;
+
+    await reload();
+    const darkReload = await waitForTheme(win, dark);
+    peer = manager.createWindow({ parentWindow: win });
+    const darkNew = await waitForTheme(peer, dark);
+    rec('Dark restores on reload and in a new window', matches(darkReload, dark) && matches(darkNew, dark), { darkReload, darkNew });
+
+    for (let i = 0; i < 80; i++) {
+      if (await run('!!window.__app?.typoraThemes?.night')) break;
+      await wait(60);
+    }
+    const selectedNight = await run('window.__app.setTheme("typora:night")');
+    const nightOnDisk = diskTheme();
+    await reload();
+    const nightReload = await waitForTheme(win, night);
+    rec('Typora Night restores after the theme list loads', selectedNight && nightOnDisk === night.preference &&
+      matches(nightReload, night), { nightOnDisk, nightReload });
+  } finally {
+    if (peer && !peer.isDestroyed()) peer.destroy();
+    win.focus();
+    await run('window.__app?.setTheme("light")');
+  }
+}
+
 async function runSmoke() {
   fs.mkdirSync(SHOTS, { recursive: true });
   win = new BrowserWindow({ width: 1200, height: 820, show: true, webPreferences: { preload: path.join(__dirname, '..', 'electron', 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false } });
@@ -34,6 +125,7 @@ async function runSmoke() {
   const diag = await run('({rs:document.readyState,mf:!!window.MF,pf:!!window.PF,katex:!!window.katex,app:!!window.__app})');
   console.log('  [diag] ' + JSON.stringify(diag));
   rec('app booted', await run('!!(window.__app && window.__app.virt)'));
+  await checkThemePersistence();
   await run('(function(){var a=window.__app,original=a.showDialog.bind(a);a.action("settingsReset");a.showDialog=function(opts){if(opts.title==="保存未保存的修改？")return Promise.resolve("discard");return original(opts);};})()');
   const am = Menu.getApplicationMenu();
   const fileItem = am && am.items.find(i => /文件/.test(i.label));
@@ -2854,7 +2946,17 @@ async function runSmoke() {
   console.log('\n  SMOKE PASS ' + (results.length - failed.length) + '  FAIL ' + failed.length);
   fs.writeFileSync(path.join(SHOTS, 'results.json'), JSON.stringify({ pass: results.length - failed.length, fail: failed.length, results }, null, 2));
   await wait(200);
-  app.exit(failed.length ? 1 : 0);
+  process.exitCode = failed.length ? 1 : 0;
+  app.quit();
 }
 
-module.exports = { run: function () { runSmoke().catch(e => { console.error('SMOKE ERROR', e); try { fs.writeFileSync(path.join(SHOTS, 'error.txt'), String(e && e.stack || e)); } catch (_) {} app.exit(2); }); } };
+module.exports = {
+  run: function () {
+    runSmoke().catch(e => {
+      console.error('SMOKE ERROR', e);
+      try { fs.writeFileSync(path.join(SHOTS, 'error.txt'), String(e && e.stack || e)); } catch (_) {}
+      process.exitCode = 2;
+      app.quit();
+    });
+  }
+};

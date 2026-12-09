@@ -11,6 +11,7 @@ if (process.env.ELECTRON_RUN_AS_NODE) {
 const { app, BrowserWindow, Menu, shell, dialog, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { registerHandlers, getRecent } = require('./handlers');
 
 const windows = new Set();
@@ -23,7 +24,31 @@ let forceAppQuit = false;
 const pendingOpenPaths = [];
 const isMac = process.platform === 'darwin';
 const isSmoke = process.argv.includes('--smoke');
-if (isSmoke) { app.commandLine.appendSwitch('no-sandbox'); app.commandLine.appendSwitch('disable-gpu'); }
+if (isSmoke) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'timaeus-smoke-'));
+  app.setPath('userData', profile);
+  app.setPath('sessionData', profile);
+  app.commandLine.appendSwitch('no-sandbox');
+  app.commandLine.appendSwitch('disable-gpu');
+  app.once('will-quit', () => {
+    try {
+      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 });
+    } catch (_) {
+      // Chromium may hold profile files open until the main process exits.
+      const { spawn } = require('child_process');
+      const cleanup = spawn(process.execPath, ['-e',
+        'require("fs").rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 12, retryDelay: 80 })',
+        '--', profile], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        stdio: 'ignore', detached: true, windowsHide: true
+      });
+      cleanup.on('error', err => console.error('Smoke profile cleanup failed:', err.message));
+      cleanup.unref();
+    }
+    // Electron's native quit path does not use Node's process.exitCode.
+    if (process.exitCode) app.exit(process.exitCode);
+  });
+}
 
 const MD_ARG_RE = /\.(md|markdown|mdown|mkd|mkdn|mdx|txt)$/i;
 
@@ -58,8 +83,8 @@ function loadWindowState() {
     if (!s || typeof s !== 'object') return fallback;
     const width = Math.max(720, Number(s.width) || 1240);
     const height = Math.max(480, Number(s.height) || 840);
-    const themeBg = validHexColor(cachedThemeBg) || validHexColor(s.themeBg) || '#ffffff';
-    const out = { width, height, maximized: !!s.maximized, themeBg };
+    if (cachedThemeBg === null) cachedThemeBg = validHexColor(s.themeBg);
+    const out = { width, height, maximized: !!s.maximized, themeBg: cachedThemeBg || '#ffffff' };
     if (Number.isFinite(s.x) && Number.isFinite(s.y)) {
       const displays = screen.getAllDisplays();
       const visible = displays.some(d => {
@@ -81,13 +106,19 @@ function saveWindowState(w) {
     fs.writeFileSync(winStateFile(), JSON.stringify({ x: b.x, y: b.y, width: b.width, height: b.height, maximized, themeBg }));
   } catch (_) {}
 }
-function setThemeBg(color) {
+function setThemeBg(color, source) {
+  if (!source || source.isDestroyed()) return false;
   const valid = validHexColor(color);
-  if (!valid || valid === cachedThemeBg) return false;
-  cachedThemeBg = valid;
-  const fw = getFocusedWindow();
-  if (fw) saveWindowState(fw);
-  return true;
+  if (valid) {
+    source.setBackgroundColor(valid);
+    if (valid !== cachedThemeBg) {
+      cachedThemeBg = valid;
+      const fw = getFocusedWindow();
+      if (fw) saveWindowState(fw);
+    }
+  }
+  windowMeta.get(source)?.onThemeReady?.();
+  return !!valid;
 }
 function scheduleMenuRebuild() {
   if (isSmoke) return;
@@ -366,9 +397,23 @@ function createWindow(opts) {
   w.on('maximize', scheduleStateSave);
   w.on('unmaximize', scheduleStateSave);
 
-  w.once('ready-to-show', () => {
+  let painted = false, themeReady = false, shown = false;
+  const showInitialWindow = () => {
+    if (shown || w.isDestroyed()) return;
+    shown = true;
+    clearTimeout(showFallback);
+    delete meta.onThemeReady;
     if (isFirst && state.maximized && !isSmoke) w.maximize();
     w.show();
+  };
+  const showFallback = setTimeout(showInitialWindow, 4000);
+  meta.onThemeReady = () => {
+    themeReady = true;
+    if (painted) showInitialWindow();
+  };
+  w.once('ready-to-show', () => {
+    painted = true;
+    if (themeReady) showInitialWindow();
   });
   const rendererFailed = () => {
     meta.ready = false;
@@ -380,6 +425,7 @@ function createWindow(opts) {
   };
   w.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
     if (!isMainFrame || isInPlace) return;
+    themeReady = false;
     meta.ready = false;
     meta.rendererEpoch++;
     if (meta.pendingOpen?.started) {
@@ -431,6 +477,7 @@ function createWindow(opts) {
     }
   });
   w.on('closed', () => {
+    clearTimeout(showFallback);
     clearTimeout(saveStateTimer);
     meta.pendingOpen = null;
     windows.delete(w);
@@ -580,7 +627,11 @@ else {
 }
 
 app.on('before-quit', (e) => {
-  if (forceAppQuit || isSmoke) return;
+  if (isSmoke) {
+    for (const w of windows) getMeta(w).allowClose = true;
+    return;
+  }
+  if (forceAppQuit) return;
   const openWins = Array.from(windows).filter(w => !w.isDestroyed());
   if (!openWins.length) return;
   e.preventDefault();
