@@ -44,6 +44,13 @@ async function manifest(directory, root = directory) {
   return files;
 }
 
+async function publishPaths(candidate, target) {
+  return {
+    candidate: path.resolve(candidate),
+    target: path.join(await fs.realpath(path.dirname(target)), path.basename(target)),
+  };
+}
+
 async function childReady(executable, args, options = {}) {
   const child = spawn(executable, args, { windowsHide: true, ...options });
   const finished = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
@@ -84,7 +91,21 @@ async function testSwap(root) {
 
   const replacement = await makePackage(path.join(root, 'replacement'), 'second');
   const expectedReplacement = await manifest(replacement);
-  await publishCandidate(replacement, target);
+  const alias = path.join(root, 'alias');
+  await fs.symlink(await fs.realpath(root), alias, process.platform === 'win32' ? 'junction' : 'dir');
+  try {
+    const noncanonicalTarget = path.join(alias, APP_DIR);
+    const normalized = await publishPaths(replacement, target);
+    assert.notEqual(noncanonicalTarget, normalized.target);
+    await publishCandidate(replacement, noncanonicalTarget, {
+      rename: async (from, to) => {
+        if (from === normalized.candidate) assert.equal(to, normalized.target);
+        await fs.rename(from, to);
+      },
+    });
+  } finally {
+    await fs.unlink(alias);
+  }
   assert.deepEqual(await manifest(target), expectedReplacement);
   assert.deepEqual(await fs.readdir(root), [APP_DIR]);
 }
@@ -99,6 +120,7 @@ async function testFailures(root) {
   await makePackage(candidate, 'new');
 
   const beforeCandidate = await manifest(candidate);
+  const normalized = await publishPaths(candidate, target);
   await assert.rejects(publishCandidate(candidate, target, {
     rename: async () => { throw new Error('injected move failure'); },
   }), /injected move failure/);
@@ -107,7 +129,7 @@ async function testFailures(root) {
 
   await assert.rejects(publishCandidate(candidate, target, {
     rename: async (from, to) => {
-      if (from === candidate) throw new Error('injected promotion failure');
+      if (from === normalized.candidate) throw new Error('injected promotion failure');
       await fs.rename(from, to);
     },
   }), /injected promotion failure/);
@@ -117,7 +139,7 @@ async function testFailures(root) {
 
   await assert.rejects(publishCandidate(candidate, target, {
     rename: async (from, to) => {
-      if (to === target) throw new Error(from === candidate ? 'promotion failure' : 'rollback failure');
+      if (to === normalized.target) throw new Error(from === normalized.candidate ? 'promotion failure' : 'rollback failure');
       await fs.rename(from, to);
     },
   }), /promotion failure.*rollback failure/);
@@ -181,13 +203,14 @@ async function testConcurrentPublish(root) {
   const first = await makePackage(path.join(root, 'first'), 'first');
   const second = await makePackage(path.join(root, 'second'), 'second');
   const expected = await manifest(second);
+  const normalized = await publishPaths(first, target);
   let enterRename;
   let allowRename;
   const entered = new Promise(resolve => { enterRename = resolve; });
   const waitForRelease = new Promise(resolve => { allowRename = resolve; });
   const firstPublish = publishCandidate(first, target, {
     rename: async (from, to) => {
-      if (from === target) {
+      if (from === normalized.target) {
         enterRename();
         await waitForRelease;
       }

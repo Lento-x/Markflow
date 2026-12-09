@@ -24,13 +24,18 @@ let forceAppQuit = false;
 const pendingOpenPaths = [];
 const isMac = process.platform === 'darwin';
 const isSmoke = process.argv.includes('--smoke');
-if (isSmoke) {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'timaeus-smoke-'));
+const isBenchEdit = process.argv.includes('--bench-edit');
+const isolatedMode = isBenchEdit ? 'bench-edit' : isSmoke ? 'smoke' : null;
+if (isolatedMode) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'timaeus-' + isolatedMode + '-'));
   app.setPath('userData', profile);
   app.setPath('sessionData', profile);
-  app.commandLine.appendSwitch('no-sandbox');
-  app.commandLine.appendSwitch('disable-gpu');
-  app.once('will-quit', () => {
+  if (isBenchEdit) process.exitCode = 1;
+  else {
+    app.commandLine.appendSwitch('no-sandbox');
+    app.commandLine.appendSwitch('disable-gpu');
+  }
+  app.once('will-quit', (e) => {
     try {
       fs.rmSync(profile, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 });
     } catch (_) {
@@ -42,11 +47,14 @@ if (isSmoke) {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
         stdio: 'ignore', detached: true, windowsHide: true
       });
-      cleanup.on('error', err => console.error('Smoke profile cleanup failed:', err.message));
+      cleanup.on('error', err => console.error(isolatedMode + ' profile cleanup failed:', err.message));
       cleanup.unref();
     }
     // Electron's native quit path does not use Node's process.exitCode.
-    if (process.exitCode) app.exit(process.exitCode);
+    if (isBenchEdit || process.exitCode) {
+      e.preventDefault();
+      app.exit(process.exitCode || 0);
+    }
   });
 }
 
@@ -97,7 +105,7 @@ function loadWindowState() {
   } catch (_) { return fallback; }
 }
 function saveWindowState(w) {
-  if (!w || w.isDestroyed() || isSmoke) return;
+  if (!w || w.isDestroyed() || isolatedMode) return;
   try {
     const maximized = w.isMaximized();
     const b = maximized ? (w._normalBounds || w.getNormalBounds()) : w.getBounds();
@@ -121,7 +129,7 @@ function setThemeBg(color, source) {
   return !!valid;
 }
 function scheduleMenuRebuild() {
-  if (isSmoke) return;
+  if (isolatedMode) return;
   clearTimeout(menuRebuildTimer);
   menuRebuildTimer = setTimeout(() => { try { buildMenu(); } catch (_) {} }, 50);
 }
@@ -355,7 +363,7 @@ async function confirmCloseWindow(w, opts) {
 
 function createWindow(opts) {
   opts = opts || {};
-  const state = loadWindowState();
+  const state = isBenchEdit ? { width: 1240, height: 840, themeBg: '#ffffff' } : loadWindowState();
   const refWin = opts.parentWindow || getFocusedWindow();
   const isFirst = windows.size === 0;
   const bounds = isFirst ? state : cascadeBounds(state, refWin);
@@ -366,7 +374,8 @@ function createWindow(opts) {
     icon: path.join(__dirname, '..', 'assets', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false
+      contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false,
+      ...(isBenchEdit ? { backgroundThrottling: false } : {})
     }
   };
   if (bounds.x !== undefined && bounds.y !== undefined) { winOpts.x = bounds.x; winOpts.y = bounds.y; }
@@ -385,7 +394,7 @@ function createWindow(opts) {
 
   let saveStateTimer = null;
   const scheduleStateSave = () => {
-    if (!w || w.isDestroyed()) return;
+    if (!w || w.isDestroyed() || isBenchEdit) return;
     if (!w.isMaximized() && !w.isMinimized()) w._normalBounds = w.getBounds();
     clearTimeout(saveStateTimer);
     saveStateTimer = setTimeout(() => saveWindowState(w), 250);
@@ -462,7 +471,7 @@ function createWindow(opts) {
   });
   w.on('close', async (e) => {
     saveWindowState(w);
-    if (!w || w.isDestroyed() || meta.allowClose) return;
+    if (!w || w.isDestroyed() || meta.allowClose || isBenchEdit) return;
     e.preventDefault();
     if (meta.closePending) { focusWindow(w); return; }
     meta.closePending = true;
@@ -593,6 +602,7 @@ const windowManager = {
 
 app.on('open-file', (e, filePath) => {
   e.preventDefault();
+  if (isBenchEdit) return;
   if (app.isReady()) {
     openFileInWindow(filePath);
   } else {
@@ -600,7 +610,7 @@ app.on('open-file', (e, filePath) => {
   }
 });
 
-const gotLock = isSmoke ? true : app.requestSingleInstanceLock();
+const gotLock = !!isolatedMode || app.requestSingleInstanceLock();
 if (!gotLock) { app.quit(); }
 else {
   app.on('second-instance', (_e, argv, workingDir) => {
@@ -616,7 +626,12 @@ else {
 
   app.whenReady().then(() => {
     global.__markflowWindows = windowManager;
-    registerHandlers({ onRecentChange: buildMenu, trackRecent: !isSmoke, windowManager });
+    registerHandlers({ onRecentChange: isBenchEdit ? undefined : buildMenu, trackRecent: !isolatedMode, windowManager });
+    if (isBenchEdit) {
+      Menu.setApplicationMenu(null);
+      require('../test/bench-edit').run(createWindow);
+      return;
+    }
     buildMenu();
     if (isSmoke) { require('../test/smoke').run(); return; }
     const initialFiles = pendingOpenPaths.splice(0).concat(resolveArgPaths(process.argv, process.cwd()));
@@ -627,7 +642,7 @@ else {
 }
 
 app.on('before-quit', (e) => {
-  if (isSmoke) {
+  if (isolatedMode) {
     for (const w of windows) getMeta(w).allowClose = true;
     return;
   }
@@ -666,7 +681,7 @@ app.on('before-quit', (e) => {
   })();
 });
 
-app.on('window-all-closed', () => { if (!isMac) app.quit(); });
+app.on('window-all-closed', () => { if (!isMac && !isBenchEdit) app.quit(); });
 
 function send(action) {
   const w = getFocusedWindow();
