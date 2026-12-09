@@ -1,7 +1,7 @@
 {
   "name": "markflow",
   "productName": "Timaeus",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Timaeus — A calm, Typora-inspired WYSIWYG Markdown reader/editor that stays fast on multi-megabyte files (no 2MB ceiling).",
   "main": "electron/main.js",
   "author": "Timaeus contributors",
