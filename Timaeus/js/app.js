@@ -21,11 +21,7 @@
 
 
   function App() {
-    this.li = new MF.LineIndex('');
-    this.blocks = [];
-    this.refs = null;
-    this.idIndex = new Map();
-    this.originalText = '';
+    this.doc = new MF.DocumentModel();
     this.filePath = null;
     this.fileName = '未命名.md';
     this.fileMtime = null;
@@ -33,9 +29,7 @@
     this.folderData = null;
     this.sidebarTab = 'outline';
     this.dirty = false;
-    this._revision = 0;
     this._savedRevision = 0;
-    this._changeSeq = 0;
     this._docId = 0;
     this._openToken = 0;
     this._countsToken = 0;
@@ -50,8 +44,6 @@
     this._modalResolve = null;
     this.mode = 'live';
     this.settings = Object.assign({}, DEFAULTS);
-    this.undoStack = [];
-    this.redoStack = [];
     this.matches = [];
     this.matchPos = -1;
     this.findCase = false;
@@ -69,14 +61,29 @@
     this.formatContext = {};
     this.openMenu = null;
     this._ctxTable = null;
-    this._charCount = 0;
-    this._wordCount = 0;
-    this._countsReady = false;
     this._lastOpenMs = 0;
     this.dom = {};
     this.virt = null;
     this.editor = null;
   }
+
+  // Existing editor and renderer callers share the live document arrays.
+  var documentFields = {
+    li: 'li', blocks: 'blocks', idIndex: 'idIndex', refs: 'refs', _sourceLines: 'sourceLines',
+    undoStack: 'undoStack', redoStack: 'redoStack', _revision: 'revision', _changeSeq: 'changeSeq',
+    _charCount: 'charCount', _wordCount: 'wordCount', _countsReady: 'countsReady'
+  };
+  Object.keys(documentFields).forEach(function (key) {
+    var field = documentFields[key];
+    Object.defineProperty(App.prototype, key, {
+      get: function () { return this.doc[field]; },
+      set: function (value) { this.doc[field] = value; }
+    });
+  });
+
+  Object.defineProperty(App.prototype, 'originalText', {
+    get: function () { return this.doc && this.doc.li ? this.doc.li.text : ''; }
+  });
 
   App.prototype.init = function () {
     var self = this, d = this.dom;
@@ -536,6 +543,7 @@
   App.boot = boot;
   MF.App = App;
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+    require('./document-model.js');
     require('./app-document.js');
     require('./app-chrome.js');
   }

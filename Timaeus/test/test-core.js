@@ -1051,7 +1051,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   const shell = { MF, PF: {}, document: { readyState: 'loading', addEventListener() {} } };
   shell.window = shell;
   shell.globalThis = shell;
-  for (const mod of ['../js/app.js', '../js/app-document.js', '../js/app-chrome.js']) {
+  for (const mod of ['../js/document-model.js', '../js/app.js', '../js/app-document.js', '../js/app-chrome.js']) {
     vm.runInNewContext(fs.readFileSync(require.resolve(mod), 'utf8'), shell);
   }
   ok('MF.App and MF.Editor expose modular prototypes cleanly',

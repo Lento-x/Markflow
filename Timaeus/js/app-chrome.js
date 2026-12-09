@@ -491,7 +491,7 @@
         }
       }
       if (idx < n) setTimeout(step, 0);
-      else { self._wordCount = words; self._countsReady = true; self.updateStatus(); }
+      else { self.doc.setCounts(chars, words); self.updateStatus(); }
     })();
   };
 
@@ -515,7 +515,7 @@
     byId('pop-read').textContent = '约 ' + readMin + ' 分钟';
     byId('pop-words').textContent = (this._wordCount || 0).toLocaleString() + ' 词';
     byId('pop-chars').textContent = (this._charCount || 0).toLocaleString();
-    var lineCount = this.blocks.length ? this._sourceLines.total + 1 : 0;
+    var lineCount = this.blocks.length ? this.doc.totalSourceLines() : 0;
     byId('pop-lines').textContent = lineCount.toLocaleString();
     byId('pop-blocks').textContent = this.blocks.length.toLocaleString();
     byId('pop-dom').textContent = (this.virt ? this.virt.domNodes() : 0) + ' 个区块节点';
@@ -602,8 +602,8 @@
     var d = this.dom;
     if (!d.btnUndo) return;
     var editing = this.editor && this.editor.isEditing();
-    d.btnUndo.disabled = editing ? !this.editor.canUndo() : !this.undoStack.length;
-    d.btnRedo.disabled = editing ? !this.editor.canRedo() : !this.redoStack.length;
+    d.btnUndo.disabled = editing ? !this.editor.canUndo() : !this.doc.canUndo();
+    d.btnRedo.disabled = editing ? !this.editor.canRedo() : !this.doc.canRedo();
     d.btnSave.disabled = !!this._savePromise;
     d.btnSave.title = this._savePromise ? '正在保存…' : (this.dirty ? '保存未保存的修改 (Ctrl+S)' : '保存 (Ctrl+S)');
     d.btnSave.setAttribute('aria-label', this.dirty ? '保存（有未保存修改）' : '保存');

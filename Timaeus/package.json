@@ -8,7 +8,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node test/test-core.js && node test/test-persistence.js && node test/test-pack.js",
+    "test": "node test/test-core.js && node test/test-document-model.js && node test/test-persistence.js && node test/test-pack.js",
     "smoke": "electron . --smoke",
     "bench": "node test/bench-large.js",
     "bench:edit": "electron . --bench-edit",
