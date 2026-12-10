@@ -599,8 +599,8 @@
       '<button type="button" class="mf-tbl-btn" data-tbl-act="colLeft" title="在左侧插入列">+左列</button>' +
       '<button type="button" class="mf-tbl-btn" data-tbl-act="colRight" title="在右侧插入列">+右列</button>' +
       '<span class="mf-tbl-sep"></span>' +
-      '<button type="button" class="mf-tbl-btn danger" data-tbl-act="rowDel" title="删除当前行">删行</button>' +
-      '<button type="button" class="mf-tbl-btn danger" data-tbl-act="colDel" title="删除当前列">删列</button>'
+      '<button type="button" class="mf-tbl-btn danger" data-tbl-act="rowDel" title="删除行">删行</button>' +
+      '<button type="button" class="mf-tbl-btn danger" data-tbl-act="colDel" title="删除列">删列</button>'
     );
   }
 
@@ -750,17 +750,34 @@
     if (wrap) this.syncTableToolState(wrap);
   };
 
+  function selectedTableCell(node, table) {
+    var el = node && (node.nodeType === 1 ? node : node.parentElement);
+    var cell = el && el.closest('td,th');
+    return cell && cell.closest('table') === table ? cell : null;
+  }
+
   Editor.prototype.handleTableAction = function (act, wrap) {
     if (!wrap) return;
     var tbl = wrap.querySelector('table');
     if (!tbl || !tbl.rows.length) return;
-    var cell = this._activeCell && tbl.contains(this._activeCell) ? this._activeCell : tbl.rows[0].cells[0];
+    var header = tbl.rows[0];
+    var cell = selectedTableCell(this._activeCell, tbl) || header.cells[0];
     if (!cell) return;
-    this.syncRichHistoryCaret(wrap.closest('.mf-view'));
-    var row = cell.parentElement;
-    var rIdx = row.rowIndex;
+    var rIdx = cell.parentElement.rowIndex;
     var cIdx = cell.cellIndex;
-    var colCount = tbl.rows[0].cells.length;
+    var firstRow = rIdx, lastRow = rIdx, firstCol = cIdx, lastCol = cIdx;
+    var sel = global.getSelection();
+    var selecting = sel && !sel.isCollapsed;
+    var anchorCell = selecting && selectedTableCell(sel.anchorNode, tbl);
+    var focusCell = selecting && selectedTableCell(sel.focusNode, tbl);
+    if (anchorCell && focusCell) {
+      firstRow = Math.min(anchorCell.parentElement.rowIndex, focusCell.parentElement.rowIndex);
+      lastRow = Math.max(anchorCell.parentElement.rowIndex, focusCell.parentElement.rowIndex);
+      firstCol = Math.min(anchorCell.cellIndex, focusCell.cellIndex);
+      lastCol = Math.max(anchorCell.cellIndex, focusCell.cellIndex);
+    }
+    this.syncRichHistoryCaret(wrap.closest('.mf-view'));
+    var colCount = header.cells.length;
     var tbody = tbl.tBodies[0] || tbl.appendChild(document.createElement('tbody'));
 
     function makeCell(tag, align) {
@@ -770,6 +787,12 @@
       return td;
     }
 
+    function makeBodyRow() {
+      var tr = document.createElement('tr');
+      for (var c = 0; c < colCount; c++) tr.appendChild(makeCell('td', header.cells[c].style.textAlign));
+      return tr;
+    }
+
     if (act === 'alignLeft' || act === 'alignCenter' || act === 'alignRight') {
       var align = act === 'alignLeft' ? 'left' : act === 'alignCenter' ? 'center' : 'right';
       for (var r = 0; r < tbl.rows.length; r++) {
@@ -777,63 +800,56 @@
       }
       this.focusCell(cell, false);
     } else if (act === 'rowBelow' || act === 'rowAbove') {
-      var newTr = document.createElement('tr');
-      for (var c = 0; c < colCount; c++) {
-        var colAlign = tbl.rows[0].cells[c] ? tbl.rows[0].cells[c].style.textAlign : '';
-        newTr.appendChild(makeCell('td', colAlign));
-      }
-      if (rIdx === 0 && act === 'rowAbove') {
+      var above = act === 'rowAbove';
+      var edgeRow = tbl.rows[above ? firstRow : lastRow];
+      var newTr = makeBodyRow();
+      if (edgeRow === header) {
         tbody.insertBefore(newTr, tbody.firstChild);
-      } else if (rIdx === 0 && act === 'rowBelow') {
-        tbody.insertBefore(newTr, tbody.firstChild);
-      } else if (act === 'rowAbove') {
-        row.parentNode.insertBefore(newTr, row);
       } else {
-        row.parentNode.insertBefore(newTr, row.nextSibling);
+        edgeRow.parentNode.insertBefore(newTr, above ? edgeRow : edgeRow.nextSibling);
       }
       this.focusCell(newTr.cells[Math.min(cIdx, newTr.cells.length - 1)], true);
     } else if (act === 'rowDel') {
-      if (rIdx === 0) {
-        if (tbody.rows.length > 0) {
-          var promote = tbody.rows[0];
-          for (var p = 0; p < colCount; p++) {
-            tbl.rows[0].cells[p].innerHTML = promote.cells[p] ? promote.cells[p].innerHTML : '';
-          }
-          promote.remove();
-          this.focusCell(tbl.rows[0].cells[cIdx], false);
-        } else return;
-      } else {
-        var nextFocusRow = row.nextElementSibling || row.previousElementSibling || tbl.rows[0];
-        row.remove();
-        if (!tbody.rows.length) {
-          var blankTr = document.createElement('tr');
-          for (var b = 0; b < colCount; b++) blankTr.appendChild(makeCell('td', tbl.rows[0].cells[b].style.textAlign));
-          tbody.appendChild(blankTr);
-          nextFocusRow = blankTr;
+      if (firstRow === 0 && !tbody.rows.length && !(anchorCell && focusCell)) return;
+      var nextFocusRow = tbl.rows[lastRow + 1] || tbl.rows[firstRow - 1];
+      for (var d = lastRow; d >= Math.max(1, firstRow); d--) tbl.rows[d].remove();
+      if (firstRow === 0) {
+        var promote = tbody.rows[0];
+        for (var p = 0; p < colCount; p++) {
+          header.cells[p].innerHTML = promote && promote.cells[p] ? promote.cells[p].innerHTML : '';
         }
-        this.focusCell(nextFocusRow.cells[Math.min(cIdx, nextFocusRow.cells.length - 1)], false);
+        if (promote) promote.remove();
+        nextFocusRow = header;
       }
+      if (!tbody.rows.length) {
+        var blankTr = tbody.appendChild(makeBodyRow());
+        if (firstRow > 0) nextFocusRow = blankTr;
+      }
+      this.focusCell(nextFocusRow.cells[Math.min(cIdx, nextFocusRow.cells.length - 1)], false);
     } else if (act === 'colLeft' || act === 'colRight') {
-      var insertPos = act === 'colLeft' ? cIdx : cIdx + 1;
+      var insertPos = act === 'colLeft' ? firstCol : lastCol + 1;
+      var insertedCell;
       for (var rr = 0; rr < tbl.rows.length; rr++) {
         var tr = tbl.rows[rr];
         var tag = rr === 0 ? 'th' : 'td';
         var nc = makeCell(tag, '');
         if (rr === 0) nc.textContent = '新列';
         tr.insertBefore(nc, tr.cells[insertPos] || null);
+        if (rr === rIdx) insertedCell = nc;
       }
-      this.focusCell(tbl.rows[rIdx].cells[insertPos], false);
+      this.focusCell(insertedCell, false);
     } else if (act === 'colDel') {
-      if (colCount <= 1) {
+      if (colCount <= 1 || (firstCol === 0 && lastCol >= colCount - 1)) {
         var bIdx = this.editing;
         this.commit(false);
         this.doc.applyEdit(bIdx, '');
         return;
       }
       for (var rd = 0; rd < tbl.rows.length; rd++) {
-        if (tbl.rows[rd].cells[cIdx]) tbl.rows[rd].cells[cIdx].remove();
+        var cells = tbl.rows[rd].cells;
+        for (var cd = Math.min(lastCol, cells.length - 1); cd >= firstCol; cd--) cells[cd].remove();
       }
-      var targetCol = Math.max(0, Math.min(cIdx, tbl.rows[rIdx].cells.length - 1));
+      var targetCol = Math.min(firstCol, tbl.rows[rIdx].cells.length - 1);
       this.focusCell(tbl.rows[rIdx].cells[targetCol], false);
     }
 

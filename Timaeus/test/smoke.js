@@ -1068,6 +1068,122 @@ async function runSmoke() {
     tableCtxOps.md2.indexOf('新列') < 0 && tableCtxOps.hiddenOutside,
     { tableCtxMenu, tableCtxOps });
 
+  const selectionTableRow = row => `| ${Array.from({ length: 6 }, (_, col) => `R${row}C${col + 1}`).join(' | ')} |`;
+  const selectionTableMarkdown = [selectionTableRow(0), '| :--- | :---: | ---: | --- | --- | --- |',
+    ...[1, 2, 3, 4, 5, 6].map(selectionTableRow)].join('\n') + '\n';
+  async function openSelectionTable(markdown) {
+    const app = window.__app;
+    await app.openText(markdown, 'table-selection.md', null);
+    app.editor.enter(0, { atStart: true });
+    return app.editor.activeView().querySelector('table');
+  }
+  function selectionTableState(table) {
+    const cellText = cell => cell.textContent.replace(/\u200b/g, '').trim();
+    const cell = window.__app.editor._activeCell;
+    return {
+      rows: Array.from(table.rows, row => Array.from(row.cells, cellText)),
+      align: Array.from(table.rows[0].cells, cell => cell.style.textAlign),
+      focus: cell && table.contains(cell) ? [cell.parentElement.rowIndex, cell.cellIndex + 1] : null
+    };
+  }
+  async function selectAndEditTable(act, anchor, focus, options = {}) {
+    const state = await run(`(async (act, anchor, focus, options) => {
+      const table = await (${openSelectionTable})(options.markdown || ${JSON.stringify(selectionTableMarkdown)});
+      const cellAt = ([row, col], inTable = table) => inTable.rows[row].cells[col - 1];
+      const a = cellAt(anchor);
+      const app = window.__app;
+      app.editor.focusCell(a, false);
+      const selection = getSelection();
+      const otherTable = options.otherTable && app.dom.content.querySelectorAll('table')[1];
+      if (focus) {
+        const selectionTable = otherTable || table;
+        selection.setBaseAndExtent(cellAt(anchor, selectionTable), 0, cellAt(focus, selectionTable), 0);
+      }
+      if (options.menuCell) {
+        cellAt(options.menuCell).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        document.querySelector('#ctx-table-section [data-ctx-tbl="' + act + '"]').click();
+      } else {
+        table.closest('.mf-table-wrap').querySelector('[data-tbl-act="' + act + '"]').click();
+      }
+      if (!app.blocks.some(block => block.type === 'table')) return { removed: true };
+      return (${selectionTableState})(table);
+    })(${[act, anchor, focus, options].map(value => JSON.stringify(value)).join(',')})
+      .catch(error => ({ error: error.stack || String(error) }))`);
+    if (state.error) throw new Error(`Table action ${act} failed: ${state.error}`);
+    return state;
+  }
+  const tableRangeCases = [
+    { act: 'rowAbove', axis: 'row', expected: '0,1,2,,3,4,5,6', backwardFocus: [3, 2], forwardFocus: [3, 4] },
+    { act: 'rowBelow', axis: 'row', expected: '0,1,2,3,4,5,,6', backwardFocus: [6, 2], forwardFocus: [6, 4] },
+    { act: 'rowDel', axis: 'row', expected: '0,1,2,6', backwardFocus: [3, 2], forwardFocus: [3, 4] },
+    { act: 'colLeft', axis: 'col', expected: '1,2,new,3,4,5,6', backwardFocus: [5, 3], forwardFocus: [5, 3] },
+    { act: 'colRight', axis: 'col', expected: '1,2,3,4,5,new,6', backwardFocus: [5, 6], forwardFocus: [5, 6] },
+    { act: 'colDel', axis: 'col', expected: '1,2,6', backwardFocus: [5, 3], forwardFocus: [5, 3] }
+  ];
+  const rowIds = state => state.rows.map(row => row[0].match(/^R(\d+)/)?.[1] || '').join(',');
+  const colIds = row => row.map(cell => cell === '新列' || !cell ? 'new' : cell.split('C')[1]).join(',');
+  for (const { act, axis, expected, backwardFocus, forwardFocus } of tableRangeCases) {
+    const anchor = [5, axis === 'row' ? 2 : 5];
+    const focus = axis === 'row' ? [3, 4] : [5, 3];
+    const backward = await selectAndEditTable(act, anchor, focus);
+    const forward = await selectAndEditTable(act, focus, anchor);
+    const matches = state => axis === 'row'
+      ? rowIds(state) === expected && state.rows.every(row => row.length === 6)
+      : state.rows.length === 7 && state.rows.every(row => colIds(row) === expected);
+    rec(`table ${act} uses the same inclusive bounds in both selection directions`,
+      matches(backward) && matches(forward) && String(backward.focus) === String(backwardFocus) &&
+      String(forward.focus) === String(forwardFocus), { backward, forward });
+  }
+
+  const verticalColumn = await selectAndEditTable('colDel', [5, 3], [3, 3]);
+  rec('vertical table selection deletes only the endpoints’ shared column',
+    rowIds(verticalColumn) === '0,1,2,3,4,5,6' && verticalColumn.rows.every(row => colIds(row) === '1,2,4,5,6'), verticalColumn);
+
+  const promotedHeader = await selectAndEditTable('rowDel', [2, 2], [0, 4], { menuCell: [1, 5] });
+  const emptiedRows = await selectAndEditTable('rowDel', [6, 2], [0, 4]);
+  const emptiedBody = await selectAndEditTable('rowDel', [6, 2], [1, 4]);
+  const removedTable = await selectAndEditTable('colDel', [5, 6], [3, 1]);
+  rec('table menu uses the live row range and promotes the first surviving row with header alignment',
+    rowIds(promotedHeader) === '3,4,5,6' && promotedHeader.align.slice(0, 3).join(',') === 'left,center,right' &&
+    String(promotedHeader.focus) === '0,5', promotedHeader);
+  rec('table range deletion keeps the required blank rows or removes a full-width selection as a block',
+    emptiedRows.rows.length === 2 && emptiedRows.rows.every(row => row.length === 6 && row.every(cell => !cell)) &&
+    rowIds(emptiedBody) === '0,' && emptiedBody.rows[1].every(cell => !cell) && String(emptiedBody.focus) === '1,2' &&
+    removedTable.removed, { emptiedRows, emptiedBody, removedTable });
+
+  const otherTableSelection = await selectAndEditTable('rowDel', [5, 2], [3, 4], {
+    markdown: selectionTableMarkdown + '\n' + selectionTableMarkdown, otherTable: true, menuCell: [2, 5]
+  });
+  rec('table context action uses the clicked cell when the selection belongs to another table',
+    rowIds(otherTableSelection) === '0,1,3,4,5,6' && String(otherTableSelection.focus) === '2,5', otherTableSelection);
+
+  const headerOnlyTable = { markdown: selectionTableMarkdown.split('\n').slice(0, 2).join('\n') + '\n' };
+  const headerCaret = await selectAndEditTable('rowDel', [0, 1], null, headerOnlyTable);
+  const headerSelection = await selectAndEditTable('rowDel', [0, 3], [0, 1], headerOnlyTable);
+  rec('header-only table preserves a caret edit and clears all rows when selected',
+    rowIds(headerCaret) === '0' && headerSelection.rows.length === 2 &&
+    headerSelection.rows.every(row => row.every(cell => !cell)), { headerCaret, headerSelection });
+
+  const tableDragPoints = await run(`(async () => {
+    const table = await (${openSelectionTable})(${JSON.stringify(selectionTableMarkdown)});
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    function center(rect) {
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    }
+    function textCenter(row) {
+      const range = document.createRange();
+      range.selectNodeContents(table.rows[row].cells[1]);
+      return center(range.getBoundingClientRect());
+    }
+    const button = table.closest('.mf-table-wrap').querySelector('[data-tbl-act=rowDel]');
+    return { from: textCenter(5), to: textCenter(3), button: center(button.getBoundingClientRect()) };
+  })()`);
+  const tableDrag = await sendMouseDrag(tableDragPoints.from.x, tableDragPoints.from.y, tableDragPoints.to.x, tableDragPoints.to.y, false);
+  await sendMouseClick(tableDragPoints.button.x, tableDragPoints.button.y);
+  const draggedTable = await run(`(${selectionTableState})(window.__app.dom.content.querySelector('table'))`);
+  rec('dragging backward across table rows and clicking the inline toolbar deletes the full row interval',
+    !tableDrag.collapsed && rowIds(draggedTable) === '0,1,2,6' && String(draggedTable.focus) === '3,2', { tableDrag, draggedTable });
+
   const tableHeightAndZebra = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);a.setTheme("light");await a.openText("| 项目 | 数值 |"+nl+"| --- | --- |"+nl+"| 第一行 | 100 |"+nl+"| 第二行 | 200 |"+nl+"| 第三行 | 300 |"+nl+"| 第四行 | 400 |"+nl,"height-zebra.md",null);a.editor.enter(0,{atStart:true});var tbl=a.dom.content.querySelector("table");var row1=tbl.rows[1];a.editor.focusCell(row1.cells[0],false);a.editor.handleTableAction("rowBelow",tbl.closest(".mf-table-wrap"));var hText=tbl.rows[1].getBoundingClientRect().height;var hEmptyEditing=tbl.rows[2].getBoundingClientRect().height;a.editor.focusCell(tbl.rows[1].cells[0],false);var hEmptyBlurred=tbl.rows[2].getBoundingClientRect().height;a.editor.handleTableAction("colRight",tbl.closest(".mf-table-wrap"));var hEmptyAfterCol=tbl.rows[2].getBoundingClientRect().height;a.editor.commit(false);tbl=a.dom.content.querySelector("table");var hTextCommitted=tbl.rows[1].getBoundingClientRect().height;var hEmptyCommitted=tbl.rows[2].getBoundingClientRect().height;function isTransparent(str){return !str||str==="transparent"||/^rgba\\([^)]*,\\s*0\\s*\\)$/.test(str)||/\\/\\s*0\\s*\\)$/.test(str);}function bgOf(tr){return getComputedStyle(tr).backgroundColor;}var lightRows=Array.from(tbl.rows).map(bgOf);var zebraLight=!isTransparent(lightRows[0])&&isTransparent(lightRows[1])&&!isTransparent(lightRows[2])&&isTransparent(lightRows[3])&&!isTransparent(lightRows[4])&&lightRows[2]===lightRows[4];a.setTheme("dark");tbl=a.dom.content.querySelector("table");var darkRows=Array.from(tbl.rows).map(bgOf);var zebraDark=!isTransparent(darkRows[0])&&isTransparent(darkRows[1])&&!isTransparent(darkRows[2])&&isTransparent(darkRows[3])&&!isTransparent(darkRows[4])&&darkRows[2]===darkRows[4];a.setTheme("light");return {hText:Math.round(hText*10)/10,hEmptyEditing:Math.round(hEmptyEditing*10)/10,hEmptyBlurred:Math.round(hEmptyBlurred*10)/10,hEmptyAfterCol:Math.round(hEmptyAfterCol*10)/10,hTextCommitted:Math.round(hTextCommitted*10)/10,hEmptyCommitted:Math.round(hEmptyCommitted*10)/10,zebraLight,zebraDark,lightRows:lightRows.slice(0,5),darkRows:darkRows.slice(0,5)};})()');
   rec('newly added empty table rows keep identical height to populated rows before and after commit',
     Math.abs(tableHeightAndZebra.hEmptyEditing - tableHeightAndZebra.hText) <= 1.5 &&
