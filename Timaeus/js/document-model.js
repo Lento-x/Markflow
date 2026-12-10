@@ -4,7 +4,20 @@
 
   var MF = global.MF || (global.MF = {});
 
-  function DocumentModel() {
+  var STRUCTURAL_EXTENSIONS = ['tables', 'footnotes'];
+  function syntaxOptions(opts) {
+    var syntax = {};
+    STRUCTURAL_EXTENSIONS.forEach(function (key) { syntax[key] = !opts || opts[key] !== false; });
+    return syntax;
+  }
+
+  function sameSyntax(a, b) {
+    return !!a && STRUCTURAL_EXTENSIONS.every(key => a[key] === b[key]);
+  }
+
+  function DocumentModel(opts) {
+    this.syntax = syntaxOptions(opts);
+    this.syntaxChanged = false;
     this.li = new MF.LineIndex('');
     this.blocks = [];
     this.idIndex = new Map();
@@ -53,11 +66,20 @@
   }
 
   DocumentModel.prototype.load = function (text) {
-    var lexed = MF.lex(text);
+    var lexed = MF.lex(text, this.syntax);
     this.loadLexed(lexed.li, lexed.blocks, text);
   };
 
-  DocumentModel.prototype.loadLexed = function (li, blocks, text) {
+  DocumentModel.prototype.loadLexed = function (li, blocks, text, opts) {
+    if (opts) this.syntax = syntaxOptions(opts);
+    this.syntaxChanged = false;
+    this._installPartition(li, blocks, text);
+    this.undoStack = [];
+    this.redoStack = [];
+    this.revision = this.changeSeq = 0;
+  };
+
+  DocumentModel.prototype._installPartition = function (li, blocks, text) {
     if (!text) {
       if (!blocks.length) blocks = [createEmptyParagraph(0)];
       else {
@@ -73,10 +95,46 @@
     this.blocks = blocks;
     this._emptyStates = new WeakMap();
     this.rebuildIndexes();
-    this.undoStack = [];
-    this.redoStack = [];
-    this.revision = this.changeSeq = 0;
     this.clearCounts();
+  };
+
+  DocumentModel.prototype._repartition = function (text) {
+    var oldLi = this.li, blocks = this.blocks, old = 0;
+    var lexed = MF.lex(text, this.syntax);
+    var oldLines = this.totalSourceLines(), offsets = this.sourceLines.h;
+    this._installPartition(lexed.li, lexed.blocks, text);
+    var oldLine = 0, nextLine = 0;
+    for (var i = 0; i < this.blocks.length && old < blocks.length; i++) {
+      // Match surviving blocks at the same source line. Placeholder and blank
+      // blocks may share a source line, so consume only the actual match.
+      while (old < blocks.length && oldLine < nextLine) oldLine += offsets[old++];
+      for (var k = old; k < blocks.length && oldLine === nextLine; k++) {
+        var previous = blocks[k], current = this.blocks[i];
+        if (previous.type === current.type && !!previous.empty === !!current.empty &&
+            MF.blockText(oldLi, previous) === MF.blockText(this.li, current)) {
+          this.idIndex.delete(current.id);
+          current.id = previous.id;
+          this.idIndex.set(current.id, i);
+          while (old <= k) oldLine += offsets[old++];
+          break;
+        }
+        if (offsets[k]) break;
+      }
+      nextLine += this.sourceLines.get(i);
+    }
+    var receipt = makeReceipt(0, blocks.length, this.blocks, this.revision, oldLines, this.totalSourceLines(), true, true);
+    receipt.fullRefresh = true;
+    return receipt;
+  };
+
+  DocumentModel.prototype.setSyntax = function (opts) {
+    var syntax = syntaxOptions(opts);
+    if (sameSyntax(syntax, this.syntax)) return false;
+    this.syntax = syntax;
+    if (!this.blocks.length) return false;
+    this.syntaxChanged = true;
+    this._repartition(this.serialize());
+    return true;
   };
 
   DocumentModel.prototype.rebuildIndexes = function () {
@@ -197,6 +255,10 @@
     var beforeStats = this.countsReady ? this._measureDeltaStats(removed) : null;
     var afterStats = this.countsReady ? this._measureDeltaStats(nb) : null;
     var delta = nb.length - count, oldLines = this.totalSourceLines();
+    var patchAt = idx > 0 && this.blocks[idx - 1].type === 'blank' ? idx - 1 : idx;
+    var patchLine = this.sourceLines.prefix(patchAt);
+    var patchLead = patchAt !== idx ? this.blocks[patchAt] : null;
+    var patchTail = this.blocks[idx + count];
     spliceIndexed(this.blocks, this.idIndex, idx, count, nb);
     if (delta) this.sourceLines.splice(idx, count, nb, function () { return 0; });
     var firstLineUpdate = idx > 0 && this.blocks[idx - 1].type === 'blank' ? idx - 1 : idx;
@@ -221,6 +283,21 @@
         get before() { return this.beforeBlocks.map(function (b) { return MF.blockText(li, b); }).join(''); },
         get after() { return this.afterBlocks.map(function (b) { return MF.blockText(li, b); }).join(''); }
       };
+      // Saved block offsets refer to this specific line index, even if the
+      // grammar switches away and back before the history entry is replayed.
+      Object.defineProperty(change, 'sourceIndex', { value: li });
+      change.patchLine = patchLine;
+      Object.defineProperty(change, 'patchText', { value: function (undo) {
+        var parts = undo ? this.afterBlocks : this.beforeBlocks;
+        var raw = [];
+        if (patchLead) raw.push(patchLead);
+        raw = raw.concat(parts);
+        return raw.map(function (block, at) {
+          var next = raw[at + 1] || patchTail;
+          if (block.empty && !block.raw || block.type === 'blank' && next && next.ephemeral && next.empty && !next.raw) return '';
+          return MF.blockText(li, block);
+        }).join('');
+      } });
       Object.defineProperty(nb, 'change', { value: change });
     }
     return makeReceipt(idx, count, nb, this.revision, oldLines, this.totalSourceLines(), touchesRefs, anyHeading);
@@ -252,7 +329,7 @@
         (!idx || blocks[idx - 1].type === 'blank') && (end === n || (blocks[end].type === 'blank' && raw.endsWith('\n'))) &&
         raw.endsWith('\n') === MF.blockText(this.li, old).endsWith('\n') &&
         !(unmatchedFrontmatter(this.li, blocks[0]) && /^ {0,3}(?:---|\.\.\.)[ \t]*\r?$/m.test(raw))) {
-      var local = MF.relex(raw, this.sourceLines.prefix(idx), end === n);
+      var local = MF.relex(raw, this.sourceLines.prefix(idx), end === n, this.syntax);
       if (local.length === 1 && local[0].type === 'paragraph') return local;
     }
     return null;
@@ -274,7 +351,7 @@
     for (;;) {
       var text = prefix + this._rawRange(end, right - end);
       var eof = right === n;
-      parsed = text ? MF.expandBlankBlocks(null, MF.relex(text, base, eof), {
+      parsed = text ? MF.expandBlankBlocks(null, MF.relex(text, base, eof, this.syntax), {
         hasPrevOutside: left > 0, hasNextOutside: !eof
       }) : [createEmptyParagraph(base)];
       suffix = 0;
@@ -307,7 +384,7 @@
     } else if (batch) {
       // Visit original matches before reparsing any shared boundaries.
       var base = this.sourceLines.prefix(idx);
-      var local = newRaw ? MF.relex(newRaw, base) : [createEmptyParagraph(base)];
+      var local = newRaw ? MF.relex(newRaw, base, false, this.syntax) : [createEmptyParagraph(base)];
       plan = { idx: idx, count: count, blocks: local };
     } else {
       plan = this._parseReplacement(idx, count, newRaw);
@@ -346,9 +423,9 @@
     var old = this.blocks[idx];
     var beforeRaw = old.empty ? '' : MF.blockRaw(this.li, old);
     var base = this.sourceLines.prefix(idx);
-    var left = leftMd ? MF.relex(leftMd + '\n', base) : [createEmptyParagraph(base, true)];
+    var left = leftMd ? MF.relex(leftMd + '\n', base, false, this.syntax) : [createEmptyParagraph(base, true)];
     var blank = makeBlankBlock(base + 1);
-    var right = rightMd ? MF.relex(rightMd + '\n', base + 2) : [createEmptyParagraph(base + 2, /\n$/.test(beforeRaw))];
+    var right = rightMd ? MF.relex(rightMd + '\n', base + 2, false, this.syntax) : [createEmptyParagraph(base + 2, /\n$/.test(beforeRaw))];
     var receipt = this._replaceBlocks(idx, 1, left.concat([blank], right), false, opts && opts.beforeCommit);
     return this._finishEdit(receipt, true, idx + left.length + 1);
   };
@@ -460,7 +537,7 @@
         // mutating their entries. The line index has mutable typed arrays.
         var lines = this.sourceLines;
         staged = Object.assign(Object.create(DocumentModel.prototype), {
-          li: this.li, _emptyStates: this._emptyStates,
+          li: this.li, _emptyStates: this._emptyStates, syntax: this.syntax,
           blocks: this.blocks.slice(), idIndex: new Map(this.idIndex),
           sourceLines: Object.assign(Object.create(MF.HeightMap.prototype), lines, {
             h: lines.h.slice(), bit: lines.bit.slice(), ids: lines.ids.slice()
@@ -547,30 +624,50 @@
     return { idx: idx, count: from.length, blocks: to };
   }
 
+  DocumentModel.prototype._replaySourceHistory = function (op, undo, opts) {
+    if (!this.syntaxChanged) return null;
+    var steps = op.batch ? (undo ? op.batch.slice().reverse() : op.batch) : [op];
+    var text = this.serialize();
+    for (var i = 0; i < steps.length; i++) {
+      var step = steps[i];
+      if (!step.patchText) return null;
+      var li = new MF.LineIndex(text);
+      var at = li.lineStart(step.patchLine);
+      if (at === undefined) return null;
+      var before = step.patchText(undo);
+      if (!text.startsWith(before, at)) return null;
+      text = text.slice(0, at) + step.patchText(!undo) + text.slice(at + before.length);
+    }
+    if (opts && opts.beforeCommit) opts.beforeCommit();
+    return this._repartition(text);
+  };
+
   DocumentModel.prototype._replayHistory = function (undo, opts) {
     var stack = undo ? this.undoStack : this.redoStack, op = stack[stack.length - 1];
     if (!op || this.revision !== (undo ? op.afterRevision : op.beforeRevision)) return null;
     var plan;
-    if (op.batch) {
+    if (op.batch && op.batch.every(step => step.sourceIndex === this.li)) {
       if (!op.batch.length) return null;
       // Validate overlapping ranges against each intermediate state off-document.
       var draft = this.blocks.slice(), index = new Map(this.idIndex);
       for (var i = 0; i < op.batch.length; i++) {
         var sub = op.batch[undo ? op.batch.length - 1 - i : i];
         plan = historyRange(this.li, draft, index, sub, undo);
-        if (!plan) return null;
+        if (!plan) break;
         spliceIndexed(draft, index, plan.idx, plan.count, plan.blocks);
       }
-      var first = 0, tail = 0;
-      while (first < draft.length && draft[first] === this.blocks[first]) first++;
-      while (tail < draft.length - first && tail < this.blocks.length - first &&
-             draft[draft.length - 1 - tail] === this.blocks[this.blocks.length - 1 - tail]) tail++;
-      plan = { idx: first, count: this.blocks.length - first - tail, blocks: draft.slice(first, draft.length - tail) };
-    } else {
+      if (plan) {
+        var first = 0, tail = 0;
+        while (first < draft.length && draft[first] === this.blocks[first]) first++;
+        while (tail < draft.length - first && tail < this.blocks.length - first &&
+               draft[draft.length - 1 - tail] === this.blocks[this.blocks.length - 1 - tail]) tail++;
+        plan = { idx: first, count: this.blocks.length - first - tail, blocks: draft.slice(first, draft.length - tail) };
+      }
+    } else if (op.sourceIndex === this.li) {
       plan = historyRange(this.li, this.blocks, this.idIndex, op, undo);
     }
-    if (!plan) return null;
-    var receipt = this._replaceBlocks(plan.idx, plan.count, plan.blocks, true, opts && opts.beforeCommit);
+    var receipt = plan ? this._replaceBlocks(plan.idx, plan.count, plan.blocks, true, opts && opts.beforeCommit) :
+      this._replaySourceHistory(op, undo, opts);
     if (!receipt) return null;
     stack.pop();
     (undo ? this.redoStack : this.undoStack).push(op);

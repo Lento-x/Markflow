@@ -24,6 +24,218 @@ function makeDoc(bytes) {
   let s = ''; while (s.length < bytes) s += unit; return s;
 }
 
+async function checkGfmEditing() {
+  const pathToNote = path.join(SHOTS, 'gfm-footnote-roundtrip.md');
+  const noteText = [
+    '正文引用[^长注]。', '', '[^长注]: 第一段脚注。', '紧邻的懒续行。', '', '    第二段脚注。', '',
+    '    - 无序列表', '      1. 有序子项', '', '    > 脚注引用块', '', '        缩进代码', '',
+    '\t~~~text', '\t围栏代码', '\t~~~', '', '顶格正文。', '[^短一]: 单行', '[^短二]: 相邻'
+  ].join('\r\n') + '\r\n';
+  fs.writeFileSync(pathToNote, noteText, 'utf8');
+  const notes = await run('(' + (async (file, original) => {
+    const a = window.__app;
+    const write = a.dom.content;
+    const checkbox = name => document.getElementById('set-' + name);
+    const preset = name => document.querySelector('#settings [data-act="' + name + '"]');
+    const select = (view, text) => a.editor.selectText(view, text);
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const start = () => {
+      a.toggleSettings();
+      document.getElementById('settings-tab-markdown').click();
+    };
+    function noteStructure() {
+      const body = write.querySelector('#fn-长注 .mf-fn-body');
+      return !!body && ['p', 'ul ol', 'blockquote', 'pre'].every(sel => body.querySelector(sel)) &&
+        body.querySelectorAll('pre').length === 2 && body.textContent.includes('懒续行') &&
+        body.textContent.includes('第二段脚注') && !body.textContent.includes('顶格正文') &&
+        ['长注', '短一', '短二'].every(id => a.blocks.some(b => b.footnoteId === id));
+    }
+
+    a.setMode('live');
+    const sample = [
+      '[^1]: 这是脚注第一段。', '',
+      '    这是脚注第二段（开启脚注/GFM时为普通段落，关闭时才渲染为代码块）。', '',
+      '    1. 脚注内的有序列表项', '', '    > 脚注内的引用块', '',
+      '这是顶格的正文段落（此处脚注已终结）。'
+    ].join('\n');
+    await a.openText(sample, 'multi-paragraph-footnote-example.md', null);
+    start();
+    preset('extGFM').click();
+    const sampleBody = write.querySelector('#fn-1 .mf-fn-body');
+    const sampleGfm = checkbox('footnotes').checked && sampleBody?.querySelector('p:nth-child(2)')?.textContent.includes('这是脚注第二段') &&
+      !!sampleBody.querySelector('ol') && !!sampleBody.querySelector('blockquote') && !sampleBody.querySelector('pre') &&
+      !sampleBody.textContent.includes('这是顶格的正文段落') && a.doc.serialize() === sample;
+    preset('extCM').click();
+    const sampleCommonMark = !checkbox('footnotes').checked && !write.querySelector('#fn-1') &&
+      write.querySelector('pre')?.textContent.includes('这是脚注第二段') && a.doc.serialize() === sample;
+    a.closeSettings();
+
+    await a.openDoc(await PF.read(file));
+    const saved = a._savedRevision;
+    const theme = a.settings.theme;
+    start();
+    checkbox('sanitize').click();
+    preset('extGFM').click();
+    const gfm = preset('extGFM').getAttribute('aria-pressed') === 'true' && checkbox('footnotes').checked &&
+      !checkbox('sanitize').checked && noteStructure() && !!write.querySelector('.mf-fnref');
+
+    preset('extCM').click();
+    const commonMark = preset('extCM').getAttribute('aria-pressed') === 'true' && !checkbox('footnotes').checked &&
+      !write.querySelector('.mf-footnote-def, .mf-fnref') && write.textContent.includes('[^长注]:') &&
+      a.blocks.some(b => b.type === 'code');
+
+    checkbox('footnotes').click();
+    const onlyFootnotes = !document.querySelector('#settings .settings-presets .active') &&
+      !checkbox('tables').checked && !checkbox('strike').checked && noteStructure();
+
+    preset('extAll').click();
+    const all = preset('extAll').getAttribute('aria-pressed') === 'true' && noteStructure() &&
+      a.doc.revision === saved && a._savedRevision === saved && !a.dirty && a.doc.serialize() === original &&
+      a.settings.theme === theme && a.mode === 'live' && !checkbox('sanitize').checked;
+    checkbox('sanitize').click();
+    a.closeSettings();
+
+    const idx = a.blocks.findIndex(b => b.footnoteId === '长注');
+    a.virt.scrollToIndex(idx, 'center');
+    a.editor.enter(idx);
+    const view = a.editor.activeView();
+    select(view, '第二段脚注');
+    document.execCommand('insertText', false, '第二段已改');
+    const draft = a.editor.hasUncommittedChanges();
+    start();
+    preset('extCM').click();
+    const draftCommitted = draft && !a.editor.isEditing() && a.dirty && a._savedRevision === saved &&
+      a.doc.serialize() === original.replace('第二段脚注', '第二段已改');
+    preset('extAll').click();
+    a.closeSettings();
+    const savedEdit = await a.save();
+    const savedRevision = a.doc.revision;
+    const stable = savedEdit && !a.dirty && a._savedRevision === savedRevision &&
+      write.querySelector('#fn-长注 .mf-fn-body blockquote').textContent.includes('脚注引用块');
+
+    // Enter at the end of the second paragraph and type inside the note.
+    a.editor.enter(a.blocks.findIndex(b => b.footnoteId === '长注'));
+    const editView = a.editor.activeView();
+    select(editView, '第二段已改。');
+    getSelection().collapseToEnd();
+    editView.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    document.execCommand('insertText', false, '新增脚注段。');
+    const withEnter = a.serialize();
+    const enter = withEnter.includes('    第二段已改。\r\n\r\n    新增脚注段。\r\n\r\n    - 无序列表') &&
+      a.blocks.some(b => b.footnoteId === '长注' && MF.blockText(a.li, b).includes('新增脚注段'));
+    a.undo();
+    await frame();
+    return { sampleGfm, sampleCommonMark, gfm, commonMark, onlyFootnotes, all, draftCommitted, stable, enter, restored: !a.dirty, withEnter };
+  }).toString() + ')(' + JSON.stringify(pathToNote) + ',' + JSON.stringify(noteText) + ')');
+  const disk = fs.readFileSync(pathToNote, 'utf8') === noteText.replace('第二段脚注', '第二段已改');
+  rec('GFM footnote preferences repartition live, preserve drafts and save the Chinese note losslessly',
+    notes.sampleGfm && notes.sampleCommonMark && notes.gfm && notes.commonMark && notes.onlyFootnotes && notes.all && notes.draftCommitted &&
+    notes.stable && notes.enter && notes.restored && disk, { ...notes, disk });
+
+  const extensions = await run('(' + (async () => {
+    const a = window.__app;
+    const write = a.dom.content;
+    const tick = String.fromCharCode(96);
+    const open = raw => a.openText(raw, 'gfm-extensions.md', null);
+    const opt = (key, value) => {
+      const control = document.getElementById('set-' + key);
+      if (control.checked !== value) control.click();
+    };
+    const input = (view, from, to) => {
+      a.editor.selectText(view, from);
+      document.execCommand('insertText', false, to);
+    };
+    const tableSource = ['**左** | *中* | 右', ':--- | :---: | ---:', '甲\\|乙 | ' + tick + '丙\\|丁' + tick +
+      ' | [右](https://example.com) | 多余', '短行', '- 表格外', ''].join('\n');
+    await open(tableSource);
+    const rows = write.querySelector('table')?.rows;
+    const tableLayout = rows?.length === 3 && rows[1].cells.length === 3 && rows[2].cells[2].textContent === '' &&
+      rows[1].cells[0].textContent === '甲|乙' && rows[1].cells[1].textContent === '丙|丁' && !write.textContent.includes('多余') &&
+      rows[0].cells[1].style.textAlign === 'center' && write.querySelector(':scope .mf-block-list');
+    const tableBytes = a.doc.serialize() === tableSource;
+    a.editor.enter(0);
+    input(a.editor.activeView(), '甲|乙', '修改|管道');
+    const tableRaw = a.serialize();
+    const tableEdit = tableRaw.includes('修改\\|管道') && tableRaw.includes(tick + '丙\\|丁' + tick) &&
+      write.querySelector('td code')?.textContent === '丙|丁';
+    opt('tables', false);
+    const tableOff = !write.querySelector('table') && a.blocks[0].type === 'paragraph' && a.doc.serialize() === tableRaw;
+    opt('tables', true);
+
+    const nested = ['[^任]: [x] 伪标记', '', '\t> - [x]abc', '\t> - [x]', '\t> - 文内 [x] 标记',
+      '\t> - [ ] 父任务', '\t>   1. [ ] 子任务', ''].join('\r\n');
+    await open(nested);
+    write.querySelectorAll('.mf-task')[1]?.click();
+    const clicked = nested.replace('1. [ ] 子任务', '1. [x] 子任务');
+    const taskExact = a.doc.serialize() === clicked && write.querySelectorAll('.mf-task').length === 2;
+    a.editor.enter(0);
+    input(a.editor.activeView(), '父任务', '已编辑父任务');
+    write.querySelectorAll('.mf-task')[1]?.click();
+    const draftRaw = a.serialize();
+    const taskDraft = draftRaw.includes('已编辑父任务') && draftRaw.includes('1. [ ] 子任务') &&
+      draftRaw.includes('[^任]: [x] 伪标记') && draftRaw.includes('文内 [x] 标记');
+    opt('tasks', false);
+    const taskOff = !write.querySelector('.mf-task') && write.textContent.includes('[ ] 子任务');
+    opt('tasks', true);
+
+    await open('- [x] 清空我\n');
+    a.editor.enter(0);
+    input(a.editor.activeView(), '清空我', '');
+    const emptyRaw = a.serialize();
+    write.querySelector('.mf-task')?.click();
+    const emptyTask = emptyRaw === '- [x] \n' && a.doc.serialize() === '- [ ] \n';
+
+    const linkSrc = '开头 ~单~ ~~双 ' + tick + '~代码~' + tick + '~~，~~~普通~~~ ' +
+      '（https://example.com/a(b)）。 www.example.com， mail@example.com； <https://e.com> <a@e.com>\n';
+    await open(linkSrc);
+    const inline = write.querySelectorAll('del').length === 2 && write.querySelector('del code')?.textContent === '~代码~' &&
+      write.querySelectorAll('.mf-bare').length === 3 &&
+      write.querySelector('.mf-bare')?.getAttribute('href') === 'https://example.com/a(b)';
+    a.editor.enter(0);
+    input(a.editor.activeView(), '开头', '新开头');
+    const inlineRaw = a.serialize();
+    opt('autolink', false);
+    opt('strike', false);
+    const inlineOff = !write.querySelector('del,.mf-bare') && write.querySelectorAll('a').length === 2 &&
+      write.textContent.includes('~单~') && inlineRaw.includes('www.example.com， mail@example.com； <https://e.com> <a@e.com>');
+    opt('strike', true);
+    opt('autolink', true);
+
+    const blocklist = 'script style iframe textarea title xmp noembed noframes plaintext';
+    const tags = blocklist.split(' ').map(tag => '<' + tag + '>占位</' + tag + '>').join(' ');
+    await open(tags + '<span onclick="">安全块</span>\n\n行内 ' + tags + '<span onclick="">安全行</span>\n');
+    const filter = !write.querySelector(blocklist.replaceAll(' ', ',') + ',[onclick]') &&
+      write.querySelectorAll('.mf-view span').length === 2 && write.textContent.includes('<plaintext>占位</plaintext>');
+    opt('html', false);
+    const htmlOff = !write.querySelector('.mf-view span:not([data-mf-html-source])') &&
+      write.textContent.includes('<span onclick="">安全行</span>');
+    const literalIdx = a.blocks.findIndex(b => b.type === 'paragraph');
+    a.editor.enter(literalIdx);
+    input(a.editor.activeView(), '行内', '新行内');
+    const htmlRaw = a.serialize();
+    const htmlRoundTrip = htmlRaw.includes('新行内 ' + tags + '<span onclick="">安全行</span>');
+    opt('html', true);
+    await open('行内 <span onclick="">惰性占位</span>\n');
+    opt('sanitize', false);
+    const sanitizeOff = !!write.querySelector('span[onclick]');
+    opt('sanitize', true);
+    await open('前缀\n');
+    a.editor.enter(0, { atStart: false });
+    document.execCommand('insertText', false, ' ~实时 ' + tick + '内~码' + tick + '~');
+    const strikeTrigger = !!a.editor.activeView()?.querySelector('del code') &&
+      a.serialize().includes('~实时 ' + tick + '内~码' + tick + '~');
+    await open('正文[^嵌套]\n\n> [^嵌套]: 引用内脚注\n');
+    const nestedJump = a.scrollToAnchor('fn-嵌套') && a.scrollToAnchor('fnref-嵌套') &&
+      !!write.querySelector('blockquote #fn-嵌套');
+    return { table: !!(tableLayout && tableBytes && tableEdit && tableOff), taskExact, taskDraft, taskOff,
+      emptyTask, inline, inlineOff, filter, htmlOff, htmlRoundTrip, sanitizeOff, strikeTrigger, nestedJump, draftRaw, tableRaw, inlineRaw, emptyRaw, htmlRaw: htmlRoundTrip ? undefined : htmlRaw };
+  }).toString() + ')()');
+  const { table, taskExact, taskDraft, taskOff, emptyTask, inline, inlineOff, filter, htmlOff, htmlRoundTrip,
+    sanitizeOff, strikeTrigger, nestedJump } = extensions;
+  rec('GFM table, nested task, autolink, strike and HTML switches survive rich editing',
+    table && taskExact && taskDraft && taskOff && emptyTask && inline && inlineOff && filter && htmlOff && htmlRoundTrip && sanitizeOff && strikeTrigger && nestedJump, extensions);
+}
+
 async function checkThemePersistence() {
   const manager = global.__markflowWindows;
   const settingsFile = path.join(app.getPath('userData'), 'settings.json');
@@ -583,8 +795,8 @@ async function runSmoke() {
   rec('every remaining toolbar action uses the current selection', Object.keys(formats).every(k => formats[k].ok), formats);
   const listRoundTrip = await run('(async()=>{const a=window.__app;var nl=String.fromCharCode(10);await a.openText(["- 父项","  - 子项","- [ ] 待办",""].join(nl),"list.md",null);var view=a.dom.content.querySelector(".mf-view");a.editor.enter(0);a.editor.selectText(view,"父项");document.execCommand("insertText",false,"修改项");var raw=a.serialize();return {raw:raw,ok:raw.indexOf("- 修改项")>=0&&raw.indexOf("- 子项")>=0&&raw.indexOf("- [ ] 待办")>=0};})()');
   rec('rich list editing preserves nesting and task markers', listRoundTrip.ok, listRoundTrip);
-  const emptyTask = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);async function scenario(editing){await a.openText("- [ ]"+nl,"empty-task.md",null);if(editing)a.editor.enter(0);var box=a.dom.content.querySelector(".mf-task"),calls=[],original=a.applyEdit;a.applyEdit=function(idx,raw){calls.push(raw);return original.call(this,idx,raw);};box.click();await new Promise(r=>setTimeout(r,0));a.applyEdit=original;return {calls:calls,checked:box.checked,raw:a.serialize(),currentChecked:!!(a.dom.content.querySelector(".mf-task")||{}).checked,currentHasTask:!!a.dom.content.querySelector(".mf-task"),blocks:a.blocks.map(function(b){return {type:b.type,raw:MF.blockText(a.li,b)};}),html:a.dom.content.innerHTML};}return {plain:await scenario(false),editing:await scenario(true)};})()');
-  rec('clicking an empty task preserves and checks its Markdown source', emptyTask.plain.raw.indexOf('- [x]') >= 0 && emptyTask.editing.raw.indexOf('- [x]') >= 0 && emptyTask.plain.currentChecked && emptyTask.editing.currentChecked && emptyTask.plain.currentHasTask && emptyTask.editing.currentHasTask, emptyTask);
+  const emptyTask = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);async function scenario(editing){await a.openText("- [ ] "+nl,"empty-task.md",null);if(editing)a.editor.enter(0);var box=a.dom.content.querySelector(".mf-task"),calls=[],original=a.applyEdit;a.applyEdit=function(idx,raw){calls.push(raw);return original.call(this,idx,raw);};box.click();await new Promise(r=>setTimeout(r,0));a.applyEdit=original;return {calls:calls,checked:box.checked,raw:a.serialize(),currentChecked:!!(a.dom.content.querySelector(".mf-task")||{}).checked,currentHasTask:!!a.dom.content.querySelector(".mf-task"),blocks:a.blocks.map(function(b){return {type:b.type,raw:MF.blockText(a.li,b)};}),html:a.dom.content.innerHTML};}return {plain:await scenario(false),editing:await scenario(true)};})()');
+  rec('clicking an empty task preserves and checks its Markdown source', emptyTask.plain.raw === '- [x] \n' && emptyTask.editing.raw === '- [x] \n' && emptyTask.plain.currentChecked && emptyTask.editing.currentChecked && emptyTask.plain.currentHasTask && emptyTask.editing.currentHasTask, emptyTask);
   const taskList = [];
   for (const editing of [false, true]) {
     await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10);await a.openText("- [ ] 第一项"+nl+"  - 子项一"+nl+"  - 子项二"+nl+"- [ ] 第二项"+nl+"- [x] 已完成"+nl,"task-list.md",null);if(' + editing + ')a.editor.enter(0);})()');
@@ -730,6 +942,7 @@ async function runSmoke() {
   const optionLogic = await run('(function(){var a=window.__app;a.action("extGFM");var gfm=document.querySelector("[data-act=extGFM]").classList.contains("active");var tables=document.getElementById("set-tables");tables.checked=false;tables.dispatchEvent(new Event("change",{bubbles:true}));var custom=!document.querySelector(".settings-presets .active");var html=document.getElementById("set-html");html.checked=false;html.dispatchEvent(new Event("change",{bubbles:true}));var sanitizeDisabled=document.getElementById("set-sanitize").disabled;var htmlOffCustom=!document.querySelector(".settings-presets .active");a.action("extAll");var restored=document.querySelector("[data-act=extAll]").classList.contains("active")&&!document.getElementById("set-sanitize").disabled&&document.getElementById("set-html").checked;return {gfm:gfm,custom:custom,sanitizeDisabled:sanitizeDisabled,htmlOffCustom:htmlOffCustom,restored:restored};})()');
   rec('extension presets and sanitize dependency stay in sync', optionLogic.gfm && optionLogic.custom && optionLogic.sanitizeDisabled && optionLogic.htmlOffCustom && optionLogic.restored, optionLogic);
   await run('window.__app.toggleSettings()');
+  await checkGfmEditing();
   const panels = await run('(function(){var a=window.__app;a.openFind();var find=a.dom.settings.classList.contains("hidden")&&!a.dom.findbar.classList.contains("hidden")&&document.getElementById("btn-find").getAttribute("aria-pressed")==="true";a.toggleSettings();var settings=a.dom.findbar.classList.contains("hidden")&&!a.dom.settings.classList.contains("hidden")&&document.getElementById("btn-settings").getAttribute("aria-pressed")==="true";a.closeSettings();return {find:find,settings:settings};})()');
   rec('find/settings panels and pressed states stay consistent', panels.find && panels.settings, panels);
   const settingsShortcuts = await run('(' + (() => {

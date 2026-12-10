@@ -58,7 +58,7 @@ eq('exactly one table (--- is not a table)', r.blocks.filter(b => b.type === 'ta
 /* --- list identity per CommonMark --- */
 const lists = r.blocks.filter(b => b.type === 'list');
 eq('bullet and ordered are separate lists', lists.length, 2);
-eq('bullet list item count', lists[0].items.length, 5);
+eq('bullet list item count', lists[0].items.length, 4);
 ok('ordered list detected', lists[1].ordered === true && lists[1].startNum === 1);
 
 /* "1984." must not split a paragraph */
@@ -260,7 +260,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   const refOpts = { refs: refDefs, baseUrl: 'file:///D:/docs/' };
   const [refGuide, refImage, refDuplicate] = refBlocks;
   eq('reference definition block partition', refDoc.blocks.map(b => b.type).join(' '),
-    'paragraph refdef refdef refdef paragraph paragraph refdef refdef blank');
+    'paragraph refdef refdef refdef paragraph footnote refdef refdef blank');
   eq('reference blocks preserve CRLF before caching', refDoc.blocks.map(b => MF.blockText(refDoc.li, b)).join(''), referenceSource);
   eq('reference blocks preserve CRLF after raw materialization', refDoc.blocks.map(b => MF.blockRaw(refDoc.li, b)).join(''), referenceSource);
   eq('reference definition keeps exact label', refGuide.label, 'Read \t Me');
@@ -445,7 +445,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
 
   /* ============ 7b. Block rendering (DOM-free) ============ */
   const R = (src, opts) => {
-    const r2 = MF.lex(src);
+    const r2 = MF.lex(src, opts);
     return r2.blocks.filter(b => b.type !== 'blank')
       .map(b => MF.renderBlock(r2.li, b, opts || {}, 0)).join('');
   };
@@ -483,9 +483,9 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   const tasks = R('- [ ] open\n- [x] done\n');
   eq('two task checkboxes', (tasks.match(/class="mf-task"/g) || []).length, 2);
   eq('one checked', (tasks.match(/checked/g) || []).length, 1);
-  const originalTask = MF.lex('# 标题\n\n- [ ]\n');
+  const originalTask = MF.lex('# 标题\n\n- [ ] \n');
   const originalTaskBlock = originalTask.blocks.find(b => b.type === 'list');
-  const editedTask = MF.relex('- [x]\n', originalTaskBlock.start)[0];
+  const editedTask = MF.relex('- [x] \n', originalTaskBlock.start)[0];
   const editedTaskItem = editedTask.items[editedTask.items.length - 1];
   ok('relex shifts list item ranges with the block', editedTaskItem.start === originalTaskBlock.start && editedTaskItem.end === originalTaskBlock.start + 1, JSON.stringify(editedTask.items));
   const editedTaskHtml = MF.renderBlock(originalTask.li, editedTask, {}, 0);
@@ -535,7 +535,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
 
   /* ============ 7c. Extension gating: GFM off => CommonMark ============ */
   const CM = { tables: false, tasks: false, strike: false, autolink: false, mark: false, footnotes: false, math: false };
-  const Ropt = (src, o) => { const r3 = MF.lex(src); return r3.blocks.filter(b => b.type !== 'blank').map(b => MF.renderBlock(r3.li, b, o, 0)).join(''); };
+  const Ropt = (src, o) => { const r3 = MF.lex(src, o); return r3.blocks.filter(b => b.type !== 'blank').map(b => MF.renderBlock(r3.li, b, o, 0)).join(''); };
   const tblSrc = '| a | b |\n|---|---|\n| 1 | 2 |\n';
   ok('gfm off: table becomes paragraph', !/<table/.test(Ropt(tblSrc, CM)), Ropt(tblSrc, CM));
   ok('gfm on: table renders', /<table/.test(Ropt(tblSrc, {})));
@@ -575,6 +575,111 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   ok('html off escapes block', !/<div/.test(Ropt('<div>hi</div>\n', { html: false })));
   ok('html off escapes inline', !/<div/.test(MF.inline.render('<div>hi</div>', { html: false })));
   ok('html on renders block', Ropt('<div>hi</div>\n', {}).includes('<div'));
+
+  /* GFM structure, nested source mapping, and independent inline switches. */
+  const gfmTable = [
+    '**左** | *中* | [右](https://e.com)',
+    ':--- | :---: | ---:',
+    'a\\|b | ' + BT + 'c\\|d' + BT + ' | [^注] | 丢弃',
+    '短行', '2. 表格外有序列表', '> 表格外引用', ''
+  ].join('\n');
+  const tableDoc = MF.lex(gfmTable);
+  const tableHtml = R(gfmTable);
+  eq('GFM table stops at a list and quote', tableDoc.blocks.map(b => b.type).join(' '), 'table list quote blank');
+  eq('GFM table cell padding and truncation', (tableHtml.match(/<td[ >]/g) || []).length, 6);
+  ok('GFM table aligns and renders escaped pipes and inline syntax',
+    /<strong>左<\/strong>/.test(tableHtml) && /<em>中<\/em>/.test(tableHtml) &&
+    ['text-align:left', 'text-align:center', 'text-align:right', '>a|b</td>', '>c|d</code>', '>短行</td>',
+      'href="https://e.com"', 'mf-fnref'].every(s => tableHtml.includes(s)) && !tableHtml.includes('丢弃'), tableHtml);
+  eq('GFM table Markdown source survives render', tableDoc.blocks.map(b => MF.blockText(tableDoc.li, b)).join(''), gfmTable);
+  eq('GFM table plain copy uses header width',
+    MF.blockToPlainText(tableDoc.li, tableDoc.blocks[0], {}), '左\t中\t右\na|b\tc|d\t注\n短行\t\t');
+  eq('aligned single-column table can omit both outer pipes',
+    MF.lex('head\n:---:\nbody').blocks[0].type, 'table');
+  eq('GFM rejects mismatched header and delimiter cell counts', MF.lex('a | b\n| --- |\nvalue').blocks[0].type, 'paragraph');
+  eq('table off restores a Setext heading and following paragraph', MF.lex('| x |\n---\nrest\n', { tables: false })
+    .blocks.filter(b => b.type !== 'blank').map(b => b.type).join(' '), 'heading paragraph');
+  ok('table off applies to nested quote parsing', !R('> a | b\n> --- | ---\n> c | d', { tables: false }).includes('<table'));
+
+  const notes = [
+    '正文[^多段]。', '', '[^多段]: 第一段', '懒续行', '', '    第二段', '',
+    '    - 无序', '      1. 嵌套有序', '', '    > 引用', '',
+    '        缩进代码', '', '\t' + F, '\t围栏代码', '\t' + F, '', '顶格结束',
+    '[^一]: 单行', '[^二]: 相邻', ''
+  ].join('\r\n');
+  const noteDoc = MF.lex(notes);
+  const note = noteDoc.blocks.find(b => b.footnoteId === '多段');
+  const noteHtml = MF.renderBlock(noteDoc.li, note, {}, 0);
+  ok('multiblock footnotes recurse with lazy text, Tab, lists, quote and both code forms',
+    ['懒续行', '第二段</p>', '<ul', '<ol', '<blockquote', '缩进代码</code>', '围栏代码</code>']
+      .every(s => noteHtml.includes(s)) && (noteHtml.match(/<pre/g) || []).length === 2 &&
+      !MF.blockText(noteDoc.li, note).includes('顶格结束'), noteHtml);
+  eq('multiblock footnote preserves every CRLF and terminal boundary',
+    noteDoc.blocks.map(b => MF.blockText(noteDoc.li, b)).join(''), notes);
+  eq('adjacent footnotes remain separate', noteDoc.blocks.filter(b => b.type === 'footnote').map(b => b.footnoteId).join(' '), '多段 一 二');
+  const notesOff = MF.lex(notes, { footnotes: false });
+  ok('footnotes off leaves literal definition and independent indented code',
+    notesOff.blocks.some(b => b.type === 'code') && !notesOff.blocks.some(b => b.type === 'footnote') &&
+    R(notes, { footnotes: false }).includes('[^多段]: 第一段'));
+  const fnLink = '[^link]: https://e.com';
+  eq('footnote-like label can be a CommonMark reference with footnotes off',
+    MF.lex(fnLink, { footnotes: false }).blocks[0].type, 'refdef');
+  eq('unindented line cannot become a lazy continuation inside a footnote code fence',
+    MF.lex('[^f]: 首段\n\n    ~~~\n    代码\n\n    仍是代码\n顶格\n').blocks[1].type, 'paragraph');
+  const noteExport = MF.renderDocument(noteDoc.li, noteDoc.blocks, {});
+  ok('footnote export emits nested structure without editing metadata', /id="fn-多段"/.test(noteExport) &&
+    /<blockquote/.test(noteExport) && !/mf-fn-label|data-mf-fn-part|data-mf-fn-source/.test(noteExport));
+
+  const tasksSrc = ['[^n]: 正文 [x] 假', '', '    > - [x]abc', '    > - [x]', '    > - 内容 [x] 假',
+    '    > - ' + BT + '[x] 代码' + BT, '    > -     [x] 缩进代码', '    > - [ ] ',
+    '    >   1. [X]\t有序', '    >   2. [ ] # 仍是段落', '', '顶格'].join('\r\n');
+  const taskDoc = MF.lex(tasksSrc);
+  const taskBlock = taskDoc.blocks[0];
+  const taskRaw = MF.blockText(taskDoc.li, taskBlock);
+  const strictTasks = MF.renderBlock(taskDoc.li, taskBlock, {}, 0);
+  const taskPositions = Array.from(strictTasks.matchAll(/data-task-at="(\d+)"/g), m => +m[1]);
+  eq('task marker positions map through CRLF note, quote and list prefixes',
+    JSON.stringify(taskPositions), JSON.stringify([taskRaw.indexOf('- [ ] ') + 3, taskRaw.indexOf('1. [X]') + 4,
+      taskRaw.indexOf('2. [ ]') + 4]));
+  ok('task marker only applies to a first paragraph', strictTasks.includes('[x]abc') && /# 仍是段落<\/p>/.test(strictTasks) &&
+    !R('- 前一段\n\n  [x] 后一段\n- [ ] 标题\n  ===\n').includes('mf-task'));
+  ok('bare task-like text and disabled tasks display literally',
+    !R('[x] 文本\n\n' + F + '\n- [x] 代码\n' + F + '\n').includes('mf-task') &&
+    !R(tasksSrc, { tasks: false }).includes('mf-task') && R(tasksSrc, { tasks: false }).includes('[X]'));
+
+  const strike = MF.inline.render('中文，~甲~ ~~乙 丙 ' + BT + '~代码~' + BT + '~~；~~~三~~~');
+  ok('strike uses equal runs, ignores escaped delimiters and code spans',
+    strike.includes('>甲</del>') && strike.includes('乙 丙 <code class="mf-code">~代码~</code></del>') &&
+    (strike.match(/<\/del>/g) || []).length === 2 && strike.includes('~~~三~~~'), strike);
+  for (const literal of ['~错~~', '~~错~', '\\~假~', '\\~~假~~']) {
+    ok('strike does not match unequal or escaped runs ' + literal, !MF.inline.render(literal).includes('<del'));
+  }
+  eq('strike disabled keeps both lengths literal', MF.inline.render('~甲~ ~~乙~~', { strike: false }), '~甲~ ~~乙~~');
+  eq('strike leaves long plain text untouched', MF.inline.render('普通文本'.repeat(12000)), '普通文本'.repeat(12000));
+
+  const urls = '（https://example.com/a(b)）。 www.example.com/path， a+b@example.com； ' +
+    '<https://angle.example.com> <name@example.com>';
+  const urlsHtml = MF.inline.render(urls);
+  ok('extended autolinks handle balanced parentheses, www, mail and trailing punctuation',
+    ['href="https://example.com/a(b)"', 'href="http://www.example.com/path"', 'href="mailto:a+b@example.com"',
+      'href="mailto:name@example.com"', '</a>）。', '</a>，', '</a>；'].every(s => urlsHtml.includes(s)), urlsHtml);
+  ok('extended autolink removes only unmatched trailing closing parentheses',
+    MF.inline.render('(https://example.com/a(b)))').includes('>https://example.com/a(b)</a>))'));
+  eq('angle URL and email remain when bare autolinks are disabled',
+    (MF.inline.render(urls, { autolink: false, html: false }).match(/<a /g) || []).length, 2);
+
+  const tagNames = 'script style iframe textarea title xmp noembed noframes plaintext'.split(' ');
+  const tags = tagNames.map(tag => '<' + tag + '>placeholder</' + tag + '>').join(' ');
+  const safeTag = '<span onclick="" title="on display">文本</span>';
+  for (const src of [tags + ' ' + safeTag, '行内 ' + tags + ' ' + safeTag]) {
+    const safeHtml = R(src, { html: true, sanitize: true });
+    ok('one sanitizer filters the GFM tag set in ' + (src === tags + ' ' + safeTag ? 'block' : 'inline') + ' HTML',
+      tagNames.every(tag => safeHtml.includes('&lt;' + tag + '&gt;') && !safeHtml.includes('<' + tag + '>')) &&
+      !safeHtml.includes('onclick=') && safeHtml.includes('title="on display"'), safeHtml);
+  }
+  const unfiltered = R('行内 ' + safeTag, { html: true, sanitize: false });
+  ok('raw HTML and sanitize are independent', unfiltered.includes('onclick=""') &&
+    R('行内 ' + safeTag, { html: false, sanitize: false }).includes('&lt;span'));
 
   /* ============ 7d. Typora theme engine + extra rendering types ============ */
   const T = MF.Typora;

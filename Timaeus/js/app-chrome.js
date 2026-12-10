@@ -142,7 +142,18 @@
   App.prototype.refreshView = function () {
     if (!this.commitActiveEdit()) return false;
     if (this.editor) this.editor.clearDocSelection(false);
+    var oldTop = this.virt.visibleRange().first;
+    var anchor = this.doc.sourceLineOf(Math.max(0, oldTop));
+    var repartitioned = this.doc.setSyntax(this.settings);
     this.virt.setDocument(this.li, this.blocks, true);
+    if (repartitioned) {
+      var idx = this.doc.sourceLines.indexAt(anchor - 1);
+      if (idx !== oldTop) this.virt.scrollToIndex(idx, 'start');
+      this.editor.lastIndex = -1;
+      this.buildOutline();
+      this.updateStatus(true);
+      if (this.finder) this.finder.onDocumentEdit();
+    }
     return true;
   };
 
@@ -438,26 +449,21 @@
       var hIdx = this.indexOfId(hid);
       if (hIdx >= 0) { this.virt.scrollToIndex(hIdx, 'start'); return true; }
     }
-    if (/^fn-(.+)$/.test(anchor)) {
-      var fnId = anchor.slice(3);
-      var fnPrefix = '[^' + fnId + ']:';
+    var footnote = /^(fn|fnref)-(.+)$/.exec(anchor);
+    if (footnote && this.settings.footnotes !== false) {
+      var definition = footnote[1] === 'fn';
+      var needle = '[^' + footnote[2] + ']' + (definition ? ':' : '');
+      var renderedId = 'id="' + MF.escapeHtml(anchor) + '"';
+      var opts = this.renderOpts();
       for (var i = 0; i < this.blocks.length; i++) {
-        if (this.blocks[i].type === 'paragraph' && MF.blockText(this.li, this.blocks[i]).replace(/^[ \t]+/, '').indexOf(fnPrefix) === 0) {
-          this.virt.scrollToIndex(i, 'center');
-          return true;
-        }
-      }
-    }
-    if (/^fnref-(.+)$/.test(anchor)) {
-      var refNeedle = '[^' + anchor.slice(6) + ']';
-      for (var j = 0; j < this.blocks.length; j++) {
-        var b = this.blocks[j];
-        if (b.type === 'blank') continue;
-        var bTxt = MF.blockText(this.li, b);
-        if (bTxt.indexOf(refNeedle) >= 0 && bTxt.replace(/^[ \t]+/, '').indexOf(refNeedle + ':') !== 0) {
-          this.virt.scrollToIndex(j, 'center');
-          return true;
-        }
+        var b = this.blocks[i];
+        if (definition && !/^(footnote|quote|list)$/.test(b.type)) continue;
+        if (/^(blank|code|html|refdef)$/.test(b.type) || !MF.blockText(this.li, b).includes(needle)) continue;
+        if (!MF.renderBlock(this.li, b, opts, 0).includes(renderedId)) continue;
+        this.virt.scrollToIndex(i, 'center');
+        var target = document.getElementById(anchor);
+        if (target) target.scrollIntoView({ block: 'nearest' });
+        return true;
       }
     }
     // Match heading text slug
@@ -908,6 +914,10 @@
     var previous = this._settingsBaseline;
     var changed = Object.keys(settings).filter(function (k) { return settings[k] !== previous[k]; });
     if (!changed.length) return;
+    var syntaxChanged = changed.some(function (key) {
+      return /^(tables|tasks|strike|autolink|mark|footnotes|math|frontmatter|html|sanitize)$/.test(key);
+    });
+    if (syntaxChanged && !this.commitActiveEdit()) return;
     changed.forEach(function (k) { this.settings[k] = settings[k]; }, this);
     this._settingsBaseline = settings;
     this.mirrorSettings();
@@ -915,7 +925,8 @@
     if (changed.includes('theme')) this.applyTheme(this.settings.theme);
     if (changed.includes('autoSave')) this.scheduleAutoSave();
     this.syncSettingsUI();
-    this.refreshSettingsView();
+    if (syntaxChanged) this.refreshView();
+    else this.refreshSettingsView();
   };
   App.prototype.refreshSettingsView = function () {
     if (this.blocks.length && !this.editor.isEditing()) this.virt.setDocument(this.li, this.blocks, true);
@@ -949,11 +960,7 @@
   };
   App.prototype.syncExtensionPresets = function () {
     var s = this.settings;
-    var presets = {
-      extCM: { tables: false, tasks: false, strike: false, autolink: false, mark: false, footnotes: false, math: false, frontmatter: false, html: true },
-      extGFM: { tables: true, tasks: true, strike: true, autolink: true, mark: false, footnotes: false, math: false, frontmatter: false, html: true },
-      extAll: { tables: true, tasks: true, strike: true, autolink: true, mark: true, footnotes: true, math: true, frontmatter: true, html: true }
-    };
+    var presets = H.EXTENSION_PRESETS;
     Object.keys(presets).forEach(function (name) {
       var expected = presets[name];
       var active = Object.keys(expected).every(function (k) { return (s[k] !== false) === expected[k]; });
@@ -1033,9 +1040,9 @@
     byId('set-typewriter').addEventListener('change', function () { if (this.checked !== self.settings.typewriter) self.toggleTypewriter(); });
     byId('set-toolbar').addEventListener('change', function () { if (this.checked !== self.settings.showToolbar) self.toggleToolbar(); });
     ['tables', 'tasks', 'strike', 'autolink', 'mark', 'footnotes', 'math', 'frontmatter', 'html'].forEach(function (k) {
-      byId('set-' + k).addEventListener('change', function () { self.settings[k] = this.checked; self.saveSettings(); self.syncSettingsUI(); self.refreshView(); });
+      byId('set-' + k).addEventListener('change', function () { self.setExtensions({ [k]: this.checked }); });
     });
-    byId('set-sanitize').addEventListener('change', function () { self.settings.sanitize = this.checked; self.saveSettings(); self.refreshView(); });
+    byId('set-sanitize').addEventListener('change', function () { self.setExtensions({ sanitize: this.checked }); });
   };
   App.prototype.isSettingsOpen = function () { return !this.dom.settings.classList.contains('hidden'); };
   App.prototype.toggleSettings = function () {
@@ -1077,7 +1084,14 @@
     this.toast('已恢复默认设置');
     return true;
   };
-  App.prototype.setExtensions = function (map) { Object.assign(this.settings, map); this.saveSettings(); this.syncSettingsUI(); this.refreshView(); };
+  App.prototype.setExtensions = function (map) {
+    // Commit with the old grammar before either the model or renderer changes.
+    if (!this.commitActiveEdit()) { this.syncSettingsUI(); return false; }
+    Object.assign(this.settings, map);
+    this.saveSettings();
+    this.syncSettingsUI();
+    return this.refreshView();
+  };
 
   /* ---------------- export / print ---------------- */
   App.prototype.buildExportHtml = function () {

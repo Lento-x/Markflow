@@ -341,7 +341,8 @@
       }
     }
 
-    var stripAttrs = ['data-mf-inline-id', 'data-mf-open', 'data-mf-close', 'data-mf-sep', 'data-mf-ref', 'data-mf-ref-style', 'contenteditable', 'spellcheck'];
+    var stripAttrs = ['data-mf-inline-id', 'data-mf-open', 'data-mf-close', 'data-mf-sep', 'data-mf-ref', 'data-mf-ref-style',
+      'data-mf-fn-source', 'data-mf-fn-part', 'data-mf-fn-initial', 'data-task-at', 'data-mf-autolink', 'data-mf-url-text', 'data-mf-html-source', 'contenteditable', 'spellcheck'];
     var els = div.querySelectorAll('*');
     for (var e = 0; e < els.length; e++) {
       var el = els[e];
@@ -412,6 +413,8 @@
     root.appendChild(this.cloneRangeWithInlineAncestors(range, this.viewport.getContent()));
     root.querySelectorAll(DOC_SELECTION_SKIP).forEach(function (el) { el.remove(); });
     if (!root.textContent.replace(/\u200b/g, '') && !root.querySelector('img,hr,.mf-math-block')) return '';
+    // A partial range contains only the selected fragment of a note.
+    root.querySelectorAll('[data-mf-fn-source]').forEach(function (el) { el.removeAttribute('data-mf-fn-source'); });
     return MF.viewToMarkdown(root, opts);
   };
 

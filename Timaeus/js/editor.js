@@ -470,7 +470,7 @@
       return { unwrap: true };
     }
     if (tag === 'DEL' || tag === 'S' || tag === 'STRIKE') {
-      return (openTxt === '~~' && closeTxt === '~~') ? { valid: true } : { unwrap: true };
+      return (openTxt === closeTxt && /^~{1,2}$/.test(openTxt)) ? { valid: true } : { unwrap: true };
     }
     if (tag === 'MARK') {
       return (openTxt === '==' && closeTxt === '==') ? { valid: true } : { unwrap: true };
@@ -1367,25 +1367,28 @@
   };
 
   Editor.prototype.toggleTask = function (idx, checkbox) {
-    var targetId = this.doc.getBlock(idx) ? this.doc.getBlock(idx).id : null;
-    var boxen = this.viewport.getMountedElement(idx);
-    var which = boxen ? Array.prototype.indexOf.call(boxen.querySelectorAll('.mf-task'), checkbox) : 0;
-    var checked = !!checkbox.checked;
-    if (which < 0) return;
-    if (this.editing >= 0) {
+    var block = this.doc.getBlock(idx);
+    if (!block) return;
+    var checked = checkbox.checked;
+    if (idx === this.editing && this.rich && (this.changed || !checkbox.hasAttribute('data-task-at'))) {
+      // Serialize the checkbox in the draft DOM, where its item may have moved
+      // or may have been inserted since the source offsets were assigned.
+      this.markChanged();
       this.commit(false);
-      if (targetId !== null) idx = this.doc.indexOfId(targetId);
+      return;
     }
-    var b = this.doc.getBlock(idx);
-    if (!b) return;
-    var raw = this.doc.getBlockText(b);
-    var seen = -1;
-    var out = raw.replace(/(\[[ xX]\])(?=\s|$)/g, function (m) {
-      seen++;
-      if (seen !== which) return m;
-      return checked ? '[x]' : '[ ]';
-    });
-    if (out !== raw) this.doc.applyEdit(idx, out);
+    var marker = checkbox.getAttribute('data-task-at');
+    if (marker === null) return;
+    var at = Number(marker);
+    var raw = this.doc.getBlockText(block);
+    if (this.editing >= 0) {
+      if (!this.commit(false)) return;
+      idx = this.doc.indexOfId(block.id);
+      var target = this.doc.getBlock(idx);
+      if (!target || this.doc.getBlockText(target) !== raw) return;
+    }
+    if (!/^\[[ xX]\][ \t]/.test(raw.slice(at - 1, at + 3))) return;
+    this.doc.applyEdit(idx, raw.slice(0, at) + (checked ? 'x' : ' ') + raw.slice(at + 1));
   };
 
   Editor.prototype.isRichBlock = function (b) {
@@ -1410,6 +1413,10 @@
     var target = view;
     if (view.children.length) {
       target = atStart ? view.firstElementChild : view.lastElementChild;
+      if (target.classList.contains('mf-footnote-def')) {
+        var noteBody = target.querySelector(':scope > .mf-fn-body');
+        if (noteBody && noteBody.children.length) target = atStart ? noteBody.firstElementChild : noteBody.lastElementChild;
+      }
       if (target.classList.contains('mf-table-wrap')) {
         var cells = target.querySelectorAll('th,td');
         if (cells.length) target = atStart ? cells[0] : cells[cells.length - 1];
@@ -1760,6 +1767,7 @@
       this.prepareFootnoteRefs(view);
       this.prepareQuoteMarkers(view);
       if (view.querySelector('table')) this.prepareTableTools(view);
+      MF.snapshotFootnotes(view, this.ui.getRenderOpts());
       if (opts.focus !== false) {
         try { view.focus({ preventScroll: true }); } catch (e) { view.focus(); }
         if (opts.caretOffset != null) {
@@ -1879,6 +1887,7 @@
         var hadNl = !!b.hadNl || /\n$/.test(oldRaw) || (idx + 1 < this.doc.blockCount());
         var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: hadNl });
         newRaw = MF.viewToMarkdown(view, opts);
+        if (/\r\n/.test(oldRaw)) newRaw = restoreRawSeparators(oldRaw, rawBody(newRaw));
       } catch (e) {
         this.ui.toast('暂时无法回写此区块，请继续编辑或使用源码模式。');
         return false;
@@ -1999,18 +2008,20 @@
     var tag = host.tagName;
 
     // Inside <li>: typing "[ ] " or "[x] " turns bullet item into a task item!
-    if (tag === 'LI' && !host.classList.contains('mf-li-task') && this.ui.getSettings().tasks !== false) {
+    var firstItem = tag === 'LI' ? host : tag === 'P' && host.parentElement.tagName === 'LI' &&
+      host.parentElement.firstElementChild === host ? host.parentElement : null;
+    if (firstItem && !firstItem.classList.contains('mf-li-task') && this.ui.getSettings().tasks !== false) {
       var taskInLi = /^\[([ xX])\][ \u00a0]$/.exec(lead);
       if (taskInLi) {
         if (inputHistory) this.recordRichHistory(inputHistory);
         textNode.nodeValue = textNode.nodeValue.slice(offset) || '\u200b';
-        host.classList.add('mf-li-task');
+        firstItem.classList.add('mf-li-task');
         var cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.className = 'mf-task';
         cb.setAttribute('data-task', '1');
         cb.checked = taskInLi[1].toLowerCase() === 'x';
-        host.insertBefore(cb, host.firstChild);
+        firstItem.insertBefore(cb, firstItem.firstChild);
         var r0 = document.createRange();
         r0.setStart(textNode, 0); r0.collapse(true);
         var s0 = global.getSelection(); s0.removeAllRanges(); s0.addRange(r0);
@@ -2118,13 +2129,12 @@
     var patterns = [
       ['img', /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/],
       ['link', /(?<!!)\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/],
-      s.footnotes !== false ? ['fnref', /(?<![\\!])\[\^([^\]\s]+)\]/] : null,
+      s.footnotes !== false ? ['fnref', /(?<![\\!])\[\^([^\]\s]+)\](?!:)/] : null,
       ['code', /(?<!`)`([^`\n\u200b]+)`(?!`)/],
       s.math !== false ? ['math', /(?<![\\$])\$(?!\s)([^$\n\u200b]+?\S)\$(?!\$)/] : null,
       ['boldItalic', /(\*\*\*|___)(?=\S)([^*\n\u200b]+?\S)\1/],
       ['bold', /(?<!\*)\*\*(?=\S)([^*\n\u200b]+?\S)\*\*(?!\*)/],
       ['boldU', /(?<!\w)__(?=\S)([^_\n\u200b]+?\S)__(?!\w)/],
-      s.strike !== false ? ['strike', /(?<!~)~~(?=\S)([^~\n\u200b]+?\S)~~(?!~)/] : null,
       s.mark !== false ? ['mark', /(?<!=)==(?=\S)([^=\n\u200b]+?\S)==(?!=)/] : null,
       ['italic', /(?<!\*)\*(?=\S)([^*\n\u200b]+?\S)\*(?!\*)/]
     ];
@@ -2140,6 +2150,15 @@
           kind = patterns[p][0];
         }
       }
+    }
+    if (s.strike !== false && sub.endsWith('~') && full.charAt(offset) !== '~') {
+      MF.inline.strikeRanges(sub).forEach(function (pair) {
+        if (pair.end !== offset || (match && match.index < pair.start)) return;
+        var delimiter = '~'.repeat(pair.size);
+        match = [sub.slice(pair.start), sub.slice(pair.start + pair.size, pair.end - pair.size), delimiter];
+        match.index = pair.start;
+        kind = 'strike';
+      });
     }
     if (!match) return false;
 
@@ -2191,7 +2210,11 @@
       if (kind === 'boldU') { el.setAttribute('data-mf-open', '__'); el.setAttribute('data-mf-close', '__'); }
     } else if (kind === 'strike') {
       el = document.createElement('del');
-      el.textContent = match[1];
+      el.innerHTML = MF.renderInline(match[1], this.ui.getRenderOpts());
+      if (match[2] === '~') {
+        el.setAttribute('data-mf-open', '~');
+        el.setAttribute('data-mf-close', '~');
+      }
     } else if (kind === 'mark') {
       el = document.createElement('mark');
       el.textContent = match[1];
@@ -3402,11 +3425,14 @@
     }
 
     // Backspace / Delete at block boundaries
+    var insideNote = anchorEl && anchorEl.closest('.mf-fn-body');
     if (e.key === 'Backspace' && sel && sel.isCollapsed && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      if (this.handleRichBackspace(e, richView, sel, anchorEl)) return;
+      if (insideNote && this.richBoundary(richView, true)) { e.preventDefault(); return; }
+      if (!insideNote && this.handleRichBackspace(e, richView, sel, anchorEl)) return;
     }
     if (e.key === 'Delete' && sel && sel.isCollapsed && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (this.richBoundary(richView, false)) {
+        if (insideNote) { e.preventDefault(); return; }
         if (this.mergeWithNextBlock(richView)) { e.preventDefault(); return; }
       }
     }
@@ -3458,6 +3484,25 @@
     if (!sel || !sel.rangeCount) return false;
     var range = sel.getRangeAt(0);
 
+    var noteBody = anchorEl && anchorEl.closest('.mf-fn-body');
+    var noteParagraph = noteBody && anchorEl.closest('p');
+    if (noteParagraph && noteParagraph.parentElement === noteBody && !e.shiftKey) {
+      e.preventDefault();
+      range.deleteContents();
+      var tail = document.createRange();
+      tail.selectNodeContents(noteParagraph);
+      tail.setStart(range.endContainer, range.endOffset);
+      var nextNoteParagraph = document.createElement('p');
+      nextNoteParagraph.className = 'mf-p';
+      nextNoteParagraph.appendChild(tail.extractContents());
+      if (!nextNoteParagraph.firstChild) nextNoteParagraph.appendChild(document.createElement('br'));
+      if (!noteParagraph.firstChild) noteParagraph.appendChild(document.createElement('br'));
+      noteParagraph.after(nextNoteParagraph);
+      this.placeCaret(nextNoteParagraph, true);
+      this.markChanged();
+      return true;
+    }
+
     // 1. Inside List Item (UL / OL / Task)
     var li = anchorEl && anchorEl.closest ? anchorEl.closest('li') : null;
     if (li && view.contains(li)) {
@@ -3474,6 +3519,17 @@
         if (outerLi) {
           this.exec('outdent');
           this.normalizeRichView(view);
+          this.markChanged();
+          return true;
+        }
+        if (noteBody && noteBody.contains(parentList)) {
+          var afterList = document.createElement('p');
+          afterList.className = 'mf-p';
+          afterList.appendChild(document.createElement('br'));
+          parentList.after(afterList);
+          li.remove();
+          if (!parentList.querySelector('li')) parentList.remove();
+          this.placeCaret(afterList, true);
           this.markChanged();
           return true;
         }
@@ -3539,7 +3595,7 @@
           e.preventDefault();
           var qIdx = this.editing;
           var outerBq = bq.parentElement && bq.parentElement.closest ? bq.parentElement.closest('blockquote') : null;
-          if (outerBq && view.contains(outerBq)) {
+          if ((outerBq && view.contains(outerBq)) || (noteBody && noteBody.contains(bq))) {
             qP.remove();
             var steppedP = document.createElement('p');
             steppedP.className = 'mf-p';

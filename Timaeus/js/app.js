@@ -16,6 +16,11 @@
     mark: true, footnotes: true, math: true, frontmatter: true, html: true, sanitize: true,
     theme: 'light'
   };
+  var EXTENSION_PRESETS = {
+    extCM: { tables: false, tasks: false, strike: false, autolink: false, mark: false, footnotes: false, math: false, frontmatter: false, html: true },
+    extGFM: { tables: true, tasks: true, strike: true, autolink: true, mark: false, footnotes: true, math: false, frontmatter: false, html: true },
+    extAll: { tables: true, tasks: true, strike: true, autolink: true, mark: true, footnotes: true, math: true, frontmatter: true, html: true }
+  };
   var THEME_NAMES = { light: '浅色', dark: '深色', sepia: '护眼', paper: '学术纸面', terminal: '终端', newsprint: '报纸', pastel: '柔彩', nord: '冷灰', ink: '高对比' };
   var BT = String.fromCharCode(96); var FENCE = BT + BT + BT;
 
@@ -111,6 +116,7 @@
 
     this.content = d.content;
     this.loadSettings();
+    this.doc.setSyntax(this.settings);
     this.applySettings();
     this.applyTheme(this.settings.theme);
 
@@ -422,9 +428,9 @@
         document.execCommand(cut ? 'cut' : 'copy');
         return true;
       case 'ctxPaste': return this.pasteAsPlainText();
-      case 'extCM': return this.setExtensions({ tables: false, tasks: false, strike: false, autolink: false, mark: false, footnotes: false, math: false, frontmatter: false, html: true });
-      case 'extGFM': return this.setExtensions({ tables: true, tasks: true, strike: true, autolink: true, mark: false, footnotes: false, math: false, frontmatter: false, html: true });
-      case 'extAll': return this.setExtensions({ tables: true, tasks: true, strike: true, autolink: true, mark: true, footnotes: true, math: true, frontmatter: true, html: true });
+      case 'extCM':
+      case 'extGFM':
+      case 'extAll': return this.setExtensions(EXTENSION_PRESETS[act]);
       case 'settingsReset': return this.resetSettings();
       case 'export': return this.toggleMenu('export-menu');
       case 'exportHtml': return this.exportHtml();
@@ -644,6 +650,7 @@
     byId: byId,
     DEFAULTS: DEFAULTS,
     THEME_NAMES: THEME_NAMES,
+    EXTENSION_PRESETS: EXTENSION_PRESETS,
     BT: BT,
     FENCE: FENCE
   };

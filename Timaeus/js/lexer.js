@@ -129,8 +129,8 @@
     return { url: url, title: title };
   }
 
-  function parseRefDefLine(li, i, line) {
-    if (!/^ {0,3}\[(?!\^)/.test(line)) return null;
+  function parseRefDefLine(li, i, line, opts) {
+    if (!/^ {0,3}\[/.test(line) || (opts.footnotes !== false && /^ {0,3}\[\^/.test(line))) return null;
     var match = REF_LABEL.exec(line.slice(0, 512));
     if (!match) return null;
     var label = match[1];
@@ -163,8 +163,8 @@
     };
   }
 
-  function scanRefDef(li, i, hardTo, line) {
-    var def = parseRefDefLine(li, i, line);
+  function scanRefDef(li, i, hardTo, line, opts) {
+    var def = parseRefDefLine(li, i, line, opts);
     if (!def || def.end > hardTo) return null;
     return { end: def.end, block: mkBlock('refdef', i, def.end, def) };
   }
@@ -195,10 +195,10 @@
   }
 
   /** True when a line unambiguously begins a new block (blocks lazy continuation). */
-  function startsNewBlock(line) {
+  function startsNewBlock(line, opts) {
     return RE.blank.test(line) || RE.atx.test(line) || RE.fence.test(line) ||
            RE.hr.test(line) || RE.quote.test(line) || RE.mathFence.test(line) ||
-           RE.html.test(line) || RE.footnoteDef.test(line);
+           RE.html.test(line) || (opts.footnotes !== false && RE.footnoteDef.test(line));
   }
 
   /* ====================================================================== *
@@ -281,11 +281,14 @@
     return { end: j, block: mkBlock('frontmatter', i, j) };
   }
 
+  function closingFence(open) {
+    var ch = open[2].charAt(0) === '~' ? '~' : '\\x60';
+    return new RegExp('^ {0,3}' + ch + '{' + open[2].length + ',}[ \\t]*$');
+  }
+
   function scanFence(li, i, hardTo, m) {
-    var ch = m[2].charAt(0);
-    var len = m[2].length;
     var info = m[3].trim();
-    var closeRe = new RegExp('^ {0,3}' + (ch === '~' ? '~' : '\\x60') + '{' + len + ',}[ \\t]*$');
+    var closeRe = closingFence(m);
     var j = i + 1;
     var closed = false;
     while (j < hardTo) {
@@ -317,7 +320,7 @@
     return { end: j, block: mkBlock('math', i, j, { oneLine: false, closed: closed }) };
   }
 
-  function scanQuote(li, i, hardTo) {
+  function scanQuote(li, i, hardTo, opts) {
     var j = i;
     while (j < hardTo) {
       var l = li.get(j);
@@ -326,40 +329,35 @@
         break;
       }
       if (RE.quote.test(l)) { j++; continue; }
-      if (!startsNewBlock(l) && !RE.bullet.test(l) && !RE.ordered.test(l) &&
-          !RE.setext.test(l) && !parseRefDefLine(li, j, l)) { j++; continue; }
+      if (!startsNewBlock(l, opts) && !RE.bullet.test(l) && !RE.ordered.test(l) &&
+          !RE.setext.test(l) && !parseRefDefLine(li, j, l, opts)) { j++; continue; }
       break;
     }
     if (j === i) j = i + 1;
     return { end: j, block: mkBlock('quote', i, j) };
   }
 
-  function scanList(li, i, hardTo) {
-    var first = li.get(i);
-    var bm = RE.bullet.exec(first);
-    var om = bm ? null : RE.ordered.exec(first);
-    var ordered = !!om;
-    var markerIndent, contentIndent, markerChar, startNum;
+  function listMarker(line) {
+    var m = RE.ordered.exec(line) || RE.bullet.exec(line);
+    if (!m) return null;
+    var ordered = m.length === 5;
+    var gap = m[ordered ? 4 : 3];
+    var width = m[0].length - gap.length;
+    var column = width;
+    for (var i = 0; i < gap.length; i++) column += gap.charAt(i) === '\t' ? 4 - (column % 4) : 1;
+    var padding = column - width;
+    return { ordered: ordered, indent: width + (padding > 4 ? 1 : padding || 1),
+      start: width + (padding > 4 ? 1 : gap.length), marker: m[ordered ? 3 : 2], number: ordered ? Number(m[2]) : 1 };
 
-    if (ordered) {
-      markerIndent = om[1].length;
-      markerChar = om[3];
-      startNum = parseInt(om[2], 10);
-      contentIndent = markerIndent + om[2].length + 1 + (om[4].length || 1);
-    } else {
-      markerIndent = bm[1].length;
-      markerChar = bm[2];
-      startNum = 1;
-      contentIndent = markerIndent + 1 + (bm[3].length || 1);
-    }
-    // CommonMark: a gap wider than four spaces is not part of the marker.
-    if (contentIndent - markerIndent > 4) contentIndent = markerIndent + 1;
-    var key = markerKey(first);
+  }
 
+  function scanList(li, i, hardTo, opts) {
+    var first = listMarker(li.get(i));
+    var marker = first;
     var items = [];
     var itemStart = i;
     var tight = true;
-    var j = i;
+    var j = i + 1;
 
     while (j < hardTo) {
       var l = li.get(j);
@@ -370,47 +368,110 @@
         if (k >= hardTo) break;
         var nk = li.get(k);
         var nkIndent = indentOf(nk);
-        var continues = nkIndent >= contentIndent ||
-                        (nkIndent < contentIndent && markerKey(nk) === key);
+        var continues = nkIndent >= marker.indent || markerKey(nk) === first.marker;
         if (continues) { tight = false; j = k; continue; }
         break;
       }
 
       var ind = indentOf(l);
-      if (ind >= contentIndent) { j++; continue; }
+      if (ind >= marker.indent) { j++; continue; }
 
-      if (markerKey(l) === key) {
-        items.push({ start: itemStart, end: j });
+      var next = listMarker(l);
+      if (next && !RE.hr.test(l)) {
+        if (next.marker !== first.marker) break;
+        items.push({ start: itemStart, end: j, prefix: marker.start, indent: marker.indent });
         itemStart = j;
+        marker = next;
         j++;
         continue;
       }
 
-      if (!startsNewBlock(l) && !RE.setext.test(l) && !parseRefDefLine(li, j, l)) { j++; continue; }
+      if (!startsNewBlock(l, opts) && !RE.setext.test(l) && !parseRefDefLine(li, j, l, opts)) { j++; continue; }
       break;
     }
 
-    items.push({ start: itemStart, end: j });
+    items.push({ start: itemStart, end: j, prefix: marker.start, indent: marker.indent });
 
     return {
       end: j,
       block: mkBlock('list', i, j, {
-        ordered: ordered,
-        marker: markerChar,
-        startNum: startNum,
-        markerIndent: markerIndent,
-        contentIndent: contentIndent,
+        ordered: first.ordered,
+        marker: first.marker,
+        startNum: first.number,
+        contentIndent: first.indent,
         tight: tight,
         items: items
       })
     };
   }
 
-  function scanTable(li, i, hardTo) {
+  // A pipe escaped at the table layer belongs to the cell even inside code spans.
+  function splitTableRow(line) {
+    var text = line.trim();
+    var cells = [], start = text.charAt(0) === '|' ? 1 : 0;
+    var cell = '', pipes = start;
+    for (var i = start; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (ch === '\\' && text.charAt(i + 1) === '|') {
+        cell += '|';
+        i++;
+      } else if (ch === '|') {
+        cells.push(cell.trim());
+        cell = '';
+        pipes++;
+      } else {
+        cell += ch;
+      }
+    }
+    if (cell || !cells.length || text.charAt(text.length - 1) !== '|') cells.push(cell.trim());
+    return { cells: cells, pipes: pipes };
+  }
+
+  function interruptsParagraph(line, opts) {
+    var ordered = RE.ordered.exec(line);
+    return startsNewBlock(line, opts) || (RE.bullet.test(line) && !/^ {0,3}[-*+][ \t]*$/.test(line)) ||
+      (ordered && ordered[2] === '1' && ordered[0].length < line.length);
+  }
+
+  function scanFootnote(li, i, hardTo, match, opts) {
+    var j = i + 1;
+    var first = li.get(i).slice(match[0].length);
+    var opener = RE.fence.exec(first);
+    var fence = opener && closingFence(opener);
+    var lazy = !startsNewBlock(first, opts) && !markerKey(first) && !RE.indent4.test(first);
+    while (j < hardTo) {
+      var line = li.get(j);
+      if (RE.blank.test(line)) {
+        var k = j + 1;
+        while (k < hardTo && RE.blank.test(li.get(k))) k++;
+        if (k >= hardTo || !RE.indent4.test(li.get(k))) break;
+        j = k;
+        lazy = !fence;
+        line = li.get(j);
+      }
+      if (RE.indent4.test(line)) {
+        var body = line.replace(RE.indent4, '');
+        if (fence) {
+          if (fence.test(body)) fence = null;
+        } else {
+          opener = RE.fence.exec(body);
+          if (opener) fence = closingFence(opener);
+          if (startsNewBlock(body, opts) || markerKey(body) || RE.indent4.test(body) || RE.setext.test(body)) lazy = false;
+        }
+      } else if (!lazy || interruptsParagraph(line, opts) || markerKey(line) || RE.setext.test(line) ||
+                 parseRefDefLine(li, j, line, opts)) {
+        break;
+      }
+      j++;
+    }
+    return { end: j, block: mkBlock('footnote', i, j, { footnoteId: match[1] }) };
+  }
+
+  function scanTable(li, i, hardTo, opts) {
     var j = i + 2;
     while (j < hardTo) {
       var line = li.get(j);
-      if (startsNewBlock(line) || parseRefDefLine(li, j, line)) break;
+      if (startsNewBlock(line, opts) || markerKey(line) || RE.indent4.test(line) || parseRefDefLine(li, j, line, opts)) break;
       j++;
     }
     return { end: j, block: mkBlock('table', i, j) };
@@ -438,8 +499,7 @@
     return { end: j, block: mkBlock('code', i, j, { lang: '', info: '', indented: true, closed: true }) };
   }
 
-  function scanParagraph(li, i, hardTo) {
-    var isFnDef = RE.footnoteDef.test(li.get(i));
+  function scanParagraph(li, i, hardTo, opts) {
     var j = i + 1;
     var level = 0;
     var setext = false;
@@ -448,21 +508,13 @@
       var l = li.get(j);
       if (RE.blank.test(l)) break;
       // Test the setext underline before the thematic break: "---" is both.
-      if (!isFnDef && RE.setext.test(l)) {
+      if (RE.setext.test(l)) {
         setext = true;
         level = l.replace(/[ \t]/g, '').charAt(0) === '=' ? 1 : 2;
         j++;
         break;
       }
-      if (RE.atx.test(l) || RE.fence.test(l) || RE.hr.test(l) ||
-          RE.quote.test(l) || RE.mathFence.test(l) || RE.html.test(l) ||
-          RE.footnoteDef.test(l) || parseRefDefLine(li, j, l)) break;
-      if (indentOf(l) < 4) {
-        if (RE.bullet.test(l)) break;
-        // Only a list opening at 1 may interrupt a running paragraph.
-        var om2 = RE.ordered.exec(l);
-        if (om2 && om2[2] === '1') break;
-      }
+      if (interruptsParagraph(l, opts) || parseRefDefLine(li, j, l, opts)) break;
       j++;
     }
 
@@ -477,7 +529,8 @@
    * Main scan loop
    * ====================================================================== */
 
-  function scan(li, from, softTo, out, baseLine) {
+  function scan(li, from, softTo, out, baseLine, opts) {
+    opts = opts || {};
     out = out || [];
     var hardTo = li.count;
     if (softTo > hardTo) softTo = hardTo;
@@ -506,17 +559,25 @@
           res = { end: i + 1, block: mkBlock('heading', i, i + 1, { level: am[2].length, text: stripInline(txt) }) };
         }
       }
-      if (!res && RE.quote.test(line)) res = scanQuote(li, i, hardTo);
-      if (!res && (RE.bullet.test(line) || RE.ordered.test(line))) res = scanList(li, i, hardTo);
-      if (!res) res = scanRefDef(li, i, hardTo, line);
-      if (!res && !RE.footnoteDef.test(line) && i + 1 < hardTo) {
-        var d = li.get(i + 1);
-        // A bare "---" underline is a setext heading, not a one-column table.
-        if (d.indexOf('|') !== -1 && RE.tableDelim.test(d)) res = scanTable(li, i, hardTo);
+      if (!res && RE.quote.test(line)) res = scanQuote(li, i, hardTo, opts);
+      if (!res && (RE.bullet.test(line) || RE.ordered.test(line))) res = scanList(li, i, hardTo, opts);
+      if (!res) res = scanRefDef(li, i, hardTo, line, opts);
+      if (!res && opts.footnotes !== false) {
+        var fn = RE.footnoteDef.exec(line);
+        if (fn) res = scanFootnote(li, i, hardTo, fn, opts);
       }
       if (!res && RE.html.test(line)) res = scanHtml(li, i, hardTo);
       if (!res && RE.indent4.test(line)) res = scanIndentedCode(li, i, hardTo);
-      if (!res) res = scanParagraph(li, i, hardTo);
+      if (!res && opts.tables !== false && i + 1 < hardTo) {
+        var d = li.get(i + 1);
+        if (RE.tableDelim.test(d) && !RE.indent4.test(d)) {
+          var head = splitTableRow(line), delim = splitTableRow(d);
+          // The unadorned one-column case is a Setext underline.
+          var unambiguous = head.pipes || delim.pipes || !RE.setext.test(d);
+          if (unambiguous && head.cells.length === delim.cells.length) res = scanTable(li, i, hardTo, opts);
+        }
+      }
+      if (!res) res = scanParagraph(li, i, hardTo, opts);
 
       if (!res || res.end <= i) res = { end: i + 1, block: mkBlock('paragraph', i, i + 1) };
       out.push(res.block);
@@ -560,9 +621,9 @@
    * ====================================================================== */
 
   /** Synchronous full-document lex. Fine to a few MB; prefer lexChunked above that. */
-  function lex(text) {
+  function lex(text, opts) {
     var li = new LineIndex(text);
-    return { li: li, blocks: scan(li, 0, li.count) };
+    return { li: li, blocks: scan(li, 0, li.count, [], 0, opts) };
   }
 
   function collectRefDefs(li, blocks) {
@@ -583,7 +644,7 @@
    * Cooperative lex that yields to the event loop every chunkLines lines, so the
    * UI keeps painting and stays responsive even on tens of megabytes.
    */
-  function lexChunked(text, onProgress, chunkLines, shouldAbort) {
+  function lexChunked(text, onProgress, chunkLines, shouldAbort, opts) {
     chunkLines = chunkLines || 25000;
     if (shouldAbort && shouldAbort()) return Promise.resolve(null);
     var li = new LineIndex(text);
@@ -595,7 +656,7 @@
         try {
           if (shouldAbort && shouldAbort()) { resolve(null); return; }
           var before = blocks.length;
-          scan(li, i, Math.min(li.count, i + chunkLines), blocks);
+          scan(li, i, Math.min(li.count, i + chunkLines), blocks, 0, opts);
           i = blocks.length > before ? blocks[blocks.length - 1].end : li.count;
           if (shouldAbort && shouldAbort()) { resolve(null); return; }
           if (i >= li.count) { if (onProgress) onProgress(1, li.count, li.count); resolve({ li: li, blocks: blocks }); return; }
@@ -611,11 +672,11 @@
    * Re-lex one edited region. Returned blocks have materialised raw text and
    * line numbers continuous with baseLine, so they splice straight into place.
    */
-  function relex(raw, baseLine, atDocumentEnd) {
+  function relex(raw, baseLine, atDocumentEnd, opts) {
     var hadNL = !atDocumentEnd && raw.endsWith('\n');
     var body = hadNL ? raw.slice(0, -1) : raw;
     var sub = new LineIndex(body);
-    var bs = scan(sub, 0, sub.count, [], baseLine);
+    var bs = scan(sub, 0, sub.count, [], baseLine, opts);
     for (var k = 0; k < bs.length; k++) {
       var b = bs[k];
       b.raw = sub.sliceLines(b.start, b.end);
@@ -704,6 +765,9 @@
   MF.relex = relex;
   MF.expandBlankBlocks = expandBlankBlocks;
   MF.scan = scan;
+  MF.splitTableRow = splitTableRow;
+  MF.footnoteDefinition = RE.footnoteDef;
+  MF.footnoteIndent = RE.indent4;
   MF.blockRaw = blockRaw;
   MF.blockText = blockText;
   MF.blockCharLen = blockCharLen;

@@ -120,10 +120,10 @@ async function runChecks(send, shot) {
   console.log('PACKAGED_DELIMITERS ' + JSON.stringify(delimiters.result.value));
   const d = delimiters.result.value;
   if (!d || d.count !== 2 || !d.editable || d.before !== 'none' || d.after !== 'none') return 7;
-  const emptyTask = await send('Runtime.evaluate', { expression: '(async()=>{const a=window.__app;await a.openText("- [ ]"+String.fromCharCode(10),"packaged-empty-task.md",null);a.dom.content.querySelector(".mf-task").click();await new Promise(r=>setTimeout(r,0));const box=a.dom.content.querySelector(".mf-task");return {raw:a.serialize(),hasTask:!!box,checked:!!(box&&box.checked)};})()', awaitPromise: true, returnByValue: true });
+  const emptyTask = await send('Runtime.evaluate', { expression: '(async()=>{const a=window.__app;await a.openText("- [ ] "+String.fromCharCode(10),"packaged-empty-task.md",null);a.dom.content.querySelector(".mf-task").click();await new Promise(r=>setTimeout(r,0));const box=a.dom.content.querySelector(".mf-task");return {raw:a.serialize(),hasTask:!!box,checked:!!(box&&box.checked)};})()', awaitPromise: true, returnByValue: true });
   console.log('PACKAGED_EMPTY_TASK ' + JSON.stringify(emptyTask.result.value));
   const task = emptyTask.result.value;
-  if (!task || task.raw !== '- [x]\n' || !task.hasTask || !task.checked) return 8;
+  if (!task || task.raw !== '- [x] \n' || !task.hasTask || !task.checked) return 8;
   return 0;
 }
 

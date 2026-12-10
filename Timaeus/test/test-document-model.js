@@ -525,3 +525,90 @@ test('invalid ranges, unchanged edits and empty history leave selection hooks un
   assert.equal(doc.revision, 0);
   assert.deepEqual(state(doc), initial);
 });
+
+test('syntax repartition preserves bytes, revisions and undo/redo through changed block boundaries', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const text = ['# 文档', '', '| 表格 |', '---', '行', '', '[^注]: 首段', '', '\t续段', '', '结尾', ''].join(eol);
+    const doc = load(text);
+    const headingId = doc.blocks[0].id;
+    const tableIndex = doc.blocks.findIndex(b => b.type === 'table');
+    const tableRaw = doc.serialize(tableIndex, 1);
+    transact(doc, () => doc.applyEdit(tableIndex, tableRaw.replace('表格', '修订')));
+    const edited = doc.serialize();
+    const revision = doc.revision;
+    const commonMark = { tables: false, footnotes: false };
+    assert.equal(doc.setSyntax(commonMark), true);
+    assert.equal(doc.blocks[0].id, headingId);
+    assert.equal(doc.serialize(), edited);
+    assert.equal(doc.revision, revision);
+    const expected = new MF.DocumentModel(commonMark);
+    expected.load(edited);
+    assert.deepEqual(partition(doc), partition(expected));
+    transact(doc, () => doc.undo());
+    assert.equal(doc.serialize(), text);
+    assert.equal(doc.revision, 0);
+    expected.load(text);
+    assert.deepEqual(partition(doc), partition(expected));
+    assert.equal(doc.setSyntax({ tables: false, footnotes: true }), true);
+    assert.equal(doc.blocks.find(b => b.type === 'footnote').footnoteId, '注');
+    transact(doc, () => doc.redo());
+    assert.equal(doc.serialize(), edited);
+    assert.equal(doc.revision, revision);
+  }
+});
+
+test('batched history remains atomic across a table and footnote syntax switch', () => {
+  const raw = '| x |\n| --- |\nrow\n\n[^n]: x\n\n    x\n\ntrailing\n';
+  const doc = load(raw);
+  transact(doc, () => doc.applyBatchReplace(text => {
+    const count = (text.match(/x/g) || []).length;
+    return { text: text.replaceAll('x', 'edited'), count };
+  }));
+  const edited = doc.serialize();
+  doc.setSyntax({ tables: false, footnotes: false });
+  transact(doc, () => doc.undo());
+  assert.equal(doc.serialize(), raw);
+  assert.equal(doc.revision, 0);
+  transact(doc, () => doc.redo());
+  assert.equal(doc.serialize(), edited);
+});
+
+test('undo and redo restore exact source after switching away and back to the same syntax', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const original = ['前言', '', '[^n]: 脚注', '', '    续段', '', '末段', ''].join(eol);
+    const doc = load(original);
+    const lastParagraph = doc.blocks.findIndex((_, idx) => doc.serialize(idx, 1) === '末段' + eol);
+    assert.ok(lastParagraph >= 0);
+    transact(doc, () => doc.applyEdit(lastParagraph, ''));
+    const edited = doc.serialize();
+    doc.setSyntax({ tables: false, footnotes: false });
+    doc.setSyntax({});
+    transact(doc, () => doc.undo());
+    assert.equal(doc.serialize(), original);
+    transact(doc, () => doc.redo());
+    assert.equal(doc.serialize(), edited);
+  }
+});
+
+test('footnote indentation changes reparse locally with current options and chunked boundaries', async () => {
+  const text = '前言\r\n\r\n[^续]: 首段\r\n\r\n续段\r\n\r\n尾段\r\n\r\n# 稳定尾部\r\n';
+  const doc = load(text);
+  const continuation = doc.blocks.findIndex(b => doc.serialize(doc.indexOfId(b.id), 1) === '续段\r\n');
+  transact(doc, () => doc.applyEdit(continuation, '    续段\r\n'));
+  const edited = doc.serialize();
+  assert.match(doc.serialize(doc.blocks.findIndex(b => b.type === 'footnote'), 1), /\r\n\r\n    续段/);
+  for (const opts of [{}, { tables: false, footnotes: false }]) {
+    doc.setSyntax(opts);
+    const chunked = await MF.lexChunked(edited, null, 1, null, opts);
+    const sync = MF.lex(edited, opts);
+    assert.deepEqual(chunked.blocks.map(b => [b.type, MF.blockText(chunked.li, b)]),
+      sync.blocks.map(b => [b.type, MF.blockText(sync.li, b)]));
+    assert.equal(doc.serialize(), edited);
+    const idx = doc.blocks.findIndex(b => b.type === 'code' || b.type === 'footnote');
+    transact(doc, () => doc.applyEdit(idx, doc.serialize(idx, 1).replace('续段', '新段')));
+    const expected = new MF.DocumentModel(opts);
+    expected.load(doc.serialize());
+    assert.deepEqual(partition(doc), partition(expected));
+    transact(doc, () => doc.undo());
+  }
+});

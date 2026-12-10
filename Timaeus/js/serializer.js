@@ -13,15 +13,21 @@
       .replace(/`/g, '\\`')
       .replace(/\*/g, '\\*')
       .replace(/_/g, '\\_')
-      .replace(/</g, '\\<')
-      .replace(/~~/g, '\\~~')
-      .replace(/==/g, '\\==');
+      .replace(/</g, '\\<');
+    if (!ctx || ctx.mark !== false) out = out.replace(/==/g, '\\==');
+    if (!ctx || ctx.strike !== false) out = out.replace(/~+/g, function (run) {
+      return run.length > 2 ? run : run.replace(/~/g, '\\~');
+    });
     if (!ctx || ctx.math !== false) out = out.replace(/\$/g, '\\$');
     if (ctx && ctx.table) out = out.replace(/\|/g, '\\|');
     if (ctx && ctx.referenceText) out = out.replace(/[\[\]]/g, '\\$&');
     out = out.replace(/(^|\n)( {0,3})(#{1,6}|>|[-+*])(?=[ \t]|$)/g, '$1$2\\$3');
     out = out.replace(/(^|\n)( {0,3})(\d{1,9})([.)])(?=[ \t]|$)/g, '$1$2$3\\$4');
     return out;
+  }
+
+  function tablePipes(text, ctx) {
+    return ctx && ctx.table ? text.replace(/\|/g, '\\|') : text;
   }
 
   function sourceUrl(value, ctx) {
@@ -108,14 +114,25 @@
       }
       return id ? ('[^' + id + ']') : '';
     }
+    var htmlSource = el.getAttribute('data-mf-html-source');
+    if (htmlSource !== null) {
+      // Text shown while the HTML switch is off can round-trip through a rich edit.
+      try {
+        var rawTag = JSON.parse(htmlSource);
+        if (el.textContent === rawTag) return tablePipes(rawTag, ctx);
+      } catch (err) { /* A pasted attribute is not necessarily editor metadata. */ }
+    }
     if (tag === 'BR') return terminalBreak(el) ? '' : '  \n';
     if (tag === 'IMG') {
       var alt = clean(el.getAttribute('alt'));
       var imageRef = referenceMarkdown(el, alt.replace(/[\\[\]]/g, '\\$&'), '!');
       if (imageRef !== null) return imageRef;
-      return '![' + alt.replace(/\]/g, '\\]') + '](' + sourceUrl(el.getAttribute('src'), ctx) + titleSuffix(el) + ')';
+      return '![' + alt.replace(/\]/g, '\\]') + '](' + tablePipes(sourceUrl(el.getAttribute('src'), ctx), ctx) + titleSuffix(el) + ')';
     }
-    if (tag === 'CODE') return el.hasAttribute('data-mf-open') ? inlineDelimiters(el, clean(el.textContent), '`', '`') : codeSpan(el.textContent);
+    if (tag === 'CODE') {
+      var code = el.hasAttribute('data-mf-open') ? inlineDelimiters(el, clean(el.textContent), '`', '`') : codeSpan(el.textContent);
+      return tablePipes(code, ctx);
+    }
     if (tag === 'A') {
       var isOpen = el.hasAttribute('data-mf-open');
       if (!isOpen && el.hasAttribute('data-mf-ref')) {
@@ -124,7 +141,12 @@
       var href = sourceUrl(el.getAttribute('href'), ctx);
       var customUrl = el.getAttribute('data-mf-url');
       if (customUrl !== null) href = customUrl;
-      if (el.classList.contains('mf-bare') && !isOpen && clean(el.textContent) === href) return href;
+      var autolink = el.getAttribute('data-mf-autolink');
+      var urlText = el.getAttribute('data-mf-url-text');
+      if (autolink && !isOpen && customUrl === null && clean(el.textContent) === urlText) {
+        return tablePipes(autolink === 'angle' ? '<' + urlText + '>' : urlText, ctx);
+      }
+      href = tablePipes(href, ctx);
       var content = inlineChildren(el, ctx);
       if (isOpen) {
         var open = el.getAttribute('data-mf-open'), sep = el.getAttribute('data-mf-sep'), close = el.getAttribute('data-mf-close');
@@ -308,41 +330,37 @@
       var task = null;
       var directTask = item.querySelector(':scope > .mf-task');
       if (directTask) task = directTask.checked ? '[x] ' : '[ ] ';
-      var parts = [], nested = [], inlineBuf = [];
+      var parts = [], inlineBuf = [];
       function flushLiInline() {
         if (!inlineBuf.length) return;
         var joined = inlineBuf.join('');
         inlineBuf.length = 0;
-        if (joined.trim()) parts.push(joined);
+        if (joined.trim()) parts.push({ text: joined });
       }
       for (var j = 0; j < item.childNodes.length; j++) {
         var child = item.childNodes[j];
         if (child.nodeType === 1 && (child.tagName === 'UL' || child.tagName === 'OL')) {
           flushLiInline();
-          nested.push(list(child, ctx).replace(/^\n+|\n+$/g, ''));
+          parts.push({ text: list(child, ctx).replace(/^\n+|\n+$/g, ''), nested: true });
         } else if (child.nodeType === 1 && child.classList.contains('mf-task')) {
           task = child.checked ? '[x] ' : '[ ] ';
         } else if (child.nodeType === 1 && BLOCK_TAGS[child.tagName]) {
           flushLiInline();
-          if (child.tagName === 'P' || child.tagName === 'DIV') {
-            var pBody = inlineChildren(child, ctx);
-            if (pBody.trim()) parts.push(pBody);
-          } else {
-            var blkBody = block(child, ctx).replace(/^\n+|\n+$/g, '');
-            if (blkBody) parts.push(blkBody);
-          }
+          var blkBody = block(child, ctx).replace(/^\n+|\n+$/g, '');
+          if (blkBody.trim()) parts.push({ text: blkBody });
         } else {
           inlineBuf.push(inline(child, ctx));
         }
       }
       flushLiInline();
       var marker = ordered ? (number + i) + '. ' : '- ';
-      var body = parts.join('\n\n').replace(/^\n+|\n+$/g, '');
-      var text = marker + (task ? (body ? task + body : task.trim()) : body);
+      var body = parts.map(function (part, idx) {
+        return (idx ? (part.nested ? '\n' : '\n\n') : '') + part.text;
+      }).join('').replace(/^\n+|\n+$/g, '');
+      var text = marker + (task || '') + body;
       var indent = new Array(marker.length + 1).join(' ');
       var lines = text.split('\n');
       for (var k = 1; k < lines.length; k++) lines[k] = lines[k] ? indent + lines[k] : '';
-      for (var n = 0; n < nested.length; n++) lines.push(indent + nested[n].split('\n').join('\n' + indent));
       out.push(lines.join('\n'));
     }
     return out.join('\n') + '\n\n';
@@ -371,17 +389,76 @@
     return out.join('\n') + '\n\n';
   }
 
+  function footnotePart(node, ctx) {
+    return block(node, ctx).replace(/^\n+|\n+$/g, '');
+  }
+
+  // Rich history stores the DOM. Keep the baseline with its source fragment so
+  // an undo, or editing another paragraph in the note, can reuse the exact text.
+  function snapshotFootnotes(view, ctx) {
+    var parts = view.querySelectorAll('[data-mf-fn-part]');
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var part = parts[i];
+      part.setAttribute('data-mf-fn-initial', footnotePart(part, ctx));
+    }
+  }
+
+  function footnote(node, ctx) {
+    var source = MF.footnoteSource(JSON.parse(node.getAttribute('data-mf-fn-source')));
+    var body = node.querySelector(':scope > .mf-fn-body');
+    var base = source.prefixes.slice(1).find(function (prefix, i) {
+      return prefix && source.body[i + 1].trim();
+    }) || '    ';
+    var head = source.prefixes[0];
+    var lines = [head];
+    var previous = null;
+    var children = body ? body.childNodes : [];
+    for (var i = 0; i < children.length; i++) {
+      var part = children[i];
+      var value = footnotePart(part, ctx);
+      var range = part.nodeType === 1 && part.getAttribute('data-mf-fn-part');
+      var bounds = range && /^(\d+):(\d+)$/.exec(range);
+      var start = bounds ? Number(bounds[1]) : -1;
+      var end = bounds ? Math.min(Number(bounds[2]), source.lines.length) : -1;
+      var unchanged = bounds && value === part.getAttribute('data-mf-fn-initial');
+      if (!value && !unchanged) continue;
+      if (!previous && start > 0 && source.body.slice(0, start).every(function (line) { return !line.trim(); })) {
+        lines = source.lines.slice(0, start);
+      } else if (previous && start >= 0 && previous.end >= 0 && start >= previous.end &&
+          source.body.slice(previous.end, start).every(function (line) { return !line.trim(); })) {
+        lines = lines.concat(source.lines.slice(previous.end, start));
+      } else if (previous || start > 0) {
+        lines.push('');
+      } else {
+        lines.length = 0;
+      }
+      if (unchanged && (start !== 0 || !lines.length)) {
+        lines = lines.concat(source.lines.slice(start, end));
+      } else {
+        var edited = value.split('\n');
+        for (var k = 0; k < edited.length; k++) {
+          var prefix = !lines.length ? (/[ \t]$/.test(head) ? head : head + ' ') :
+            (start + k > 0 && start + k < end && source.prefixes[start + k] !== undefined ?
+              source.prefixes[start + k] : base);
+          // A changed block may have acquired new lines after a blank.
+          if (lines.length && edited[k] && !prefix && !source.body[start + k]) prefix = base;
+          lines.push(edited[k] ? prefix + edited[k] : (!lines.length ? head : ''));
+        }
+      }
+      previous = { end: end };
+    }
+    return lines.join('\n');
+  }
+
   function block(node, ctx) {
     if (node.nodeType === 3) return clean(node.nodeValue).trim() ? escapeText(node.nodeValue, ctx) + '\n\n' : '';
     if (node.nodeType !== 1) return '';
     var el = node;
     var tag = el.tagName;
+    if (el.classList.contains('mf-footnote-def') && el.hasAttribute('data-mf-fn-source')) return footnote(el, ctx) + '\n\n';
     var heading = /^H([1-6])$/.exec(tag);
     if (heading) return new Array(+heading[1] + 1).join('#') + ' ' + inlineChildren(el, ctx).trim() + '\n\n';
     if (tag === 'P') {
-      if (el.classList.contains('mf-footnote-def') && el.getAttribute('data-fn-id')) {
-        return '[^' + el.getAttribute('data-fn-id') + ']: ' + inlineChildren(el, ctx).trim() + '\n\n';
-      }
       if (!clean(el.textContent).trim() && !el.querySelector('img,input,svg,math,a[data-mf-ref]')) return '';
       return inlineChildren(el, ctx) + '\n\n';
     }
@@ -437,11 +514,14 @@
   }
 
   function viewToMarkdown(view, opts) {
-    var raw = blockChildren(view, opts || {}).replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
+    var only = view.childNodes.length === 1 && view.firstElementChild;
+    var raw = only && only.hasAttribute('data-mf-fn-source') ? footnote(only, opts) :
+      blockChildren(view, opts || {}).replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
     if (!opts || opts.hadNewline !== false) raw += '\n';
     return raw;
   }
 
+  MF.snapshotFootnotes = snapshotFootnotes;
   MF.viewToMarkdown = viewToMarkdown;
   MF.escapeMarkdownText = escapeText;
 })(typeof window !== 'undefined' ? window : globalThis);

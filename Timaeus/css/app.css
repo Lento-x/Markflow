@@ -368,7 +368,9 @@ html[data-theme="newsprint"],html[data-theme="ink"]{--tok-k:#000;--tok-s:#333;--
 body.mf-mod-key .mf-fnref a{cursor:pointer;text-decoration:underline}
 .mf-fnref.mf-has-markers{font-size:inherit;line-height:inherit;vertical-align:baseline}
 .mf-fnref.mf-has-markers a{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:3px;padding:0 1px}
-.mf-footnote-def{font-size:.9em;color:color-mix(in srgb,var(--fg) 84%,var(--muted));padding-left:1.4em;text-indent:-1.4em;margin:.32em 0 .38em}
+.mf-footnote-def{font-size:.9em;color:color-mix(in srgb,var(--fg) 84%,var(--muted));display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.45em;margin:.32em 0 .38em}
+.mf-fn-body > :first-child{margin-top:0}
+.mf-fn-body > :last-child{margin-bottom:0}
 .mf-fn-label{font-family:var(--mono-font);color:var(--muted);font-size:.9em}
 .mf-fn-back{text-decoration:none;color:var(--accent);font-size:.88em;margin-left:4px}
 

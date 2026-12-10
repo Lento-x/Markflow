@@ -70,18 +70,23 @@
     this.showLoading('正在打开 ' + (doc.name || '') + ' …', 0);
     var t0 = performance.now();
     try {
-      var res;
-      if (text.length > 500000) {
-        res = await MF.lexChunked(text, function (p) { if (ticket === self._openToken) self.setLoadProgress(p); }, 20000, function () { return ticket !== self._openToken; });
-      } else {
-        res = MF.lex(text);
-      }
-      if (!res || ticket !== this._openToken) return false;
+      var res, syntax;
+      do {
+        syntax = this.doc.syntax;
+        if (text.length > 500000) {
+          res = await MF.lexChunked(text, function (p) { if (ticket === self._openToken) self.setLoadProgress(p); }, 20000,
+            function () { return ticket !== self._openToken || syntax !== self.doc.syntax; }, syntax);
+        } else {
+          res = MF.lex(text, syntax);
+        }
+        if (ticket !== this._openToken) return false;
+      } while (syntax !== this.doc.syntax);
+      if (!res) return false;
       if (!this.commitActiveEdit()) return false;
       this.editor.clearDocSelection(false);
       var filePath = doc.path || null;
       var baseUrl = this.computeBaseUrl(filePath);
-      this.doc.loadLexed(res.li, res.blocks, text);
+      this.doc.loadLexed(res.li, res.blocks, text, syntax);
       this._docId++;
       this._savePromise = null;
       this._activeSave = null;
