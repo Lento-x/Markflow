@@ -104,7 +104,7 @@
     var view = this.rich && this.activeView();
     if (view) this.syncRichHistoryCaret(view);
 
-    // 1. Clipboard image paste -> save to <doc>.assets/ (Typora convention)
+    // 1. Clipboard image paste -> save to .assets/ beside the document
     var items = cd.items || [];
     for (var i = 0; i < items.length; i++) {
       if (items[i].kind === 'file' && /^image\//i.test(items[i].type)) {
