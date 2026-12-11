@@ -522,8 +522,11 @@
     return this._applyModelReceipt(receipt);
   };
 
-  App.prototype.splitBlockIntoTwo = function (idx, leftMd, rightMd) {
-    var receipt = this.doc.splitBlockIntoTwo(idx, leftMd, rightMd, this._prepareModelEdit());
+  App.prototype.splitBlockIntoTwo = function (idx, leftMd, rightMd, splitOpts) {
+    var modelOpts = this._prepareModelEdit();
+    // _prepareModelEdit() returns a shared cached object; never mutate it.
+    if (splitOpts && splitOpts.emptyBeforeRight) modelOpts = Object.assign({}, modelOpts, { emptyBeforeRight: true });
+    var receipt = this.doc.splitBlockIntoTwo(idx, leftMd, rightMd, modelOpts);
     return this._applyModelReceipt(receipt) ? receipt.focusIndex : -1;
   };
 

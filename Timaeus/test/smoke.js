@@ -853,6 +853,48 @@ async function runSmoke() {
   rec('quote delimiters can change nesting or remove quoting', editableQuote.editable && editableQuote.nested && editableQuote.unquoted, editableQuote);
   const commitBoundaries = await run('(async()=>{const a=window.__app;var nl=String.fromCharCode(10);await a.openText("初始"+nl,"before.md",null);var view=a.dom.content.querySelector(".mf-view");a.editor.enter(0);a.editor.placeCaret(view,false);document.execCommand("insertText",false," 当前");var html=a.buildExportHtml();var exported=html.indexOf("初始 当前")>=0;view=a.dom.content.querySelector(".mf-view");a.editor.enter(0);a.editor.placeCaret(view,false);document.execCommand("insertText",false," 不混入新文档");await a.openText("新文档"+nl,"after.md",null);var clean=a.serialize()==="新文档"+nl;return {exported:exported,clean:clean};})()');
   rec('export commits current edits and opening a document cannot contaminate it', commitBoundaries.exported && commitBoundaries.clean, commitBoundaries);
+  const multiLinePasteEnter = await run('(' + (async () => {
+    const a = window.__app, nl = '\n';
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const line1 = ':: 1. 移除四个目录下所有文件上 Everyone 的"拒绝"规则（保留其余 ACL）';
+    const line2 = 'for /d %d in ("%TEMP%\\dsh-ops-*") do icacls "%d" /remove:d "Everyone" /t /c /q';
+    async function trial(place) {
+      await a.openText('前文' + nl + nl + 'X' + nl + nl + '后文' + nl, 'paste-enter.md', null);
+      a.editor.enter(2);
+      const getView = () => a.virt.nodes.get(2).querySelector('.mf-view');
+      let view = getView();
+      const sel = getSelection();
+      let r = document.createRange(); r.selectNodeContents(view.querySelector('p')); sel.removeAllRanges(); sel.addRange(r);
+      document.execCommand('delete');
+      const dt = new DataTransfer(); dt.setData('text/plain', line1 + nl + line2);
+      view.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      await sleep(30);
+      view = getView();
+      const ps = view.querySelectorAll('p');
+      if (place !== 'end') {
+        const t = ps[0].firstChild; r = document.createRange();
+        r.setStart(t, place === 'end1' ? t.nodeValue.length : 6); r.collapse(true); sel.removeAllRanges(); sel.addRange(r);
+      }
+      view.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await sleep(60);
+      document.execCommand('insertText', false, '新行');
+      a.editor.commit(false);
+      await sleep(30);
+      return { siblings: ps.length, md: a.serialize() };
+    }
+    const end = await trial('end'), end1 = await trial('end1'), mid = await trial('mid');
+    const has = (md, s) => md.indexOf(s) >= 0;
+    const order = (md, xs) => xs.every((x, i) => i === 0 || md.indexOf(xs[i - 1]) < md.indexOf(x));
+    const keepsAll = (md) => has(md, '前文') && has(md, '后文') && has(md, '移除四个目录下所有文件上 Everyone') && has(md, 'icacls');
+    return {
+      end: end, end1: end1, mid: mid,
+      ok: [end, end1, mid].every(t => t.siblings === 2 && keepsAll(t.md)) &&
+        order(end.md, ['前文', 'Everyone 的', 'icacls', '新行', '后文']) &&
+        order(end1.md, ['前文', 'Everyone 的', '新行', 'icacls', '后文']) && !has(end1.md, '新行for') &&
+        has(mid.md, '新行移除四个目录') && order(mid.md, [':: 1.', '新行移除', 'icacls', '后文'])
+    };
+  }) + ')()');
+  rec('Enter after a multi-line plain paste never drops sibling lines', multiLinePasteEnter.ok, multiLinePasteEnter);
   const exportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'markflow-export-test-'));
   const oldSaveDialog = dialog.showSaveDialog;
   dialog.showSaveDialog = async (parent, opts) => ({ canceled: false, filePath: path.join(exportDir, path.basename(opts.defaultPath || 'export.out')) });

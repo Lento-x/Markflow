@@ -179,6 +179,19 @@ test('edits with stable anchors, shifts source lines and maintains ready counts'
   assert.equal(doc.countsReady, false);
 });
 
+test('split can open an empty paragraph before the right-hand content in one undo step', () => {
+  const doc = load('one two');
+  const original = state(doc);
+  const split = transact(doc, () => doc.splitBlockIntoTwo(0, 'one', 'two', { emptyBeforeRight: true }));
+  assert.equal(split.focusIndex, 2);
+  assert.equal(doc.getBlock(2).type, 'paragraph');
+  assert.equal(doc.getBlock(2).empty, true);
+  assert.equal(doc.getBlock(4).type, 'paragraph');
+  assert.ok(/two/.test(doc.serialize()));
+  transact(doc, () => doc.undo());
+  assert.deepEqual(state(doc), original);
+});
+
 test('splits, merges, inserts, converts and removes empty paragraphs', () => {
   const doc = load('hello world');
   const original = state(doc);

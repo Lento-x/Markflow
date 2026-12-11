@@ -426,6 +426,10 @@
     var left = leftMd ? MF.relex(leftMd + '\n', base, false, this.syntax) : [createEmptyParagraph(base, true)];
     var blank = makeBlankBlock(base + 1);
     var right = rightMd ? MF.relex(rightMd + '\n', base + 2, false, this.syntax) : [createEmptyParagraph(base + 2, /\n$/.test(beforeRaw))];
+    if (rightMd && opts && opts.emptyBeforeRight) {
+      // Caret was at the end of a line that still has content after it: open an empty paragraph in between.
+      right = [createEmptyParagraph(base + 2, true), makeBlankBlock(base + 3)].concat(MF.relex(rightMd + '\n', base + 4, false, this.syntax));
+    }
     var receipt = this._replaceBlocks(idx, 1, left.concat([blank], right), false, opts && opts.beforeCommit);
     return this._finishEdit(receipt, true, idx + left.length + 1);
   };

@@ -3754,17 +3754,26 @@
     rightRange.setStart(range.endContainer, range.endOffset);
     var rightFrag = rightRange.extractContents();
 
+    // The live view may hold several top-level blocks (e.g. multi-line plain paste makes sibling <p>s
+    // before commit). Keep every sibling: all content before the caret goes left, all content after goes right.
+    var hasSiblings = view.children.length > 1;
     var leftDiv = document.createElement('div');
+    for (var ls = view.firstChild; ls && ls !== host; ls = ls.nextSibling) leftDiv.appendChild(ls.cloneNode(true));
     leftDiv.appendChild(host.cloneNode(true));
     var rightP = document.createElement('p');
     rightP.className = 'mf-p';
     rightP.appendChild(rightFrag);
     var rightDiv = document.createElement('div');
     rightDiv.appendChild(rightP);
+    for (var rs = host.nextSibling; rs; rs = rs.nextSibling) rightDiv.appendChild(rs.cloneNode(true));
 
     var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: true });
     var leftMd = MF.viewToMarkdown(leftDiv, opts).trim();
     var rightMd = MF.viewToMarkdown(rightDiv, opts).trim();
+    // Caret at the end of a host that still has following siblings: the new empty line must sit between them.
+    var rightHostDiv = document.createElement('div');
+    rightHostDiv.appendChild(rightP.cloneNode(true));
+    var needEmptyBeforeRight = !!host.nextSibling && !MF.viewToMarkdown(rightHostDiv, opts).trim();
 
     var splitIdx = this.editing;
     var el = this.viewport.getMountedElement(splitIdx);
@@ -3772,7 +3781,7 @@
     this.cleanupWidgets(el);
 
     // Heading with empty left side -> user pressed Enter at start of Heading: insert empty paragraph BEFORE heading!
-    if (/^H[1-6]$/.test(host.tagName) && (/^#{1,6}$/.test(leftMd) || !cleanBoundary(host.textContent))) {
+    if (!hasSiblings && /^H[1-6]$/.test(host.tagName) && (/^#{1,6}$/.test(leftMd) || !cleanBoundary(host.textContent))) {
       var fullHeadingMd = new Array(+host.tagName.slice(1) + 1).join('#') + ' ' + rightMd + '\n';
       this.doc.applyEdit(splitIdx, fullHeadingMd);
       var insertedBefore = this.doc.insertEmptyParagraphBefore(splitIdx);
@@ -3780,7 +3789,7 @@
       return true;
     }
 
-    var focusBlockIdx = this.doc.splitBlockIntoTwo(splitIdx, leftMd, rightMd);
+    var focusBlockIdx = this.doc.splitBlockIntoTwo(splitIdx, leftMd, rightMd, needEmptyBeforeRight ? { emptyBeforeRight: true } : undefined);
     if (focusBlockIdx >= 0) {
       this.viewport.scrollToIndex(focusBlockIdx, 'nearest');
       this.enter(focusBlockIdx, { atStart: true });
