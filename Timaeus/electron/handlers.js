@@ -465,8 +465,7 @@ async function scanMarkdownDir(rootDir) {
     const fileName = 'image-' + stamp + '.' + ext;
     if (a && a.docPath) {
       const docDir = path.dirname(a.docPath);
-      const baseName = path.basename(a.docPath).replace(/\.[^.]+$/, '') || 'assets';
-      const assetFolder = baseName + '.assets';
+      const assetFolder = '.assets';
       const targetDir = path.join(docDir, assetFolder);
       await fsp.mkdir(targetDir, { recursive: true });
       const targetPath = path.join(targetDir, fileName);
