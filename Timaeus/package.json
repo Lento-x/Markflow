@@ -13,6 +13,7 @@
     "bench:replace": "node test/bench-replace.js",
     "bench": "node test/bench-large.js",
     "bench:edit": "electron . --bench-edit",
+    "check:middle": "node test/check-middle.js",
     "check:reachability": "electron . --check-reachability",
     "pack": "node tools/pack.js"
   },
