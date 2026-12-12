@@ -98,3 +98,11 @@ for (const phase of ['sync', 'retry']) {
     assert.deepEqual(await fs.readdir(path.dirname(file)), ['note.md']);
   });
 }
+
+test('expired publisher leaves disk untouched and removes the temporary file', async t => {
+  const file = await fixture(t, 'before');
+  const result = await createDocumentStore().writeDestination(file, 'after', null, { canPublish: () => false });
+  assert.equal(result.code, 'window-expired');
+  assert.equal(await fs.readFile(file, 'utf8'), 'before');
+  assert.deepEqual(await fs.readdir(path.dirname(file)), ['note.md']);
+});

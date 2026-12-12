@@ -36,7 +36,7 @@ class MockWindow extends EventEmitter {
     this.page = {};
     this.sent = [];
     this.webContents = Object.assign(new EventEmitter(), {
-      window: this,
+      window: this, mainFrame: {},
       isDestroyed: () => this.isDestroyed(),
       isCrashed: () => !!this.crashed,
       setWindowOpenHandler() {},
@@ -100,8 +100,8 @@ function bootMain(userData, menu) {
   }
 }
 
-function invoke(name, arg, window) {
-  return ipc.get(name)({ sender: window?.webContents }, arg);
+function invoke(name, arg, window = global.__markflowWindows.getWindows()[0]) {
+  return ipc.get(name)({ sender: window?.webContents, senderFrame: window?.webContents.mainFrame }, arg);
 }
 
 function invokeSync(name, arg, window, ...options) {
@@ -186,7 +186,8 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
       return mkdir(name, ...options);
     });
     const file = path.join(dir, 'new.md');
-    assert.equal((await save(file, 'saved')).ok, true);
+    t.mock.method(dialog, 'showSaveDialog', async () => ({ filePath: file, canceled: false }));
+    assert.equal((await invoke('doc:saveAs', { text: 'saved' })).path, file);
     assert.equal(await fsp.readFile(file, 'utf8'), 'saved');
     assert.equal(await fsp.readFile(recentFile, 'utf8'), mixedRecent);
     assert.deepEqual(recentLabels(applicationMenu), expectedRecent.map(entry => entry.name));
@@ -326,6 +327,33 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
     assert.ok(fs.readdirSync(profile).every(name => !name.startsWith('.settings-tmp-')));
   });
 
+  await t.test('file writes require the opening window, its current main frame and a live target', async t => {
+    const file = path.join(dir, 'ownership.md');
+    await fsp.writeFile(file, 'before');
+    const owner = manager.createWindow();
+    const foreign = manager.createWindow();
+    const payload = { path: file, text: 'after' };
+    try {
+      assert.equal((await invoke('doc:read', null, owner)).code, 'invalid-request');
+      await invoke('doc:read', { path: file, preview: true }, owner);
+      assert.equal((await invoke('doc:save', payload, owner)).code, 'target-denied');
+      await invoke('doc:read', file, owner);
+      assert.equal((await invoke('doc:save', payload, foreign)).code, 'target-denied');
+      const frame = { sender: owner.webContents, senderFrame: {} };
+      assert.equal((await ipc.get('doc:save')(frame, payload)).code, 'window-expired');
+      assert.equal(await ipc.get('win:close')(frame), false);
+      assert.equal((await invoke('doc:save', { ...payload, text: [] }, owner)).code, 'invalid-request');
+      owner.webContents.emit('did-start-navigation', {}, '', false, true);
+      assert.equal((await invoke('doc:save', payload, owner)).code, 'target-denied');
+      t.mock.method(dialog, 'showSaveDialog', async () => {
+        owner.destroy();
+        return { filePath: file, canceled: false };
+      });
+      assert.equal((await invoke('doc:saveAs', payload, owner)).code, 'window-expired');
+      assert.equal(await fsp.readFile(file, 'utf8'), 'before');
+    } finally { if (!owner.isDestroyed()) owner.destroy(); foreign.destroy(); }
+  });
+
   await t.test('only one concurrent save can use the same mtime, even on the same tick', async t => {
     const file = path.join(dir, 'same-tick.md');
     await fsp.writeFile(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('原文\r\n', 'utf16le')]));
@@ -401,7 +429,7 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
   await t.test('blocked rename preserves the original and a later save can retry', async t => {
     const file = path.join(dir, 'locked.md');
     await fsp.writeFile(file, 'original');
-    const expected = (await invoke('doc:stat', file)).mtime;
+    const expected = (await invoke('doc:read', file)).mtime;
     const rename = fsp.rename;
     let locked = true;
     const renameMock = t.mock.method(fsp, 'rename', async (...args) => {
@@ -409,7 +437,13 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
       return rename(...args);
     });
     const fail = await save(file, 'must not replace original', expected);
-    assert.deepEqual(fail, { error: 'rename blocked' });
+    assert.deepEqual(fail, { code: 'busy', error: 'rename blocked' });
+    const entries = await invoke('doc:diagnostics');
+    assert.equal(entries.at(-1).code, 'busy');
+    assert.equal(entries.at(-1).stage, 'publish');
+    assert.equal(entries.at(-1).retries, process.platform === 'win32' ? 4 : 0);
+    assert.ok(!JSON.stringify(entries).includes('locked.md'));
+    assert.ok(!JSON.stringify(entries).includes('must not replace original'));
     assert.equal(renameMock.mock.callCount(), process.platform === 'win32' ? 5 : 1);
     assert.equal(await fsp.readFile(file, 'utf8'), 'original');
     assert.equal((await fsp.stat(file)).mtimeMs, expected);
@@ -425,6 +459,7 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
     const file = path.join(dir, 'transient.md');
     await fsp.writeFile(file, 'original');
     const rename = fsp.rename;
+    await invoke('doc:read', file);
     const errors = ['EPERM', 'EACCES', 'EBUSY'];
     const renameMock = t.mock.method(fsp, 'rename', async (...args) => {
       if (errors.length) throw Object.assign(new Error('temporarily blocked'), { code: errors.shift() });

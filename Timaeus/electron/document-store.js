@@ -65,9 +65,10 @@ function createDocumentStore({ fsp = diskFs, wait = delay, platform = process.pl
     return { path: p, name: path.basename(p), ...decodeText(bytes), bytes: bytes.length, mtime: version.mtimeMs, version };
   }
 
-  async function atomicWrite(destination, data, observed) {
+  async function atomicWrite(destination, data, observed, canPublish, metrics) {
     const previousMtime = observed?.version.mtimeMs;
     const tmp = path.join(path.dirname(destination), '.timaeus-tmp-' + randomUUID());
+    if (metrics) metrics.stage = 'temporary-write';
     const file = await fsp.open(tmp, 'wx');
     let renamed = false;
     try {
@@ -93,9 +94,12 @@ function createDocumentStore({ fsp = diskFs, wait = delay, platform = process.pl
       }
       const version = { size: st.size, mtimeMs: st.mtimeMs, digest: digest(data) };
       for (let attempt = 0; ; attempt++) {
+        if (metrics) { metrics.stage = 'verify'; metrics.retries = attempt; }
         const current = await observe(destination);
         if (!sameVersion(observed?.version ?? null, current?.version ?? null)) return conflict(current);
         try {
+          if (canPublish && !canPublish()) return { code: 'window-expired', error: '窗口已失效，写入已取消。' };
+          if (metrics) metrics.stage = 'publish';
           await fsp.rename(tmp, destination);
           renamed = true;
           return { bytes: st.size, mtime: st.mtimeMs, version };
@@ -114,6 +118,7 @@ function createDocumentStore({ fsp = diskFs, wait = delay, platform = process.pl
     const key = pathKey(destination);
     const previous = destinationWrites.get(key);
     const pending = (previous ? previous.catch(() => {}) : Promise.resolve()).then(async () => {
+      if (document?.metrics) document.metrics.stage = 'observe';
       const observed = await observe(destination);
       if (document && Object.hasOwn(document, 'expectedVersion')) {
         if (!sameVersion(document.expectedVersion, observed?.version ?? null)) return conflict(observed);
@@ -143,7 +148,7 @@ function createDocumentStore({ fsp = diskFs, wait = delay, platform = process.pl
 
       const { encoding = 'utf8', bom = false } = convertedCopy ? {} : format || targetFormat || {};
       const output = encodeText(data, { encoding, bom });
-      const saved = await atomicWrite(destination, output, observed);
+      const saved = await atomicWrite(destination, output, observed, document.canPublish, document.metrics);
       if (saved.error) return saved;
       return { ...saved, format: { encoding, bom, ...describeEol(data), lossy: false } };
     });

@@ -7,7 +7,9 @@ const path = require('path');
 const os = require('os');
 const { randomUUID } = require('crypto');
 const { createDocumentStore } = require('./document-store');
-const { readDoc, writeDestination, statDoc, pathKey } = createDocumentStore();
+const { registerDocumentIPC } = require('./document-ipc');
+const store = createDocumentStore();
+const { writeDestination, statDoc, pathKey } = store;
 
 let onRecentChange = null;
 let trackRecent = true;
@@ -15,11 +17,6 @@ let windowManager = null;
 let katexCssPromise = null;
 const renameRetryCodes = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const renameRetryDelays = process.platform === 'win32' ? [15, 30, 60, 120] : [];
-
-const MD_FILTERS = [
-  { name: 'Markdown 文档', extensions: ['md', 'markdown', 'mdown', 'mkd', 'mkdn', 'mdx', 'txt'] },
-  { name: '所有文件', extensions: ['*'] }
-];
 
 const RECENT_LIMIT = 12;
 
@@ -161,7 +158,7 @@ function registerSettingsHandlers() {
 function win() { return BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null; }
 function senderWin(e) {
   const w = e && e.sender ? BrowserWindow.fromWebContents(e.sender) : null;
-  return (w && !w.isDestroyed()) ? w : win();
+  return (w && !w.isDestroyed()) ? w : null;
 }
 
 async function prepareHtml(html) {
@@ -231,63 +228,7 @@ function registerHandlers(options) {
     catch (err) { return { error: String(err && err.message || err) }; }
   });
 
-  handle('doc:open', async (arg, e) => {
-    const defaultPath = typeof arg === 'string' ? arg : (arg && arg.defaultPath);
-    const alwaysNewWindow = !!(arg && typeof arg === 'object' && arg.alwaysNewWindow);
-    const parent = senderWin(e);
-    const r = await dialog.showOpenDialog(parent, {
-      title: alwaysNewWindow ? '在新窗口中打开 Markdown' : '打开 Markdown',
-      defaultPath,
-      filters: MD_FILTERS,
-      properties: ['openFile', 'multiSelections']
-    });
-    if (r.canceled || !r.filePaths || !r.filePaths.length) return null;
-    if (windowManager) {
-      if (alwaysNewWindow || !windowManager.isWindowBlank(parent) ||
-          windowManager.findWindowByFile?.(r.filePaths[0], parent)) {
-        windowManager.openFilesInWindows(r.filePaths, { forceNewWindow: alwaysNewWindow, parentWindow: parent });
-        return { openedInWindows: r.filePaths.length, paths: r.filePaths };
-      }
-      if (r.filePaths.length > 1) {
-        windowManager.openFilesInWindows(r.filePaths.slice(1), { forceNewWindow: true, parentWindow: parent });
-      }
-    }
-    const doc = await readDoc(r.filePaths[0]); addRecent(doc.path); return doc;
-  });
-  handle('doc:read', async (arg) => {
-    if (typeof arg === 'object' && arg.preview) return readDoc(arg.path);
-    const doc = await readDoc(arg);
-    addRecent(arg);
-    return doc;
-  });
-  handle('doc:save', async (a) => {
-    const document = { format: a.format, convertedCopy: a.convertedCopy, sourcePath: a.sourcePath };
-    const versioned = Object.hasOwn(a, 'expectedVersion');
-    if (versioned) document.expectedVersion = a.expectedVersion;
-    const r = await writeDestination(a.path, a.text, a.force ? null : a.expectedMtime, document);
-    if (r.error) return r;
-    addRecent(a.path);
-    const receipt = versioned || a.format || a.convertedCopy ? r : { bytes: r.bytes, mtime: r.mtime };
-    return { ok: true, path: a.path, ...receipt };
-  });
-  handle('doc:saveAs', async (a, e) => {
-    const parent = senderWin(e);
-    const r = await dialog.showSaveDialog(parent, {
-      title: a.convertedCopy ? '另存为 UTF-8 副本' : '另存为',
-      defaultPath: a.defaultPath || a.defaultName || 'Untitled.md', filters: MD_FILTERS
-    });
-    if (r.canceled || !r.filePath) return null;
-    const target = r.filePath;
-    const document = {
-      format: a.format, convertedCopy: a.convertedCopy, sourcePath: a.sourcePath,
-      confirmTarget: !!windowManager?.findWindowByFile?.(target, parent)
-    };
-    const sameTarget = a.sourcePath && pathKey(a.sourcePath) === pathKey(target);
-    if (sameTarget && Object.hasOwn(a, 'expectedVersion')) document.expectedVersion = a.expectedVersion;
-    const w = await writeDestination(target, a.text, sameTarget ? a.expectedMtime : null, document);
-    if (!w.error) addRecent(target);
-    return { path: target, name: path.basename(target), ...w };
-  });
+  registerDocumentIPC({ handle, BrowserWindow, dialog, windowManager, store, addRecent });
   handle('doc:export', async (a, e) => {
     const r = await dialog.showSaveDialog(senderWin(e), { title: '导出', defaultPath: a.defaultName || 'document.html', filters: a.filters || [{ name: 'HTML 网页', extensions: ['html'] }] });
     if (r.canceled || !r.filePath) return null;
@@ -302,10 +243,6 @@ function registerHandlers(options) {
   handle('recent:get', getRecent);
   handle('recent:clear', clearRecent);
   handle('win:title', async (t, e) => { const w = senderWin(e); if (w) w.setTitle(t); return true; });
-  handle('win:setFile', async (info, e) => {
-    const source = e.sender && BrowserWindow.fromWebContents(e.sender);
-    return windowManager && source ? windowManager.setWindowFile(source, info) : false;
-  });
   handle('win:themeBg', async (color, e) => {
     const source = e.sender && BrowserWindow.fromWebContents(e.sender);
     if (source && windowManager && windowManager.setThemeBg) return windowManager.setThemeBg(color, source);
@@ -346,11 +283,6 @@ function registerHandlers(options) {
       parentWindow: parent
     });
     return { opened: res.length };
-  });
-  handle('win:close', async (_arg, e) => {
-    const w = senderWin(e);
-    if (w && !w.isDestroyed()) w.close();
-    return true;
   });
   handle('win:count', async () => windowManager ? windowManager.getWindows().length : BrowserWindow.getAllWindows().length);
   handle('app:info', async () => ({ electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, platform: process.platform, version: app.getVersion() }));

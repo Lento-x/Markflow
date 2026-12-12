@@ -660,6 +660,8 @@ function openFilesInWindows(filePaths, opts) {
 }
 
 const windowManager = {
+  isDocumentWindow: w => windows.has(w) || (isSmoke && BrowserWindow.getAllWindows().includes(w)),
+  rendererEpoch: w => getMeta(w).rendererEpoch,
   createWindow,
   openFileInWindow,
   openFilesInWindows,

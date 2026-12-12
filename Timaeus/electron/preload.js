@@ -24,6 +24,7 @@ if (!hidePageUntilThemed()) {
 contextBridge.exposeInMainWorld('markflow', {
   isElectron: true,
   open: (defaultPath, opts) => ipcRenderer.invoke('doc:open', opts ? Object.assign({ defaultPath }, opts) : defaultPath),
+  documentDiagnostics: () => ipcRenderer.invoke('doc:diagnostics'),
   read: (p, options) => ipcRenderer.invoke('doc:read', options?.preview ? { path: p, preview: true } : p),
   save: (p, text, expectedMtime, force, options) => ipcRenderer.invoke('doc:save', { ...options, path: p, text, expectedMtime, force }),
   saveAs: (defaultName, text, defaultPath, options) => ipcRenderer.invoke('doc:saveAs', { ...options, defaultName, text, defaultPath }),
