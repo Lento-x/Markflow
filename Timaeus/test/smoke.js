@@ -3,7 +3,7 @@
  * docs, checks the virtualized DOM stays tiny, verifies lossless round-trips
  * and editing, measures large-file open time, and captures screenshots. */
 'use strict';
-const { app, BrowserWindow, Menu, dialog, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, dialog, clipboard, nativeImage, ipcMain } = require('electron');
 const { randomBytes } = require('crypto');
 const { once } = require('events');
 const path = require('path');
@@ -632,6 +632,16 @@ async function runSmoke() {
       return true;
     })()`);
     rec('managed image decodes after first save, reopen and cross-directory Save As', roundTrip);
+    const pdf = path.join(ioDir, 'image.pdf');
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: pdf });
+    let exported, notified = false;
+    const ready = event => { notified = event.senderFrame === event.sender.mainFrame && event.sender !== win.webContents; };
+    ipcMain.once('print:ready', ready);
+    try { exported = await run('window.__app.exportPdf()'); }
+    finally { ipcMain.removeListener('print:ready', ready); }
+    const bytes = exported && fs.existsSync(pdf) && fs.readFileSync(pdf);
+    rec('sandboxed print page exports the reopened document and its image to PDF',
+      notified && !!bytes && bytes.subarray(0, 5).toString() === '%PDF-' && /\/Subtype\s*\/Image\b/.test(bytes.toString('latin1')));
   } finally { dialog.showSaveDialog = originalImageDialog; }
   const sourceRoundTrip = '[old] and [old][]\n\n[old]: https://example.org/link\n\nA | B\n---|---\n| one | two | hidden |\n';
   fs.writeFileSync(ioFile, sourceRoundTrip);

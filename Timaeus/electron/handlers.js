@@ -201,11 +201,22 @@ async function printHtml(html, title, toPdf, defaultName, parentWin) {
   html = await prepareHtml(html);
   const tmp = path.join(os.tmpdir(), 'markflow-print-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.html');
   await fsp.writeFile(tmp, html, 'utf8');
-  const w = new BrowserWindow({ show: false, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  const w = new BrowserWindow({ show: false, webPreferences: {
+    offscreen: true, contextIsolation: true, nodeIntegration: false, sandbox: true,
+    preload: path.join(__dirname, 'print-preload.js')
+  } });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  let ready, timer;
+  const imagesReady = new Promise(resolve => { ready = resolve; });
+  function onReady(event) {
+    if (!w.isDestroyed() && event.sender === w.webContents && event.senderFrame === w.webContents.mainFrame) ready();
+  }
+  ipcMain.on('print:ready', onReady);
   try {
     await w.loadFile(tmp);
-    await w.webContents.executeJavaScript("Promise.race([Promise.all(Array.from(document.images).map(function(img){return img.complete?Promise.resolve():new Promise(function(r){img.addEventListener('load',r,{once:true});img.addEventListener('error',r,{once:true});});})),new Promise(function(r){setTimeout(r,5000);})])");
+    // Keep the existing five-second upper bound for unavailable images.
+    timer = setTimeout(ready, 5000);
+    await imagesReady;
     if (toPdf) {
       const data = await w.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
       const result = await writeDestination(outputPath, data);
@@ -219,6 +230,8 @@ async function printHtml(html, title, toPdf, defaultName, parentWin) {
       });
     });
   } finally {
+    clearTimeout(timer);
+    ipcMain.removeListener('print:ready', onReady);
     try { w.destroy(); } catch (_) {}
     try { await fsp.unlink(tmp); } catch (_) {}
   }
