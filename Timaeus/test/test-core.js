@@ -1298,6 +1298,11 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     eq('shared callers receive a real conflict cancellation', await shared, false);
     eq('explicit save upgrades an active silent conflict to a prompt', conflicts, 1);
 
+    assert.equal(await app.save({ silent: true }), false);
+    eq('autosave remains paused after a conflict', writes.length, 0);
+    const retry = app.save();
+    take('save').finish({ mtime: 1.5 });
+    assert.equal(await retry, true);
     const first = app.save({ silent: true });
     const firstWrite = take('save');
     edit('Queued revision');

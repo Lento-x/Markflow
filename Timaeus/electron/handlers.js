@@ -7,7 +7,7 @@ const path = require('path');
 const os = require('os');
 const { randomUUID } = require('crypto');
 const { createDocumentStore } = require('./document-store');
-const { readDoc, writeDestination, statDoc } = createDocumentStore();
+const { readDoc, writeDestination, statDoc, pathKey } = createDocumentStore();
 
 let onRecentChange = null;
 let trackRecent = true;
@@ -184,8 +184,9 @@ async function printHtml(html, title, toPdf, defaultName, parentWin) {
     await w.webContents.executeJavaScript("Promise.race([Promise.all(Array.from(document.images).map(function(img){return img.complete?Promise.resolve():new Promise(function(r){img.addEventListener('load',r,{once:true});img.addEventListener('error',r,{once:true});});})),new Promise(function(r){setTimeout(r,5000);})])");
     if (toPdf) {
       const data = await w.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
-      const { bytes } = await writeDestination(outputPath, data);
-      return { path: outputPath, name: path.basename(outputPath), bytes };
+      const result = await writeDestination(outputPath, data);
+      if (result.error) return result;
+      return { path: outputPath, name: path.basename(outputPath), bytes: result.bytes };
     }
     return await new Promise((resolve, reject) => {
       w.webContents.print({ printBackground: true }, (success, reason) => {
@@ -232,25 +233,47 @@ function registerHandlers(options) {
     }
     const doc = await readDoc(r.filePaths[0]); addRecent(doc.path); return doc;
   });
-  handle('doc:read', async (p) => { const d = await readDoc(p); addRecent(p); return d; });
+  handle('doc:read', async (arg) => {
+    if (typeof arg === 'object' && arg.preview) return readDoc(arg.path);
+    const doc = await readDoc(arg);
+    addRecent(arg);
+    return doc;
+  });
   handle('doc:save', async (a) => {
-    const r = await writeDestination(a.path, a.text, a.force ? null : a.expectedMtime);
+    const document = { format: a.format, convertedCopy: a.convertedCopy, sourcePath: a.sourcePath };
+    const versioned = Object.hasOwn(a, 'expectedVersion');
+    if (versioned) document.expectedVersion = a.expectedVersion;
+    const r = await writeDestination(a.path, a.text, a.force ? null : a.expectedMtime, document);
     if (r.error) return r;
     addRecent(a.path);
-    return Object.assign({ ok: true, path: a.path }, r);
+    const receipt = versioned || a.format || a.convertedCopy ? r : { bytes: r.bytes, mtime: r.mtime };
+    return { ok: true, path: a.path, ...receipt };
   });
   handle('doc:saveAs', async (a, e) => {
-    const r = await dialog.showSaveDialog(senderWin(e), { title: '另存为', defaultPath: a.defaultPath || a.defaultName || 'Untitled.md', filters: MD_FILTERS });
+    const parent = senderWin(e);
+    const r = await dialog.showSaveDialog(parent, {
+      title: a.convertedCopy ? '另存为 UTF-8 副本' : '另存为',
+      defaultPath: a.defaultPath || a.defaultName || 'Untitled.md', filters: MD_FILTERS
+    });
     if (r.canceled || !r.filePath) return null;
-    const w = await writeDestination(r.filePath, a.text); addRecent(r.filePath);
-    return Object.assign({ path: r.filePath, name: path.basename(r.filePath) }, w);
+    const target = r.filePath;
+    const document = {
+      format: a.format, convertedCopy: a.convertedCopy, sourcePath: a.sourcePath,
+      confirmTarget: !!windowManager?.findWindowByFile?.(target, parent)
+    };
+    const sameTarget = a.sourcePath && pathKey(a.sourcePath) === pathKey(target);
+    if (sameTarget && Object.hasOwn(a, 'expectedVersion')) document.expectedVersion = a.expectedVersion;
+    const w = await writeDestination(target, a.text, sameTarget ? a.expectedMtime : null, document);
+    if (!w.error) addRecent(target);
+    return { path: target, name: path.basename(target), ...w };
   });
   handle('doc:export', async (a, e) => {
     const r = await dialog.showSaveDialog(senderWin(e), { title: '导出', defaultPath: a.defaultName || 'document.html', filters: a.filters || [{ name: 'HTML 网页', extensions: ['html'] }] });
     if (r.canceled || !r.filePath) return null;
     const html = await prepareHtml(a.text);
-    const { bytes } = await writeDestination(r.filePath, html);
-    return { path: r.filePath, name: path.basename(r.filePath), bytes };
+    const result = await writeDestination(r.filePath, html);
+    if (result.error) return result;
+    return { path: r.filePath, name: path.basename(r.filePath), bytes: result.bytes };
   });
   handle('doc:print', async (a, e) => printHtml(a.html, a.title, false, null, senderWin(e)));
   handle('doc:pdf', async (a, e) => printHtml(a.html, a.title, true, a.defaultName, senderWin(e)));
@@ -384,13 +407,15 @@ async function scanMarkdownDir(rootDir) {
       const targetDir = path.join(docDir, assetFolder);
       await fsp.mkdir(targetDir, { recursive: true });
       const targetPath = path.join(targetDir, fileName);
-      await writeDestination(targetPath, buf);
+      const saved = await writeDestination(targetPath, buf);
+      if (saved.error) return saved;
       return { src: encodeURI(assetFolder + '/' + fileName), path: targetPath };
     }
     const tmpDir = path.join(os.tmpdir(), 'markflow-assets');
     await fsp.mkdir(tmpDir, { recursive: true });
     const tmpPath = path.join(tmpDir, fileName);
-    await writeDestination(tmpPath, buf);
+    const saved = await writeDestination(tmpPath, buf);
+    if (saved.error) return saved;
     const fileUrl = 'file:///' + encodeURI(tmpPath.replace(/\\/g, '/').replace(/^\/+/, ''));
     return { src: fileUrl, path: tmpPath };
   });

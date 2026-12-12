@@ -144,6 +144,9 @@
       this._autoSaveT = null;
       this._autoSavePending = false;
       this.filePath = filePath; this.fileName = doc.name || '未命名.md'; this.fileMtime = doc.mtime == null ? null : doc.mtime;
+      this.fileVersion = doc.version || null;
+      this.fileFormat = doc.format || null;
+      this._setSavePause(this.fileFormat && this.fileFormat.lossy ? '编码无法无损保存，请另存副本' : '');
       this.baseUrl = baseUrl;
       this._savedRevision = this.doc.revision;
       this.syncDirty();
@@ -392,7 +395,57 @@
   App.prototype.saveAs = function () {
     return this._saveDocument(true, false);
   };
+  App.prototype._setSavePause = function (message) {
+    this._savePause = message;
+    if (message) {
+      clearTimeout(this._autoSaveT);
+      this._autoSaveT = null;
+      this._autoSavePending = false;
+    }
+    var file = this.dom && this.dom.stFile;
+    if (!this._saveWarning && message && file && file.parentNode) {
+      this._saveWarning = document.createElement('span');
+      this._saveWarning.className = 'st-item';
+      this._saveWarning.setAttribute('role', 'status');
+      file.after(this._saveWarning);
+    }
+    if (this._saveWarning) {
+      this._saveWarning.textContent = message;
+      this._saveWarning.hidden = !message;
+    }
+  };
+
+  App.prototype._confirmConvertedCopy = function () {
+    return this.showDialog({
+      title: '另存为 UTF-8 副本？',
+      tone: 'warning',
+      message: '原文件含有无法解码的字节。副本会保存当前看到的文本，包括替换字符。',
+      buttons: [
+        { id: 'cancel', label: '取消', default: true },
+        { id: 'copy', label: '另存转换副本', primary: true }
+      ]
+    });
+  };
+
+  App.prototype._compareSaveConflict = async function (target, text, isCurrent) {
+    var disk = await PF.read(target, { preview: true });
+    if (!isCurrent()) return;
+    var detail = disk && disk.error;
+    if (disk && typeof disk.text === 'string') {
+      var offset = 0, limit = Math.min(disk.text.length, text.length);
+      while (offset < limit && disk.text[offset] === text[offset]) offset++;
+      if (disk.text === text) detail = '当前文本与磁盘文本一致。';
+      else {
+        var start = Math.max(0, offset - 40);
+        detail = '磁盘版本片段：\n' + disk.text.slice(start, offset + 200) +
+          '\n\n当前文本片段：\n' + text.slice(start, offset + 200);
+      }
+    }
+    await this.showDialog({ title: '比较保存内容', detail: detail || '无法读取磁盘版本。' });
+  };
+
   App.prototype._saveDocument = function (saveAs, silent) {
+    if (silent && this._savePause) return Promise.resolve(false);
     if (!this.commitActiveEdit()) return Promise.resolve(false);
     var active = this._activeSave, queue = this._saveQueue;
     if (!saveAs) {
@@ -436,6 +489,7 @@
 
   App.prototype._writeSave = async function (request, queued) {
     if (request.docId !== this._docId || (queued && !this.commitActiveEdit())) return false;
+    if (request.silent && this._savePause) return false;
     var self = this;
     if (!this.filePath) {
       request.saveAs = true;
@@ -444,43 +498,85 @@
     var saveAs = request.saveAs;
     var snapshot = Object.assign(request, {
       path: this.filePath, name: this.fileName, mtime: this.fileMtime,
+      version: this.fileVersion, format: this.fileFormat,
       revision: this.doc.revision, text: this.doc.serialize()
     });
     function isCurrent() {
       return self._docId === snapshot.docId && self.filePath === snapshot.path;
     }
-    var r;
+    var r, convertedCopy = false;
+    var options = { sourcePath: snapshot.path, format: snapshot.format, expectedMtime: snapshot.mtime };
+    if (snapshot.version) options.expectedVersion = snapshot.version;
+    function pickCopy() {
+      // A copy receives its own disk version when the selected destination is saved.
+      var name = snapshot.name;
+      var defaultPath = snapshot.path || undefined;
+      if (convertedCopy) {
+        name = name.replace(/(\.[^./\\]+)?$/, function (ext) { return '-UTF-8' + ext; });
+        if (defaultPath) defaultPath = defaultPath.slice(0, defaultPath.length - snapshot.name.length) + name;
+      }
+      return PF.saveAs(name, snapshot.text, defaultPath, Object.assign({}, options, { convertedCopy: convertedCopy }));
+    }
     try {
-      r = saveAs
-        ? await PF.saveAs(snapshot.name, snapshot.text, snapshot.path || undefined)
-        : await PF.save(snapshot.path, snapshot.text, snapshot.mtime, false);
-      if (!isCurrent()) return false;
-      if (!saveAs && r && r.code === 'external-modified') {
+      if (snapshot.format && snapshot.format.lossy) {
+        if (await self._confirmConvertedCopy() !== 'copy' || !isCurrent()) return false;
+        saveAs = convertedCopy = true;
+      }
+      r = saveAs ? await pickCopy() : await PF.save(snapshot.path, snapshot.text, snapshot.mtime, false, options);
+      while (isCurrent() && r && r.code === 'external-modified') {
+        var target = r.path || snapshot.path;
+        var versioned = Object.prototype.hasOwnProperty.call(r, 'observedVersion');
+        var deleted = versioned && r.observedVersion === null;
+        var buttons = [{ id: 'overwrite', label: deleted ? '重新创建' : '覆盖保存', danger: true, splitLeft: true }];
+        if (versioned) {
+          buttons.push({ id: 'copy', label: '另存副本' });
+          if (!deleted) buttons.push({ id: 'compare', label: '比较' });
+        }
+        buttons.push({ id: 'cancel', label: '取消', primary: true, default: true });
+        if (!self._savePause) {
+          self._setSavePause('保存冲突，自动保存已暂停');
+          if (request.silent) self.toast('磁盘文件已变化，自动保存已暂停。请手动保存处理。', 'error');
+        }
         if (request.silent) return false;
         var choice = await self.showDialog({
-          title: '文件已在其他程序中修改',
+          title: deleted ? '磁盘文件已被移动或删除' : '文件已在其他程序中修改',
           tone: 'danger',
           icon: 'i-alert',
-          message: '直接保存将会覆盖磁盘上的新版本。',
-          detail: '建议取消并使用“另存为”保留两个版本；也可以明确选择覆盖保存。',
-          buttons: [
-            { id: 'overwrite', label: '覆盖保存', danger: true, splitLeft: true },
-            { id: 'cancel', label: '取消', primary: true, default: true }
-          ]
+          message: deleted ? '可以在原位置重新创建文件，或另存副本。' : '直接保存将会覆盖磁盘上的版本。',
+          detail: target,
+          buttons: buttons
         });
-        if (choice !== 'overwrite' || !isCurrent()) return false;
-        r = await PF.save(snapshot.path, snapshot.text, snapshot.mtime, true);
+        if (!isCurrent()) return false;
+        if (choice === 'compare') {
+          await self._compareSaveConflict(target, snapshot.text, isCurrent);
+        } else if (choice === 'copy') {
+          saveAs = true;
+          r = await pickCopy();
+        } else if (choice === 'overwrite') {
+          var targetName = r.name;
+          var approval = Object.assign({}, options, { convertedCopy: convertedCopy });
+          if (versioned) approval.expectedVersion = r.observedVersion;
+          r = await PF.save(target, snapshot.text, snapshot.mtime, true, approval);
+          if (saveAs && r) r = Object.assign({ path: target, name: targetName }, r);
+        } else return false;
       }
     } catch (err) {
       if (isCurrent() && (!err || err.name !== 'AbortError')) self.toast('保存失败：' + (err && err.message || err), 'error');
       return false;
     }
     if (!isCurrent()) return false;
-    if (r && r.error) { self.toast('保存失败：' + r.error, 'error'); return false; }
+    if (r && r.error) {
+      if (r.code === 'lossy-encoding' && !saveAs) self._setSavePause('编码无法无损保存，请另存副本');
+      self.toast('保存失败：' + r.error, 'error');
+      return false;
+    }
     if (!r) return false;
     self.filePath = r.path || snapshot.path; self.fileName = r.name || snapshot.name;
     self.baseUrl = self.computeBaseUrl(self.filePath);
     self.fileMtime = r.mtime == null ? (saveAs ? null : snapshot.mtime) : r.mtime;
+    self.fileVersion = r.version || (saveAs ? null : snapshot.version);
+    self.fileFormat = r.format || (saveAs ? null : snapshot.format);
+    self._setSavePause('');
     self._savedRevision = snapshot.revision;
     self.syncDirty();
     self.updateTitle(); self.updateStatus();
@@ -621,7 +717,7 @@
   App.prototype.scheduleAutoSave = function () {
     clearTimeout(this._autoSaveT);
     this._autoSaveT = null;
-    if (!this.settings.autoSave || !this.filePath || !this.dirty) {
+    if (this._savePause || !this.settings.autoSave || !this.filePath || !this.dirty) {
       this._autoSavePending = false;
       return;
     }
@@ -642,7 +738,7 @@
     queueMicrotask(function () {
       if (docId !== self._docId || !self._autoSavePending) return;
       if (self._activeSave || self._saveQueue.length) return;
-      if (!self.settings.autoSave || !self.filePath || !self.dirty) {
+      if (self._savePause || !self.settings.autoSave || !self.filePath || !self.dirty) {
         self._autoSavePending = false;
         return;
       }

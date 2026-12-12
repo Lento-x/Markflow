@@ -329,11 +329,12 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
       save(file, winnerText, original.mtime),
       save(alias(file), 'stale edit', original.mtime)
     ]);
-    assert.deepEqual(winner, { ok: true, path: file, bytes: Buffer.byteLength(winnerText), mtime: (await fsp.stat(file)).mtimeMs });
+    const encoded = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(winnerText, 'utf16le')]);
+    assert.deepEqual(winner, { ok: true, path: file, bytes: encoded.length, mtime: (await fsp.stat(file)).mtimeMs });
     assert.ok(winner.mtime - original.mtime > 0.5);
     assert.equal(stale.code, 'external-modified');
     assert.equal(stale.mtime, winner.mtime);
-    assert.deepEqual(await fsp.readFile(file), Buffer.from(winnerText, 'utf8'));
+    assert.deepEqual(await fsp.readFile(file), encoded);
     assert.equal((await save(file, 'fresh', winner.mtime)).ok, true);
   });
 

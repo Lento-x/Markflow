@@ -2,59 +2,79 @@
 'use strict';
 const { promises: diskFs } = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { decodeText, encodeText, describeEol } = require('./text-codec');
 
 const renameRetryCodes = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function decodeBuffer(buf) {
-  if (buf.length >= 3 && buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF) return buf.slice(3).toString('utf8');
-  if (buf.length >= 2 && buf[0] === 0xFF && buf[1] === 0xFE) return buf.slice(2).toString('utf16le');
-  if (buf.length >= 2 && buf[0] === 0xFE && buf[1] === 0xFF) {
-    const b = buf.slice(2); const sw = Buffer.alloc(b.length - (b.length % 2));
-    for (let i = 0; i + 1 < b.length; i += 2) { sw[i] = b[i + 1]; sw[i + 1] = b[i]; }
-    return sw.toString('utf16le');
-  }
-  return buf.toString('utf8');
+function sameStat(a, b) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size &&
+    a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+}
+
+function sameVersion(a, b) {
+  if (!a || !b) return a === b;
+  return a.size === b.size && a.mtimeMs === b.mtimeMs && a.digest === b.digest;
+}
+
+function conflict(snapshot) {
+  const observedVersion = snapshot?.version ?? null;
+  return {
+    code: 'external-modified',
+    error: observedVersion ? '文件已在其他程序中修改。' : '文件已被移动或删除。',
+    ...(observedVersion && { mtime: observedVersion.mtimeMs }),
+    observedVersion
+  };
 }
 
 function createDocumentStore({ fsp = diskFs, wait = delay, platform = process.platform } = {}) {
   const destinationWrites = new Map();
   const renameRetryDelays = platform === 'win32' ? [15, 30, 60, 120] : [];
 
-  async function readDoc(p) {
-    const file = await fsp.open(p, 'r');
-    try {
-      // Read the revision and bytes from the same file even if a save replaces the path.
-      const st = await file.stat();
-      const buf = await file.readFile();
-      return { path: p, name: path.basename(p), text: decodeBuffer(buf), bytes: buf.length, mtime: st.mtimeMs };
-    } finally {
-      await file.close();
-    }
-  }
+  const pathKey = p => platform === 'win32' ? path.toNamespacedPath(path.resolve(p)).toLowerCase() : path.resolve(p);
 
-  async function renameDestination(tmp, destination) {
-    for (let attempt = 0; ; attempt++) {
+  async function readSnapshot(p) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const file = await fsp.open(p, 'r');
       try {
-        await fsp.rename(tmp, destination);
-        return;
-      } catch (err) {
-        if (attempt === renameRetryDelays.length || !renameRetryCodes.has(err.code)) throw err;
-        await wait(renameRetryDelays[attempt]);
+        const before = await file.stat();
+        const bytes = await file.readFile();
+        const after = await file.stat();
+        if (bytes.length === before.size && sameStat(before, after) && sameStat(after, await fsp.stat(p))) {
+          return { bytes, stat: after, version: { size: bytes.length, mtimeMs: after.mtimeMs, digest: digest(bytes) } };
+        }
+      } finally {
+        await file.close();
       }
     }
+    throw new Error('文件在读取期间持续变化，请重试。');
   }
 
-  async function atomicWrite(destination, data, previousMtime) {
+  async function observe(p) {
+    try { return await readSnapshot(p); }
+    catch (err) {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    }
+  }
+
+  async function readDoc(p) {
+    const { bytes, version } = await readSnapshot(p);
+    return { path: p, name: path.basename(p), ...decodeText(bytes), bytes: bytes.length, mtime: version.mtimeMs, version };
+  }
+
+  async function atomicWrite(destination, data, observed) {
+    const previousMtime = observed?.version.mtimeMs;
     const tmp = path.join(path.dirname(destination), '.timaeus-tmp-' + randomUUID());
     const file = await fsp.open(tmp, 'wx');
     let renamed = false;
     try {
       try {
-        await file.writeFile(data, 'utf8');
+        await file.writeFile(data);
         if (previousMtime != null) {
-          // Leave room for the conflict check's tolerance even on a same-tick save.
+          // Keep the published mtime distinguishable to older callers.
           const stat = await file.stat();
           if (stat.mtimeMs <= previousMtime + 1) {
             await file.utimes(stat.atime, (previousMtime + 2) / 1000);
@@ -71,32 +91,61 @@ function createDocumentStore({ fsp = diskFs, wait = delay, platform = process.pl
       if (previousMtime != null && st.mtimeMs <= previousMtime + 1) {
         throw new Error('无法更新时间戳。');
       }
-      await renameDestination(tmp, destination);
-      renamed = true;
-      return { bytes: st.size, mtime: st.mtimeMs };
+      const version = { size: st.size, mtimeMs: st.mtimeMs, digest: digest(data) };
+      for (let attempt = 0; ; attempt++) {
+        const current = await observe(destination);
+        if (!sameVersion(observed?.version ?? null, current?.version ?? null)) return conflict(current);
+        try {
+          await fsp.rename(tmp, destination);
+          renamed = true;
+          return { bytes: st.size, mtime: st.mtimeMs, version };
+        } catch (err) {
+          if (attempt === renameRetryDelays.length || !renameRetryCodes.has(err.code)) throw err;
+          await wait(renameRetryDelays[attempt]);
+        }
+      }
     } finally {
       if (!renamed) await fsp.unlink(tmp).catch(() => {});
     }
   }
 
-  async function writeDestination(filePath, data, expectedMtime) {
+  async function writeDestination(filePath, data, expectedMtime, document) {
     const destination = path.resolve(filePath);
-    const key = platform === 'win32' ? path.toNamespacedPath(destination).toLowerCase() : destination;
+    const key = pathKey(destination);
     const previous = destinationWrites.get(key);
     const pending = (previous ? previous.catch(() => {}) : Promise.resolve()).then(async () => {
-      let previousMtime = null;
-      try {
-        previousMtime = (await fsp.stat(destination)).mtimeMs;
-      } catch (err) {
-        if (err.code !== 'ENOENT') throw err;
+      const observed = await observe(destination);
+      if (document && Object.hasOwn(document, 'expectedVersion')) {
+        if (!sameVersion(document.expectedVersion, observed?.version ?? null)) return conflict(observed);
+      } else if (expectedMtime != null &&
+          (!observed || Math.abs(observed.version.mtimeMs - expectedMtime) > 0.5)) {
+        return conflict(observed);
+      } else if (document?.confirmTarget) {
+        return conflict(observed);
       }
-      if (expectedMtime != null) {
-        if (previousMtime == null) return { code: 'external-modified', error: '文件已被移动或删除。' };
-        if (Math.abs(previousMtime - expectedMtime) > 0.5) {
-          return { code: 'external-modified', error: '文件已在其他程序中修改。', mtime: previousMtime };
+      if (!document) return atomicWrite(destination, Buffer.isBuffer(data) ? data : Buffer.from(data), observed);
+
+      const targetFormat = observed && decodeText(observed.bytes).format;
+      const { format, convertedCopy, sourcePath } = document;
+      if (convertedCopy && sourcePath) {
+        const source = await fsp.stat(sourcePath).catch(err => {
+          if (err.code === 'ENOENT') return null;
+          throw err;
+        });
+        if (pathKey(sourcePath) === key || (observed && source?.ino &&
+            source.ino === observed.stat.ino && source.dev === observed.stat.dev)) {
+          return { code: 'lossy-encoding', error: '请选择与原文件不同的位置保存转换副本。' };
         }
       }
-      return atomicWrite(destination, data, previousMtime);
+      if (targetFormat?.lossy || (format?.lossy && !convertedCopy)) {
+        return { code: 'lossy-encoding', error: '原始字节无法无损解码，请另存为 UTF-8 副本。' };
+      }
+
+      const { encoding = 'utf8', bom = false } = convertedCopy ? {} : format || targetFormat || {};
+      const output = encodeText(data, { encoding, bom });
+      const saved = await atomicWrite(destination, output, observed);
+      if (saved.error) return saved;
+      return { ...saved, format: { encoding, bom, ...describeEol(data), lossy: false } };
     });
     destinationWrites.set(key, pending);
     try {
@@ -115,7 +164,7 @@ function createDocumentStore({ fsp = diskFs, wait = delay, platform = process.pl
     }
   }
 
-  return { readDoc, writeDestination, statDoc };
+  return { readDoc, writeDestination, statDoc, pathKey };
 }
 
 module.exports = { createDocumentStore };
