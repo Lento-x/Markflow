@@ -99,10 +99,7 @@
     var cd = e.clipboardData;
     if (!cd) return;
     var replacingDocSelection = this.editing < 0 && this.activeDocSelectionBounds();
-    if (replacingDocSelection && !this.deleteContentSelection()) return;
-    if (this.editing < 0) return;
-    var view = this.rich && this.activeView();
-    if (view) this.syncRichHistoryCaret(view);
+    if (this.editing < 0 && !replacingDocSelection) return;
 
     // 1. Clipboard image paste -> save to .assets/ beside the document
     var items = cd.items || [];
@@ -111,11 +108,18 @@
         var file = items[i].getAsFile();
         if (file) {
           e.preventDefault();
-          this.pasteImageFile(file);
+          var imageView = this.rich && this.activeView();
+          if (imageView) this.syncRichHistoryCaret(imageView);
+          this.pasteImageFile(file, replacingDocSelection);
           return;
         }
       }
     }
+
+    if (replacingDocSelection && !this.deleteContentSelection()) return;
+    if (this.editing < 0) return;
+    var view = this.rich && this.activeView();
+    if (view) this.syncRichHistoryCaret(view);
 
     var mfMd = cd.getData(TIMAEUS_MARKDOWN) || '';
     var plain = (cd.getData('text/plain') || '').replace(/\r\n?/g, '\n');
@@ -207,6 +211,7 @@
   var EDITOR_CHROME_SELECTOR = '.' + EDITOR_CHROME_CLASSES.join(', .');
   var DOC_SELECTION_SKIP = EDITOR_CHROME_SELECTOR + ', .mf-frontmatter > summary, .mf-refdef > summary, .mf-refdef-edit, script, style';
   var SELECTION_ATOM = '.mf-math-block, .mf-math-inline, .katex, img, hr, br';
+  var SELECTION_BLOCK_PREFIX = /\n|^(?:[-*+] |\d+[.)] |> |\x60{3}|\$\$|\|)/;
   var TIMAEUS_MARKDOWN = 'application/x-timaeus-markdown';
 
   function isEditorChromeElement(el) {
@@ -679,18 +684,38 @@
     this.doc.applyEdit(idx, combined);
   };
 
-  Editor.prototype.pasteImageFile = async function (file) {
+  Editor.prototype.pasteImageFile = async function (file, bounds) {
     var editor = this;
     var block = editor.doc.getBlock(editor.editing);
-    if (!block) return false;
+    if (!bounds && !block) return false;
     var docId = editor.doc.getDocId(), filePath = editor.window.getFilePath(), rich = editor.rich;
     var session = editor._editSession;
+    var mode = bounds && editor.ui.getMode();
+    var selection = bounds && editor._docSel;
+    // The editor adapter exposes the line index and blocks. Model edits replace
+    // block objects, and loading or changing syntax can replace the line index.
+    var lineIndex = bounds && editor.doc.getLi();
+    var blocks = bounds && editor.doc.getBlocks().slice();
+
+    function samePoint(a, b) {
+      return a.blockId === b.blockId && a.blockIdx === b.blockIdx && a.charOffset === b.charOffset;
+    }
 
     function isCurrent() {
+      if (editor.doc.getDocId() !== docId || editor.window.getFilePath() !== filePath ||
+          !editor.window.isCurrentEditor(editor) || session !== editor._editSession) return false;
+      if (bounds) {
+        if (editor.editing >= 0 || editor.ui.getMode() !== mode ||
+            editor._docSel !== selection || editor.doc.getLi() !== lineIndex) return false;
+        var current = editor.activeDocSelectionBounds();
+        if (!current || current.reversed !== bounds.reversed ||
+            !samePoint(current.start, bounds.start) || !samePoint(current.end, bounds.end)) return false;
+        var liveBlocks = editor.doc.getBlocks();
+        return liveBlocks.length === blocks.length &&
+          blocks.every(function (b, i) { return b === liveBlocks[i]; });
+      }
       var activeBlock = editor.doc.getBlock(editor.editing);
-      return editor.doc.getDocId() === docId && editor.window.getFilePath() === filePath && editor.window.isCurrentEditor(editor) &&
-        editor.rich === rich && session === editor._editSession &&
-        activeBlock && activeBlock.id === block.id;
+      return editor.rich === rich && activeBlock && activeBlock.id === block.id;
     }
 
     var saved;
@@ -711,8 +736,18 @@
       if (isCurrent()) editor.ui.toast('保存图片失败：' + (err && err.message || err), 'error');
       return false;
     }
-    if (!isCurrent()) return false;
-    if (!saved || saved.error) { editor.ui.toast('保存图片失败：' + (saved && saved.error || ''), 'error'); return false; }
+    if (!isCurrent()) {
+      if (bounds && saved && !saved.error && saved.src && editor.window.isCurrentEditor(editor)) {
+        editor.toastUnusedPastedImage(saved);
+      }
+      return false;
+    }
+    if (!saved || saved.error || (bounds && (typeof saved.src !== 'string' || !saved.src))) {
+      editor.ui.toast('保存图片失败：' + (saved && saved.error || ''), 'error');
+      return false;
+    }
+
+    if (bounds) return editor.replaceDocSelectionWithImage(bounds, saved);
 
     if (rich) {
       var view = editor.activeView();
@@ -731,6 +766,12 @@
     if (!ta) return false;
     editor.replaceRawSelection(ta, '![](' + saved.src + ')', ta.selectionStart, ta.selectionEnd);
     return true;
+  };
+
+  Editor.prototype.toastUnusedPastedImage = function (saved) {
+    var location = saved.path || (!/^data:/i.test(saved.src) && saved.src);
+    if (location) this.ui.toast('图片已保存，未插入：' + location);
+    else this.ui.toast('选区已变化，请重新粘贴图片。');
   };
 
 
@@ -1358,7 +1399,7 @@
     return this.mergeSelectionBlocks(startIdx, endIdx, prefixMd, suffixMd, seamOffset);
   };
 
-  Editor.prototype.deleteDocSelection = function (bounds) {
+  Editor.prototype.planDocSelectionReplacement = function (bounds) {
     var start = bounds.start, end = bounds.end;
     var i = start.blockIdx, j = end.blockIdx;
     var first = this.doc.getBlock(i), last = this.doc.getBlock(j);
@@ -1366,7 +1407,7 @@
       var rawFirst = this.doc.getBlockText(first), rawLast = this.doc.getBlockText(last);
       var prefix = rawFirst.slice(0, sourceSliceOffset(rawFirst, start.charOffset));
       var suffix = rawLast.slice(sourceSliceOffset(rawLast, end.charOffset));
-      return this.applySelectionDeletion(i, j, prefix + suffix, prefix.replace(/\r\n/g, '\n').length);
+      return { prefix: prefix, suffix: suffix, seamOffset: prefix.replace(/\r\n/g, '\n').length, source: true };
     }
 
     var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: false });
@@ -1385,13 +1426,74 @@
       }
     }
     if (prefixMd && last.type === 'heading') suffixMd = suffixMd.replace(/^#{1,6}[ \t]+/, '');
-    return this.mergeSelectionBlocks(i, j, prefixMd, suffixMd, seamOffset);
+    return { prefix: prefixMd, suffix: suffixMd, seamOffset: seamOffset, source: false };
+  };
+
+  Editor.prototype.deleteDocSelection = function (bounds) {
+    var start = bounds.start.blockIdx, end = bounds.end.blockIdx;
+    var plan = this.planDocSelectionReplacement(bounds);
+    if (plan.source) return this.applySelectionDeletion(start, end, plan.prefix + plan.suffix, plan.seamOffset);
+    return this.mergeSelectionBlocks(start, end, plan.prefix, plan.suffix, plan.seamOffset);
+  };
+
+  Editor.prototype.replaceDocSelectionWithImage = function (bounds, saved) {
+    var start = bounds.start.blockIdx, end = bounds.end.blockIdx;
+    var plan = this.planDocSelectionReplacement(bounds);
+    var first = this.doc.getBlock(start), last = this.doc.getBlock(end);
+    var prefix = plan.prefix, suffix = plan.suffix;
+    var alt = plan.source ? '' : '图片';
+    // The Markdown image parser treats whitespace and parentheses as delimiters.
+    var src = saved.src.replace(/[\s<>]/g, encodeURIComponent).replace(/\(/g, '%28').replace(/\)/g, '%29');
+    var marker = '![' + alt + '](' + src + ')';
+    var separatePrefix = !plan.source && prefix &&
+      (!this.isRichBlock(first) || first.type === 'table' || first.type === 'hr');
+    if (separatePrefix) prefix = prefix.replace(/\n+$/, '') + '\n\n';
+
+    if (!plan.source && suffix) {
+      if (!prefix && last.type === 'heading') {
+        var heading = /^#{1,6}[ \t]+/.exec(suffix);
+        if (heading) {
+          prefix = heading[0];
+          suffix = suffix.slice(prefix.length);
+        }
+      } else if (SELECTION_BLOCK_PREFIX.test(plan.prefix) ||
+                 (!this.isRichBlock(last) || last.type === 'table' || last.type === 'hr')) {
+        suffix = '\n\n' + suffix;
+      }
+    }
+    var raw = prefix + marker + suffix;
+    var terminal = /\r?\n$/.exec(this.doc.getBlockText(last));
+    if (!/\n$/.test(raw) && (terminal || end + 1 < this.doc.blockCount())) raw += terminal ? terminal[0] : '\n';
+    var target = this.doc.mergeBlocks(start, end, raw);
+    if (target < 0) {
+      this.toastUnusedPastedImage(saved);
+      return false;
+    }
+    this.clearDocSelection(false);
+    this.endEditSession();
+    if (separatePrefix) {
+      // The inserted paragraph starts after the retained structural prefix.
+      for (var left = prefix.length; left > 0 && target + 1 < this.doc.blockCount(); target++) {
+        left -= this.doc.getBlockText(target).length;
+      }
+    }
+    this.viewport.scrollToIndex(target, 'nearest');
+    this.enter(target, plan.source ? { caretOffset: plan.seamOffset + marker.length } : { atStart: true });
+    var view = this.rich && this.activeView();
+    if (view) {
+      var point = this.pointAtCharOffset(view, (separatePrefix ? 0 : plan.seamOffset) + alt.length);
+      global.getSelection().collapse(point.node, point.offset);
+      this.syncRichHistoryCaret(view);
+    }
+    this.keepTypewriterScroll();
+    if (!plan.source) this.ui.toast('已插入图片 ' + saved.src);
+    return true;
   };
 
   Editor.prototype.mergeSelectionBlocks = function (startIdx, endIdx, prefixMd, suffixMd, seamOffset) {
     var mergedRaw = '';
     if (prefixMd || suffixMd) {
-      if (prefixMd && suffixMd && (/\n/.test(prefixMd) || /^(?:[-*+] |\d+[.)] |> |```|\$\$|\|)/.test(prefixMd))) {
+      if (prefixMd && suffixMd && SELECTION_BLOCK_PREFIX.test(prefixMd)) {
         mergedRaw = prefixMd + '\n\n' + suffixMd + '\n';
       } else {
         mergedRaw = (prefixMd + suffixMd) + '\n';
