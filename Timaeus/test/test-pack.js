@@ -7,21 +7,51 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
+const { runInNewContext } = require('node:vm');
 const { APP_DIR, REQUIRED_FILES, outputFromArgs, publishCandidate } = require('../tools/pack');
+const { runChecks } = require('./verify-clean');
 const { version } = require('../package.json');
 
 const PACK_MODULE = require.resolve('../tools/pack');
 const LOCKED_FILE = 'resources/app/nested/deep/状态.dat';
+// Keep the entry fixture independent from the packager's required-file list.
+const ENTRY_SCRIPTS = [
+  'node_modules/katex/dist/katex.min.js',
+  'js/lexer.js', 'js/inline.js', 'js/highlighter.js', 'js/render.js',
+  'js/virtualizer.js', 'js/document-model.js', 'js/serializer.js',
+  'js/editor.js', 'js/editor-widgets.js', 'js/editor-history.js', 'js/editor-selection.js',
+  'js/platform.js', 'js/typora-themes.js', 'node_modules/mermaid/dist/mermaid.min.js',
+  'js/find-replace.js', 'js/app.js', 'js/app-document.js', 'js/app-chrome.js',
+  'js/extra entry.js',
+];
+const ENTRY_FILES = [...ENTRY_SCRIPTS, 'node_modules/katex/dist/katex.min.css',
+  'css/app.css', 'css/imported.css', 'css/fonts/example.woff2'];
+const RUNTIME_FILES = [...ENTRY_FILES, 'electron/preload.js', 'electron/handlers.js',
+  'assets/icon.png', 'assets/typora-themes/night.css'];
+const ENTRY_HTML = `<!doctype html>
+<!-- <script src="ignored-comment.js"></script> -->
+<link rel=stylesheet href=node_modules/katex/dist/katex.min.css>
+<LINK HREF='css/app.css?version=1' rel="alternate stylesheet">
+<link rel="preconnect" href="ignored-link">
+<link rel="stylesheet" href="//example.test/remote.css">
+<script>const example = '<link rel="stylesheet" href="ignored-script.css">';</script>
+<script src="https://example.test/remote.js"></script>
+${ENTRY_SCRIPTS.map(file => `<script defer src="${encodeURI(file)}"></script>`).join('\n')}`;
 
 async function makePackage(directory, label) {
-  const files = [...REQUIRED_FILES, LOCKED_FILE, 'locales/extra.pak', 'resources/app/settings.json'];
+  const app = 'resources/app/';
+  const fixtures = new Map([
+    [app + 'package.json', JSON.stringify({ version, main: 'electron/main.js', label })],
+    [app + 'index.html', ENTRY_HTML],
+    [app + 'css/app.css', '@import "imported.css"; /* url(ignored-comment.woff2) */'],
+    [app + 'css/imported.css', '@font-face { src: url(fonts/example.woff2?v=1#font) }'],
+  ]);
+  const files = new Set([...REQUIRED_FILES, ...RUNTIME_FILES.map(file => app + file),
+    LOCKED_FILE, 'locales/extra.pak', app + 'settings.json']);
   for (const file of files) {
     const target = path.join(directory, file);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    const contents = file === 'resources/app/package.json'
-      ? JSON.stringify({ version, main: 'electron/main.js', label })
-      : `${label} ${file}\n`;
-    await fs.writeFile(target, contents);
+    await fs.writeFile(target, fixtures.get(file) ?? `${label} ${file}\n`);
   }
   await fs.mkdir(path.join(directory, 'resources', 'empty'), { recursive: true });
   return directory;
@@ -150,6 +180,62 @@ async function testFailures(root) {
   assert.deepEqual(await manifest(candidate), beforeCandidate);
 }
 
+async function testMissingDependencies(root) {
+  const target = await makePackage(path.join(root, APP_DIR), 'old');
+  const candidate = await makePackage(path.join(root, 'candidate'), 'new');
+  const before = await manifest(target);
+  for (const dependency of RUNTIME_FILES) {
+    const file = `resources/app/${dependency}`;
+    const location = path.join(candidate, file);
+    const original = await fs.readFile(location);
+    await fs.unlink(location);
+    await assert.rejects(publishCandidate(candidate, target),
+      error => error.message.includes(`Missing or empty packaged file "${file}"`));
+    assert.deepEqual(await manifest(target), before, file);
+    await fs.writeFile(location, original);
+  }
+  const entry = path.join(candidate, 'resources/app/index.html');
+  await fs.appendFile(entry, '<script src="../outside-app.js"></script>');
+  await assert.rejects(publishCandidate(candidate, target), /outside-app\.js.*outside the app/);
+  assert.deepEqual(await manifest(target), before);
+  assert.deepEqual((await fs.readdir(root)).sort(), [APP_DIR, 'candidate'].sort());
+}
+
+async function testCleanChecks() {
+  const expected = '# 样本\n\n正文\n';
+  const app = {
+    fileName: 'stress-1MB.md', originalText: expected, serialize: () => expected,
+    blocks: [{}], virt: { nodes: new Map([[0, {}]]) },
+  };
+  const window = { __app: app, katex: {}, mermaid: {} };
+  const send = async (method, { expression }) => {
+    assert.equal(method, 'Runtime.evaluate');
+    return { result: { value: runInNewContext(expression, { window }) } };
+  };
+  const check = () => runChecks(send, 'stress-1MB.md', expected, 1);
+  await check();
+
+  app.originalText = '# 同名的错误样本\n';
+  app.serialize = () => app.originalText;
+  await assert.rejects(check, /Opened document content differs from the fixture/);
+
+  app.originalText = expected;
+  app.serialize = () => expected.trimEnd();
+  await assert.rejects(check, /Serialized document differs from the fixture/);
+
+  app.serialize = () => expected;
+  app.fileName = 'demo.md';
+  await assert.rejects(check, /Renderer did not become ready/);
+  app.fileName = 'stress-1MB.md';
+  delete window.katex;
+  await assert.rejects(check, /Renderer did not become ready/);
+  window.katex = {};
+  app.virt.nodes.clear();
+  await assert.rejects(check, /Renderer did not become ready/);
+  delete window.__app;
+  await assert.rejects(check, /Renderer did not become ready/);
+}
+
 async function testWindowsLocks(root) {
   const target = await makePackage(path.join(root, APP_DIR), 'old');
   const candidate = await makePackage(path.join(root, 'candidate'), 'new');
@@ -253,6 +339,8 @@ async function main() {
   try {
     await testSwap(path.join(root, 'swap'));
     await testFailures(path.join(root, 'failures'));
+    await testMissingDependencies(path.join(root, 'entry'));
+    await testCleanChecks();
     if (process.platform === 'win32') await testWindowsLocks(path.join(root, 'windows-locks'));
     await testConcurrentPublish(path.join(root, 'concurrency'));
     console.log('Package tests passed');

@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { setTimeout: delay } = require('node:timers/promises');
+const { fileURLToPath, pathToFileURL } = require('node:url');
 const { version } = require('../package.json');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -18,15 +19,15 @@ const REQUIRED_FILES = [
   'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'vulkan-1.dll', 'version',
   'locales/en-US.pak', 'locales/zh-CN.pak',
   'resources/app/package.json', 'resources/app/index.html',
+  // Electron startup and assets loaded by application code.
   'resources/app/electron/main.js', 'resources/app/electron/preload.js',
   'resources/app/electron/handlers.js', 'resources/app/assets/icon.ico',
-  'resources/app/css/app.css', 'resources/app/js/app.js',
-  'resources/app/js/app-document.js', 'resources/app/js/app-chrome.js',
-  'resources/app/js/editor.js', 'resources/app/js/editor-widgets.js',
-  'resources/app/js/editor-history.js', 'resources/app/js/editor-selection.js',
+  'resources/app/assets/icon.png',
+  ...['github.css', 'newsprint.css', 'night.css', 'pixyll.css', 'whitey.css',
+    'codeblock.dark.css', 'mermaid.dark.css', 'sourcemode.dark.css']
+    .map(file => `resources/app/assets/typora-themes/${file}`),
+  // HTML export reads this stylesheet directly as well.
   'resources/app/node_modules/katex/dist/katex.min.css',
-  'resources/app/node_modules/katex/dist/katex.min.js',
-  'resources/app/node_modules/mermaid/dist/mermaid.min.js',
 ];
 
 // Opening with DELETE detects deny-delete handles, and FILE_WRITE_DATA
@@ -160,20 +161,83 @@ async function existingDirectory(directory) {
   return true;
 }
 
+async function requirePackagedFile(candidate, location, source = '') {
+  const file = path.relative(candidate, location).split(path.sep).join('/');
+  const entry = await fs.lstat(location).catch(error => {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+  });
+  if (!entry?.isFile() || entry.size === 0) {
+    throw new Error(`Missing or empty packaged file "${file}" in "${candidate}"${source}`);
+  }
+  return fs.realpath(location);
+}
+
+function* entryReferences(html) {
+  const tags = /<!--[\s\S]*?-->|<script(?=[\s/>])((?:"[^"]*"|'[^']*'|[^'">])*)>[\s\S]*?<\/script\s*>|<link(?=[\s/>])((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+  const attributes = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+  for (const [, script, link] of html.matchAll(tags)) {
+    const markup = script ?? link;
+    if (markup === undefined) continue;
+    const values = new Map();
+    for (const [, name, doubleQuoted, singleQuoted, bare] of markup.matchAll(attributes)) {
+      const key = name.toLowerCase();
+      if (!values.has(key)) values.set(key, doubleQuoted ?? singleQuoted ?? bare ?? '');
+    }
+    if (script !== undefined && values.has('src')) {
+      yield { reference: values.get('src'), stylesheet: false };
+    } else if (link !== undefined && values.get('rel')?.toLowerCase().split(/\s+/).includes('stylesheet') && values.has('href')) {
+      yield { reference: values.get('href'), stylesheet: true };
+    }
+  }
+}
+
+async function validateEntryDependencies(candidate) {
+  const app = path.join(candidate, 'resources', 'app');
+  const realApp = await fs.realpath(app);
+  const checked = new Set();
+  const stylesheets = new Set();
+  const entry = path.join(app, 'index.html');
+  const queue = [...entryReferences(await fs.readFile(entry, 'utf8'))].map(ref => ({ ...ref, from: entry }));
+  for (const { reference, stylesheet, from } of queue) {
+    const specifier = reference.trim();
+    const source = ` (referenced by "${path.relative(app, from)}")`;
+    if (from === entry && (!specifier || specifier.startsWith('#'))) throw new Error(`Invalid packaged dependency "${reference}"${source}`);
+    if (!specifier || specifier.startsWith('//') || specifier.startsWith('#')) continue;
+    const url = new URL(specifier, pathToFileURL(from));
+    if (url.protocol !== 'file:') continue;
+    const location = fileURLToPath(url);
+    if (!contains(app, location)) throw new Error(`Packaged dependency "${reference}" resolves outside the app${source}`);
+    if (!checked.has(location)) {
+      const realLocation = await requirePackagedFile(candidate, location, source);
+      if (!contains(realApp, realLocation)) {
+        throw new Error(`Packaged dependency "${reference}" resolves outside the app${source}`);
+      }
+      checked.add(location);
+    }
+    if (stylesheet && !stylesheets.has(location)) {
+      stylesheets.add(location);
+      const css = (await fs.readFile(location, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+      const urls = /(@import\s+)(?:"([^"]*)"|'([^']*)')|(@import\s+)?url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/gi;
+      for (const [, quotedImport, importDouble, importSingle, urlImport, urlDouble, urlSingle, bare] of css.matchAll(urls)) {
+        queue.push({ reference: importDouble ?? importSingle ?? urlDouble ?? urlSingle ?? bare,
+          stylesheet: Boolean(quotedImport || urlImport), from: location });
+      }
+    }
+  }
+}
+
 async function validateCandidate(candidate) {
   if (!await existingDirectory(candidate)) throw new Error(`Missing package candidate at "${candidate}"`);
+  const realCandidate = await fs.realpath(candidate);
   for (const file of REQUIRED_FILES) {
-    const entry = await fs.lstat(path.join(candidate, file)).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (!entry?.isFile() || entry.size === 0) {
-      throw new Error(`Missing or empty packaged file "${file}" in "${candidate}"`);
-    }
+    const location = await requirePackagedFile(realCandidate, path.join(realCandidate, file));
+    if (!contains(realCandidate, location)) throw new Error(`Packaged file "${file}" resolves outside "${candidate}"`);
   }
   const manifest = JSON.parse(await fs.readFile(path.join(candidate, 'resources/app/package.json'), 'utf8'));
   if (manifest.main !== 'electron/main.js' || manifest.version !== version) {
     throw new Error(`Unexpected app entry point or version in "${candidate}"`);
   }
+  await validateEntryDependencies(realCandidate);
 }
 
 async function acquirePublishLock(target) {
