@@ -444,6 +444,27 @@ test('undo rolls back when publishing redo history fails with or without a synta
   }
 });
 
+test('front splits shift the origin, keep suffix positions and survive mixed undo/redo', () => {
+  const doc = load('paragraph\n\n'.repeat(50) + 'tail');
+  const index = doc.idIndex, set = index.set;
+  const tail = doc.blocks.at(-1);
+  let writes = 0;
+  index.set = function (id, position) { writes++; return set.call(this, id, position); };
+  doc.applyEdit(2, 'a\n\nb\n');
+  assert.ok(writes < 10);
+  assert.equal(index.get(tail.id), 102);
+  doc.applyEdit(100, 'c\n\nd\n');
+  const verify = () => {
+    checkIndexes(doc);
+    assert.deepEqual(new Map(doc.idIndex), new Map(doc.blocks.map((b, i) => [b.id, i])));
+  };
+  verify();
+  for (const action of ['undo', 'undo', 'redo', 'redo']) {
+    assert.ok(doc[action]());
+    verify();
+  }
+});
+
 test('a successful small edit updates the existing indexes only within its splice', () => {
   const doc = load('paragraph\n\n'.repeat(1000) + 'tail');
   const { blocks, idIndex, sourceLines } = doc;

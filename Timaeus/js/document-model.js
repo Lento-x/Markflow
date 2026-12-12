@@ -15,12 +15,41 @@
     return !!a && STRUCTURAL_EXTENSIONS.every(key => a[key] === b[key]);
   }
 
+  // Store positions relative to a movable origin. Front insertions shift the
+  // origin and rewrite the short prefix instead of touching the entire suffix.
+  class BlockIndex {
+    constructor(other) {
+      this.positions = new Map(other?.positions);
+      this.origin = other?.origin || 0;
+    }
+    get size() { return this.positions.size; }
+    has(id) { return this.positions.has(id); }
+    delete(id) { return this.positions.delete(id); }
+    get(id) {
+      var pos = this.positions.get(id);
+      return pos === undefined ? undefined : pos + this.origin;
+    }
+    set(id, pos) {
+      this.positions.set(id, pos - this.origin);
+      return this;
+    }
+    *entries() {
+      for (var [id, pos] of this.positions) yield [id, pos + this.origin];
+    }
+    [Symbol.iterator]() { return this.entries(); }
+    rebuild(blocks) {
+      this.origin = 0;
+      this.positions.clear();
+      for (var i = 0; i < blocks.length; i++) this.positions.set(blocks[i].id, i);
+    }
+  }
+
   function DocumentModel(opts) {
     this.syntax = syntaxOptions(opts);
     this.syntaxChanged = false;
     this.li = new MF.LineIndex('');
     this.blocks = [];
-    this.idIndex = new Map();
+    this.idIndex = new BlockIndex();
     this.refs = null;
     this.sourceLines = new MF.HeightMap(0);
     this.undoStack = [];
@@ -168,7 +197,7 @@
   };
 
   DocumentModel.prototype.rebuildIndexes = function () {
-    this.idIndex = new Map();
+    this.idIndex = new BlockIndex();
     for (var i = 0; i < this.blocks.length; i++) {
       this.idIndex.set(this.blocks[i].id, i);
       rememberEmpty(this._emptyStates, this.blocks[i]);
@@ -259,8 +288,13 @@
 
   function updateSpliceIndex(blocks, index, idx, removed, added) {
     for (var r = 0; r < removed.length; r++) index.delete(removed[r].id);
-    var end = added !== removed.length ? blocks.length : idx + added;
-    for (var i = idx; i < end; i++) index.set(blocks[i].id, i);
+    var delta = added - removed.length;
+    var start = idx, end = idx + added;
+    if (delta && idx < blocks.length - end) {
+      index.origin += delta;
+      start = 0;
+    } else if (delta) end = blocks.length;
+    for (var i = start; i < end; i++) index.set(blocks[i].id, i);
   }
 
   function spliceIndexed(blocks, index, idx, count, nb) {
@@ -369,8 +403,7 @@
     } catch (err) {
       if (live && spliced) {
         spliceBlocks(this.blocks, idx, nb.length, removed);
-        this.idIndex.clear();
-        for (var i = 0; i < this.blocks.length; i++) Map.prototype.set.call(this.idIndex, this.blocks[i].id, i);
+        this.idIndex.rebuild(this.blocks);
         restoreLines();
         this.refs = refs;
         this.charCount = charCount;
@@ -643,7 +676,7 @@
     if (!plans.length || this.revision !== revision || this.partitionEpoch !== epoch || this.changeSeq !== seq) return null;
     var staged = Object.assign(Object.create(DocumentModel.prototype), {
       li: this.li, _emptyStates: this._emptyStates, syntax: this.syntax,
-      blocks: this.blocks.slice(), idIndex: new Map(this.idIndex),
+      blocks: this.blocks.slice(), idIndex: new BlockIndex(this.idIndex),
       sourceLines: this.sourceLines.clone(), refs: this.refs,
       countsReady: this.countsReady, charCount: this.charCount, wordCount: this.wordCount,
       revision: revision, changeSeq: seq
@@ -775,7 +808,7 @@
     if (op.batch && op.batch.every(step => step.sourceIndex === this.li)) {
       if (!op.batch.length) return null;
       // Validate overlapping ranges against each intermediate state off-document.
-      var draft = this.blocks.slice(), index = new Map(this.idIndex);
+      var draft = this.blocks.slice(), index = new BlockIndex(this.idIndex);
       for (var i = 0; i < op.batch.length; i++) {
         var sub = op.batch[undo ? op.batch.length - 1 - i : i];
         plan = historyRange(this.li, draft, index, sub, undo);
