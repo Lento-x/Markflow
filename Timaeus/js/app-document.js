@@ -229,7 +229,7 @@
       icon: 'i-save',
       message: '文档“' + this.fileName + '”有尚未保存的修改。',
       detail: this.filePath
-        ? ('文件位置：' + this.filePath + '\n如果不保存，自上次保存以来的修改将会丢失。')
+        ? ((PF.isElectron ? '文件位置：' + this.filePath + '\n' : '') + '如果不保存，自上次保存以来的修改将会丢失。')
         : '该文档尚未保存到本地磁盘。如果不保存，当前内容将会丢失。',
       buttons: [
         { id: 'discard', label: '不保存', dangerGhost: true, splitLeft: true },
@@ -590,30 +590,41 @@
   App.prototype._makeEmptyParagraph = function (line, hadNl) { return MF.DocumentModel.createEmptyParagraph(line, hadNl); };
   App.prototype._rawRange = function (idx, count) { return this.doc.serialize(idx, count); };
 
-  App.prototype._prepareModelEdit = function (extra) {
-    var self = this;
-    if (!this._beforeModelCommit) {
-      this._beforeModelCommit = function () {
-        var editor = self.editor;
-        if (editor && editor.hasDocSelection()) editor.clearDocSelection(false);
-      };
-    }
-    if (!extra) {
-      if (!this._modelCommitOpts) this._modelCommitOpts = { beforeCommit: this._beforeModelCommit };
-      return this._modelCommitOpts;
-    }
-    return Object.assign({ beforeCommit: this._beforeModelCommit }, extra);
-  };
-
   var DEFAULT_RECEIPT_OPTIONS = {};
   App.prototype._applyModelReceipt = function (receipt, options) {
     if (!receipt || !receipt.ok) return false;
-    var idx = receipt.idx, count = receipt.removedCount, delta = receipt.delta;
     var opts = options || DEFAULT_RECEIPT_OPTIONS;
     ++this._countsToken;
+    // From here on the model is committed. A view error must not retry the edit.
+    if (!opts.stage) this.syncDirty();
+    try {
+      if (this.editor && this.editor.hasDocSelection()) this.editor.clearDocSelection(false);
+      this._refreshEditedRange(receipt, opts);
+    } catch (error) {
+      this._outlineClean = false;
+      try {
+        this.virt.setDocument(this.li, this.blocks, true);
+        if (opts.scrollTop != null) this.virt.setScrollTop(opts.scrollTop);
+      } catch (rebuildError) {
+        this.toast('修改已保留，但视图刷新失败。请另存副本后重新打开。', 'error');
+      }
+    }
+    if (!opts.stage) {
+      try {
+        this.reportEdit(receipt.idx);
+        if (opts.history) this.updateChrome();
+      } catch (error) {
+        // A notification failure must not turn a committed edit into a rejected draft.
+        console.error('Edit notification failed', error);
+        this.toast('修改已保留，状态栏更新失败。请手动保存。', 'error');
+      }
+    }
+    return true;
+  };
 
+  App.prototype._refreshEditedRange = function (receipt, opts) {
+    var idx = receipt.idx, count = receipt.removedCount, delta = receipt.delta;
     if (receipt.fullRefresh) {
-      this.syncDirty();
       // Keep surviving headings positioned until the scheduled outline rebuild.
       for (var oi = 0; oi < this.outline.length; oi++) {
         var headingIndex = this.doc.indexOfId(this.outline[oi].id);
@@ -646,54 +657,45 @@
         });
       }
     }
-    if (!opts.stage) {
-      if (!receipt.fullRefresh) this.syncDirty();
-      this.reportEdit(receipt.idx);
-      if (opts.history) this.updateChrome();
-    }
-    return true;
   };
 
   App.prototype._replaceBlocks = function (idx, count, blocks, silent, exact) {
-    var receipt = this.doc.replaceBlocks(idx, count, blocks, this._prepareModelEdit({ stage: true, exact: exact }));
+    var receipt = this.doc.replaceBlocks(idx, count, blocks, { stage: true, exact: exact });
     return this._applyModelReceipt(receipt, { stage: true, silent: silent }) ? receipt.inserted : null;
   };
 
   App.prototype.applyEdit = function (idx, newRaw) { return this._splice(idx, newRaw, true); };
 
   App.prototype._splice = function (idx, newRaw, record) {
-    var receipt = this.doc.applyEdit(idx, newRaw, record ? this._prepareModelEdit() : this._prepareModelEdit({ record: false }));
+    var receipt = this.doc.applyEdit(idx, newRaw, record ? undefined : { record: false });
     return this._applyModelReceipt(receipt);
   };
 
   App.prototype.splitBlockIntoTwo = function (idx, leftMd, rightMd, splitOpts) {
-    var modelOpts = this._prepareModelEdit();
-    // _prepareModelEdit() returns a shared cached object; never mutate it.
-    if (splitOpts && splitOpts.emptyBeforeRight) modelOpts = Object.assign({}, modelOpts, { emptyBeforeRight: true });
-    var receipt = this.doc.splitBlockIntoTwo(idx, leftMd, rightMd, modelOpts);
+    var receipt = this.doc.splitBlockIntoTwo(idx, leftMd, rightMd, { emptyBeforeRight: !!(splitOpts && splitOpts.emptyBeforeRight) });
     return this._applyModelReceipt(receipt) ? receipt.focusIndex : -1;
   };
 
   App.prototype.appendEmptyParagraphAfter = function (idx, ephemeral) {
-    var receipt = this.doc.appendEmptyParagraphAfter(idx, ephemeral, this._prepareModelEdit());
+    var receipt = this.doc.appendEmptyParagraphAfter(idx, ephemeral);
     return this._applyModelReceipt(receipt) ? receipt.focusIndex : -1;
   };
 
   App.prototype.insertEmptyParagraphBefore = function (idx) {
-    var receipt = this.doc.insertEmptyParagraphBefore(idx, this._prepareModelEdit());
+    var receipt = this.doc.insertEmptyParagraphBefore(idx);
     return this._applyModelReceipt(receipt) ? receipt.focusIndex : -1;
   };
 
   App.prototype.convertBlockToEmptyParagraph = function (idx) {
-    return this._applyModelReceipt(this.doc.convertBlockToEmptyParagraph(idx, this._prepareModelEdit()));
+    return this._applyModelReceipt(this.doc.convertBlockToEmptyParagraph(idx));
   };
 
   App.prototype.removeEmptyBlockAt = function (idx) {
-    return this._applyModelReceipt(this.doc.removeEmptyBlockAt(idx, this._prepareModelEdit()));
+    return this._applyModelReceipt(this.doc.removeEmptyBlockAt(idx));
   };
 
   App.prototype.mergeBlocks = function (firstIdx, lastIdx, mergedRaw) {
-    var receipt = this.doc.mergeBlocks(firstIdx, lastIdx, mergedRaw, this._prepareModelEdit());
+    var receipt = this.doc.mergeBlocks(firstIdx, lastIdx, mergedRaw);
     return this._applyModelReceipt(receipt) ? receipt.focusIndex : -1;
   };
 
@@ -710,7 +712,7 @@
   App.prototype.applyBatchReplace = function (replaceBlock) {
     if (!this.blocks.length) return 0;
     var savedScroll = this.virt.getScrollTop();
-    var receipt = this.doc.applyBatchReplace(replaceBlock, this._prepareModelEdit());
+    var receipt = this.doc.applyBatchReplace(replaceBlock);
     return this._applyModelReceipt(receipt, { scrollTop: savedScroll }) ? receipt.totalReplaced : 0;
   };
 
@@ -750,8 +752,7 @@
 
   App.prototype._replayHistory = function (undo) {
     if (this.editor && this.editor.isEditing()) return this.editor.nativeHistory(undo ? 'undo' : 'redo');
-    var opts = this._prepareModelEdit();
-    var receipt = undo ? this.doc.undo(opts) : this.doc.redo(opts);
+    var receipt = undo ? this.doc.undo() : this.doc.redo();
     return this._applyModelReceipt(receipt, { history: true });
   };
 

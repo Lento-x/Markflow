@@ -505,8 +505,9 @@
     var d = this.dom;
     var readMin = this._wordCount ? Math.max(1, Math.round(this._wordCount / 300)) : 0;
     d.stFile.textContent = this.fileName + (this.dirty ? ' •' : '');
-    d.stPath.textContent = this.filePath || '';
-    d.stPath.title = this.filePath ? (this.filePath + '（点击在文件夹中显示）') : '';
+    var visiblePath = PF.isElectron && this.filePath || '';
+    d.stPath.textContent = visiblePath;
+    d.stPath.title = visiblePath ? (visiblePath + '（点击在文件夹中显示）') : '';
     d.stBlocks.textContent = this.blocks.length.toLocaleString() + ' 块';
     d.stChars.textContent = (this._charCount || 0).toLocaleString() + ' 字符';
     d.stWords.textContent = (this._wordCount || 0).toLocaleString() + ' 词';

@@ -91,12 +91,12 @@
       }
       if (e.shiftKey) return;
 
-      self.clearDocSelection(false);
       var anchor = e.detail === 1 ? self.resolveDocPoint(e.clientX, e.clientY) : null;
       var editView = self.rich && self.activeView();
       var fromEditing = !!(editView && editView.contains(target));
       if (self.editing >= 0 && !fromEditing && (editView || self.blockIndexFrom(target) !== self.editing) &&
           !self.closeSelectionEditor()) return;
+      self.clearDocSelection(false);
       if (!anchor) return;
 
       var fromLink = !!target.closest('.mf-view a, .mf-fnref');
@@ -1261,7 +1261,7 @@
       if (e.ctrlKey || e.metaKey) {
         var targetFnId = this.getFootnoteId(fnRef);
         if (!targetFnId) return;
-        if (this.isEditing()) this.commit(false);
+        if (this.isEditing() && !this.commit(false)) return;
         if (!this.viewport.scrollToAnchor('fn-' + targetFnId)) {
           this.ui.toast('未找到对应的脚注定义 [^' + targetFnId + ']');
         }
@@ -1726,9 +1726,9 @@
    * Enter & Commit Block Lifecycle
    * ====================================================================== */
   Editor.prototype.enter = function (idx, opts) {
-    this.clearDocSelection(false);
     opts = opts || {};
     if (idx === this.editing) {
+      this.clearDocSelection(false);
       if (opts.range && this.rich) {
         var current = this.viewport.getMountedElement(idx);
         var currentView = current && current.querySelector('.mf-view');
@@ -1736,7 +1736,7 @@
       }
       return;
     }
-    var range = opts.range || this.currentRange();
+    var range = opts.range || (!this._docSel && this.currentRange());
     var targetId = this.doc.getBlock(idx) ? this.doc.getBlock(idx).id : null;
     var currentEl = this.viewport.getMountedElement(this.editing);
     var focused = document.activeElement;
@@ -1746,6 +1746,7 @@
       if (draft) draft.focus({ preventScroll: true });
       return;
     }
+    this.clearDocSelection(false);
     if (targetId !== null) idx = this.doc.indexOfId(targetId);
     var el = this.viewport.getMountedElement(idx);
     var b = this.doc.getBlock(idx);
@@ -1871,74 +1872,79 @@
   Editor.prototype.commit = function (cancel) {
     var idx = this.editing;
     if (idx < 0) return true;
-    this.clearDocSelection(true);
+    if (!cancel && this.composing) return false;
     var el = this.viewport.getMountedElement(idx);
     var b = this.doc.getBlock(idx);
-    if (!el || !b) { this.endEditSession(); return false; }
+    if (!el || !b || el.getAttribute('data-id') !== String(b.id)) return false;
 
     var wasRich = this.rich;
-    var wasChanged = this.changed;
-    var oldRaw = this.doc.getBlockText(b);
-    var view = wasRich ? el.querySelector('.mf-view') : null;
-    var newRaw = null;
-    if (wasRich && wasChanged && !cancel) {
-      try {
+    var view = el.querySelector('.mf-view');
+    var ta = wasRich ? null : el.querySelector('.mf-src');
+    var oldRaw, applied, emptyRich;
+    try {
+      oldRaw = this.doc.getBlockText(b);
+      var newRaw = oldRaw;
+      if (!cancel && this.changed && (wasRich ? !view : !ta)) return false;
+      if (!cancel && wasRich && this.changed) {
         this.syncMarkerState();
         var hadNl = !!b.hadNl || /\n$/.test(oldRaw) || (idx + 1 < this.doc.blockCount());
         var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: hadNl });
         newRaw = MF.viewToMarkdown(view, opts);
         if (/\r\n/.test(oldRaw)) newRaw = restoreRawSeparators(oldRaw, rawBody(newRaw));
-      } catch (e) {
-        this.ui.toast('暂时无法回写此区块，请继续编辑或使用源码模式。');
-        return false;
+        if (newRaw !== oldRaw && (newRaw === '' || newRaw === '\n')) {
+          emptyRich = b.empty;
+          newRaw = '';
+        }
+      } else if (!cancel && ta) {
+        newRaw = restoreRawSeparators(oldRaw, ta.value);
+        if (!oldRaw && newRaw && b.empty && b.hadNl && idx + 1 < this.doc.blockCount()) {
+          // An empty paragraph between blocks still occupies a source line.
+          var nextRaw = this.doc.getBlockText(idx + 1);
+          newRaw += (nextRaw.match(/\r\n|\r|\n/) || ['\n'])[0];
+        }
       }
+      if (newRaw !== oldRaw && !emptyRich) {
+        var docSel = this._docSel, selAnchor = this._selAnchor;
+        try {
+          applied = this.doc.applyEdit(idx, newRaw);
+        } finally {
+          // A host can clear the document selection before attempting a model write.
+          if (!applied && docSel && !this._docSel) {
+            this._docSel = docSel;
+            this._selAnchor = selAnchor;
+            this.syncDocSelectionVisual();
+          }
+        }
+        if (!applied) return false;
+      }
+    } catch (e) {
+      this.ui.toast('暂时无法回写此区块，请继续编辑或使用源码模式。');
+      return false;
     }
 
-    // Publish the dirty state after the draft has been discarded or applied.
+    // The model may refresh and recycle the mounted node before returning.
     this.endEditSession(true);
     try {
+      this.clearDocSelection(true);
       this.scheduleContext();
+      if (applied && (this.viewport.getMountedElement(idx) !== el || !el.classList.contains('mf-editing'))) return true;
       this.cleanupWidgets(el);
-
       if (wasRich) {
         if (!view) return true;
         this.removeTableTools(view);
         view.removeAttribute('contenteditable');
-        if (!cancel && wasChanged && newRaw !== oldRaw) {
-          var isNowEmpty = newRaw === '' || newRaw === '\n';
-          if (b.empty && isNowEmpty) {
-            view.innerHTML = '<p class="mf-p"><br></p>';
-            el.classList.add('mf-empty-block');
-            this.viewport.invalidate(idx);
-            return true;
-          }
-          this.doc.applyEdit(idx, isNowEmpty ? '' : newRaw);
-          return true;
+        if (!applied) {
+          view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(this.doc.getLi(), b, this.ui.getRenderOpts(), 0);
+          if (emptyRich) el.classList.add('mf-empty-block');
         }
-        view.innerHTML = b.empty ? '<p class="mf-p"><br></p>' : MF.renderBlock(this.doc.getLi(), b, this.ui.getRenderOpts(), 0);
-        this.viewport.invalidate(idx);
-        return true;
-      }
-
-      var ta = el.querySelector('.mf-src');
-      if (!ta) { this.viewport.invalidate(idx); return true; }
-      newRaw = cancel ? oldRaw : restoreRawSeparators(oldRaw, ta.value);
-      if (!oldRaw && newRaw && b.empty && b.hadNl && idx + 1 < this.doc.blockCount()) {
-        // An empty paragraph between blocks still occupies a source line.
-        var nextRaw = this.doc.getBlockText(idx + 1);
-        newRaw += (nextRaw.match(/\r\n|\r|\n/) || ['\n'])[0];
-      }
-      if (newRaw === oldRaw) {
+      } else if (ta && !applied) {
         if (cancel) ta.value = rawBody(oldRaw);
-        var rawView = el.querySelector('.mf-view');
-        if (rawView) {
-          rawView.innerHTML = MF.renderBlock(this.doc.getLi(), b, this.ui.getRenderOpts(), 0);
+        if (view) {
+          view.innerHTML = MF.renderBlock(this.doc.getLi(), b, this.ui.getRenderOpts(), 0);
           if (b.type === 'code' && b.lang === 'mermaid') this.viewport.renderMermaid(el, b, idx);
         }
-        this.viewport.invalidate(idx);
-        return true;
       }
-      this.doc.applyEdit(idx, newRaw);
+      if (!applied) this.viewport.invalidate(idx);
       return true;
     } finally {
       this.window.onDirtyChange();
@@ -2745,13 +2751,13 @@
       if (codeArea || mathArea) {
         e.preventDefault();
         var curIdx = this.editing;
-        this.commit(false);
+        if (!this.commit(false)) return;
         var nextP = this.doc.appendEmptyParagraphAfter(curIdx);
         if (nextP >= 0) { this.viewport.scrollToIndex(nextP, 'nearest'); this.enter(nextP, { atStart: true }); }
         return;
       }
       e.preventDefault();
-      this.commit(false);
+      if (!this.commit(false)) return;
       if (rawSrc) t.blur(); else if (richView) richView.blur();
       return;
     }
@@ -3445,12 +3451,7 @@
         var totR = inCell.closest('table').rows.length;
         if ((up && rIdx === 0) || (!up && rIdx === totR - 1)) {
           e.preventDefault();
-          if (!this.moveVertical(up) && !up) {
-            var cIdx2 = this.editing;
-            this.commit(false);
-            var np2 = this.doc.appendEmptyParagraphAfter(cIdx2);
-            if (np2 >= 0) this.enter(np2, { atStart: true });
-          }
+          this.moveVertical(up, !up);
         }
         return;
       }
@@ -4042,17 +4043,23 @@
     ta.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
-  Editor.prototype.moveVertical = function (up) {
+  Editor.prototype.moveVertical = function (up, appendAtEnd) {
     var from = this.editing;
     var idx = from;
     for (var guard = 0; guard < this.doc.blockCount(); guard++) {
       idx += up ? -1 : 1;
-      if (idx < 0 || idx >= this.doc.blockCount()) return false;
+      if (idx < 0 || idx >= this.doc.blockCount()) {
+        if (!appendAtEnd || !this.commit(false)) return false;
+        var next = this.doc.appendEmptyParagraphAfter(from);
+        if (next < 0) return false;
+        this.enter(next, { atStart: true });
+        return true;
+      }
       if (this.ui.getMode() === 'source' ? !(this.doc.getBlock(idx).empty && !this.doc.getBlock(idx).raw && this.doc.blockCount() > 1) : this.doc.getBlock(idx).type !== 'blank') break;
     }
     var targetBlock = this.doc.getBlock(idx);
     var targetId = targetBlock ? targetBlock.id : null;
-    this.commit(false);
+    if (!this.commit(false)) return false;
     var target = (targetId !== null && this.doc.indexOfId) ? this.doc.indexOfId(targetId) : idx;
     if (target < 0) return false;
     this.viewport.scrollToIndex(target, 'nearest');

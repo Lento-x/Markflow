@@ -294,3 +294,68 @@ test('an edit during save-and-continue stays dirty and prevents reading', async 
   assert.equal(app.doc.serialize(), 'Newer version\n');
   assert.equal(app.dirty, true);
 });
+
+test('a committed edit remains dirty and undoable if the viewport fails', async () => {
+  for (const rebuildFails of [false, true]) {
+    const app = await fixture();
+    let attempts = 0, dirtyAtRender;
+    app.virt.replaceRange = () => {
+      dirtyAtRender = app.dirty;
+      throw new Error('incremental render');
+    };
+    app.virt.setDocument = () => {
+      attempts++;
+      if (rebuildFails) throw new Error('full render');
+    };
+    assert.equal(app.applyEdit(0, 'Changed\n'), true);
+    assert.equal(dirtyAtRender, true);
+    assert.equal(attempts, 1);
+    assert.equal(app.messages.length, Number(rebuildFails));
+    assert.equal(app.doc.serialize(), 'Changed\n');
+    assert.equal(app.doc.undoStack.length, 1);
+    app.virt.replaceRange = () => {};
+    assert.equal(app.undo(), true);
+    assert.equal(app.doc.serialize(), original.text);
+    assert.equal(app.dirty, false);
+  }
+});
+
+test('rejected model commits leave the document selection intact', async t => {
+  const app = await fixture();
+  app.editor.selection = 'selected';
+  app.editor.hasDocSelection = () => !!app.editor.selection;
+  t.mock.method(app.doc, '_record', () => { throw new Error('history'); });
+  assert.throws(() => app.applyEdit(0, 'New'), /history/);
+  assert.equal(app.editor.selection, 'selected');
+  assert.equal(app.doc.serialize(), original.text);
+  assert.equal(app.dirty, false);
+});
+
+test('source draft survives a rejected, throwing or composing commit', () => {
+  require('../js/editor.js');
+  for (const mode of ['rejected', 'throw', 'composing']) {
+    const input = { value: 'Draft' };
+    const el = { getAttribute: () => '7', querySelector: selector => selector === '.mf-src' ? input : null };
+    let calls = 0;
+    const editor = Object.assign(Object.create(MF.Editor.prototype), {
+      editing: 0, rich: false, changed: true, composing: mode === 'composing',
+      _rawHistoryStart: { value: 'Original' },
+      ui: { toast() {} },
+      viewport: { getMountedElement: () => el },
+      doc: {
+        getBlock: () => ({ id: 7 }), getBlockText: () => 'Original\n',
+        applyEdit() {
+          calls++;
+          if (mode === 'throw') throw new Error('rejected');
+          return false;
+        }
+      }
+    });
+    assert.equal(editor.commit(false), false);
+    assert.equal(calls, mode === 'composing' ? 0 : 1);
+    assert.equal(input.value, 'Draft');
+    assert.equal(editor.editing, 0);
+    assert.equal(editor.changed, true);
+    assert.equal(editor._rawHistoryStart.value, 'Original');
+  }
+});
