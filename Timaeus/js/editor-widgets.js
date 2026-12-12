@@ -811,6 +811,12 @@
       this.focusCell(newTr.cells[Math.min(cIdx, newTr.cells.length - 1)], true);
     } else if (act === 'rowDel') {
       if (firstRow === 0 && !tbody.rows.length && !(anchorCell && focusCell)) return;
+      var promoted = tbl.rows[lastRow + 1];
+      if (firstRow === 0 && promoted && promoted.dataset.mfRow &&
+          MF.splitTableRow(JSON.parse(promoted.dataset.mfRow)[0]).cells.length > colCount) {
+        this.ui.toast('下一行含隐藏列，请在源码模式下调整表头，以免丢失数据。');
+        return;
+      }
       var nextFocusRow = tbl.rows[lastRow + 1] || tbl.rows[firstRow - 1];
       for (var d = lastRow; d >= Math.max(1, firstRow); d--) tbl.rows[d].remove();
       if (firstRow === 0) {

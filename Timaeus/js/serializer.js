@@ -368,27 +368,67 @@
     return out.join('\n') + '\n\n';
   }
 
+  function tableValues(row, ctx) {
+    var opts = Object.assign({}, ctx, { table: true });
+    return Array.prototype.map.call(row.cells, function (cell) {
+      return inlineChildren(cell, opts).replace(/\n/g, ' ').trim();
+    });
+  }
+
+  // Keep raw separators and surplus GFM cells attached to their row through
+  // local history and row moves. A removed row takes its own surplus with it.
+  MF.snapshotTable = function (node, lines, ctx) {
+    if (!node || lines.length !== node.rows.length + 1) return;
+    node.dataset.mfDelimiter = JSON.stringify([lines[1], tableAlignments(node.rows[0])]);
+    Array.prototype.forEach.call(node.rows, function (row, i) {
+      row.dataset.mfRow = JSON.stringify([lines[i ? i + 1 : 0], tableValues(row, ctx)]);
+    });
+  };
+
+  function tableRow(row, values) {
+    var saved = row.dataset && row.dataset.mfRow;
+    if (saved) {
+      var pair = JSON.parse(saved), raw = pair[0], original = pair[1];
+      var spans = [], start = raw.search(/\S/);
+      if (raw[start] === '|') start++;
+      for (var i = start; i < raw.length; i++) {
+        if (raw[i] === '\\' && raw[i + 1] === '|') i++;
+        else if (raw[i] === '|') { spans.push([start, i]); start = i + 1; }
+      }
+      if (raw.slice(start).trim() || !spans.length) spans.push([start, raw.length]);
+      if (values.length === original.length && values.slice(spans.length).every(function (v) { return !v; })) {
+        for (var c = Math.min(values.length, spans.length) - 1; c >= 0; c--) {
+          if (values[c] === original[c]) continue;
+          var from = spans[c][0], to = spans[c][1], old = raw.slice(from, to);
+          raw = raw.slice(0, from) + old.match(/^\s*/)[0] + values[c] +
+            (old.trim() ? old.match(/\s*$/)[0] : '') + raw.slice(to);
+        }
+        return raw;
+      }
+      for (var j = original.length; j < spans.length; j++) {
+        values.push(raw.slice(spans[j][0], spans[j][1]).trim());
+      }
+    }
+    return '| ' + values.join(' | ') + ' |';
+  }
+
   function table(node, ctx) {
     var rows = node.rows;
     if (!rows || !rows.length) return '';
-    var tableCtx = Object.assign({}, ctx, { table: true });
-    function cells(row) {
-      return Array.prototype.map.call(row.cells, function (cell) {
-        return inlineChildren(cell, tableCtx).replace(/\n/g, ' ').trim();
-      });
-    }
-    var head = cells(rows[0]);
-    var aligns = Array.prototype.map.call(rows[0].cells, function (cell) {
+    var head = tableValues(rows[0], ctx);
+    var aligns = tableAlignments(rows[0]);
+    var saved = node.dataset && node.dataset.mfDelimiter && JSON.parse(node.dataset.mfDelimiter);
+    var delimiter = saved && saved[1].join('|') === aligns.join('|') ? saved[0] : '| ' + aligns.join(' | ') + ' |';
+    var out = [tableRow(rows[0], head), delimiter];
+    for (var i = 1; i < rows.length; i++) out.push(tableRow(rows[i], tableValues(rows[i], ctx)));
+    return out.join('\n') + '\n\n';
+  }
+
+  function tableAlignments(row) {
+    return Array.prototype.map.call(row.cells, function (cell) {
       var align = cell.style.textAlign || cell.getAttribute('align') || '';
       return align === 'center' ? ':---:' : align === 'right' ? '---:' : align === 'left' ? ':---' : '---';
     });
-    var out = ['| ' + head.join(' | ') + ' |', '| ' + aligns.join(' | ') + ' |'];
-    for (var i = 1; i < rows.length; i++) {
-      var values = cells(rows[i]);
-      while (values.length < head.length) values.push('');
-      out.push('| ' + values.join(' | ') + ' |');
-    }
-    return out.join('\n') + '\n\n';
   }
 
   function footnotePart(node, ctx) {

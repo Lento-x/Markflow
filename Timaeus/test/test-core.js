@@ -960,6 +960,16 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     querySelector: () => null,
     childNodes: [{ nodeType: 3, nodeValue: text }]
   });
+  const tableNode = Object.assign(makeInlineEl('TABLE', ''), { dataset: {}, rows: [['A','B'], ['one','two']].map(values => ({
+    dataset: {}, cells: values.map(v => Object.assign(makeInlineEl('TD', v), { style: {} }))
+  })) });
+  const tableSource = ['A | B', '---|---', '|  one |two| hidden\\|value |'];
+  MF.snapshotTable(tableNode, tableSource, {});
+  tableNode.rows[1].cells[0].childNodes[0].nodeValue = 'edited';
+  eq('visible edit preserves hidden column, delimiter and spacing', MF.viewToMarkdown({ childNodes: [tableNode] }),
+    tableSource.join('\n').replace('one','edited') + '\n');
+  for (const row of tableNode.rows) row.cells.pop();
+  ok('column deletion retains surplus cells', MF.viewToMarkdown({ childNodes: [tableNode] }).includes('hidden\\|value'));
   const makeInlineP = children => ({
     nodeType: 1, tagName: 'P', textContent: children.map(c => c.nodeValue || c.textContent || '').join(''),
     classList: { contains: () => false },
