@@ -58,18 +58,60 @@
     }, 300);
   };
 
-  App.prototype.openDoc = async function (doc) {
-    if (!doc) return false;
-    if (doc.error) { this.hideLoading(); this.toast('打开失败：' + doc.error, 'error'); return false; }
-    if (!this.commitActiveEdit()) return false;
-    if (this.editor) this.editor.hideFloatingTableTools();
-    if (!this.dom.findbar.classList.contains('hidden')) this.closeFind();
-    this.hideFloatingBar();
+  function sourceVersion(app) {
+    return { docId: app._docId, revision: app.doc.revision, changeSeq: app.doc.changeSeq };
+  }
+
+  function isSourceCurrent(app, source) {
+    // Undo can revisit a revision. changeSeq still records intervening edits.
+    // The baseline has no draft, so any pending draft or composition is newer.
+    return app._docId === source.docId && app.doc.revision === source.revision &&
+      app.doc.changeSeq === source.changeSeq &&
+      !(app.editor && (app.editor.composing || app.editor.hasUncommittedChanges()));
+  }
+
+  function checkOpenSource(app, source) {
+    if (isSourceCurrent(app, source)) return true;
+    app.toast('当前文档又有修改，已取消切换。');
+    return false;
+  }
+
+  function commitBeforeOpen(app) {
+    if (app.editor && app.editor.composing) {
+      app.toast('请先完成当前输入，再切换文档。');
+      return false;
+    }
+    return app.commitActiveEdit();
+  }
+
+  App.prototype.openDoc = function (doc) { return this._openCandidate(doc); };
+
+  App.prototype._openCandidate = async function (doc, pathToRead) {
+    if (!pathToRead && !doc) return false;
+    if (doc && doc.error) { this.toast('打开失败：' + doc.error, 'error'); return false; }
+    var source = this._transitionSource;
+    if (!source) {
+      if (!commitBeforeOpen(this)) return false;
+      source = sourceVersion(this);
+    }
+    if (!checkOpenSource(this, source)) return false;
     var self = this, ticket = ++this._openToken;
-    var text = doc.text || '';
-    this.showLoading('正在打开 ' + (doc.name || '') + ' …', 0);
-    var t0 = performance.now();
+    var reading = !!pathToRead;
     try {
+      if (reading) {
+        this.showLoading('正在打开…', 0);
+        doc = await PF.read(pathToRead);
+        if (ticket !== this._openToken) return false;
+        if (!doc || doc.error) {
+          this.toast('无法打开：' + ((doc && doc.error) || pathToRead), 'error');
+          return false;
+        }
+        if (!checkOpenSource(this, source)) return false;
+        reading = false;
+      }
+      var text = doc.text || '';
+      this.showLoading('正在打开 ' + (doc.name || '') + ' …', 0);
+      var t0 = performance.now();
       var res, syntax;
       do {
         syntax = this.doc.syntax;
@@ -80,13 +122,20 @@
           res = MF.lex(text, syntax);
         }
         if (ticket !== this._openToken) return false;
+        if (!checkOpenSource(this, source)) return false;
       } while (syntax !== this.doc.syntax);
       if (!res) return false;
-      if (!this.commitActiveEdit()) return false;
-      this.editor.clearDocSelection(false);
+      var candidate = new MF.DocumentModel(syntax);
+      candidate.loadLexed(res.li, res.blocks, text);
       var filePath = doc.path || null;
       var baseUrl = this.computeBaseUrl(filePath);
-      this.doc.loadLexed(res.li, res.blocks, text, syntax);
+      if (!this.commitActiveEdit() || !checkOpenSource(this, source)) return false;
+      if (this.editor) this.editor.hideFloatingTableTools();
+      if (!this.dom.findbar.classList.contains('hidden')) this.closeFind();
+      this.hideFloatingBar();
+      this.editor.clearDocSelection(false);
+      // The editor and finder keep references to this model instance.
+      Object.assign(this.doc, candidate);
       this._docId++;
       this._savePromise = null;
       this._activeSave = null;
@@ -124,7 +173,7 @@
       if (text) this.toast('已打开 ' + this.fileName + ' · ' + this.blocks.length.toLocaleString() + ' 块 · ' + Math.round(this._lastOpenMs) + 'ms');
       return true;
     } catch (err) {
-      if (ticket === this._openToken) this.toast('无法解析文档：' + (err && err.message || err), 'error');
+      if (ticket === this._openToken) this.toast((reading ? '无法打开：' : '无法解析文档：') + (err && err.message || err), 'error');
       return false;
     } finally {
       if (ticket === this._openToken) this.hideLoading();
@@ -136,7 +185,8 @@
     if (this._transitioning) { this.toast('请先完成当前文档操作。'); return false; }
     this._transitioning = true;
     try {
-      if (!this.commitActiveEdit()) return false;
+      if (!commitBeforeOpen(this)) return false;
+      var source = sourceVersion(this);
       if (this.dirty) {
         var choice = await this.showDialog({
           title: '保存未保存的修改？',
@@ -151,13 +201,16 @@
           ]
         });
         if (!choice || choice === 'cancel') return false;
+        if (!checkOpenSource(this, source)) return false;
         if (choice === 'save') {
           if (!await this.save()) return false;
-          if (this.dirty) { this.toast('保存期间又产生了修改，已暂停切换；请再次保存。'); return false; }
+          if (this.dirty || !isSourceCurrent(this, source)) { this.toast('保存期间又产生了修改，已暂停切换；请再次保存。'); return false; }
         }
       }
+      this._transitionSource = source;
       return await task();
     } finally {
+      this._transitionSource = null;
       this._transitioning = false;
       this._resumeAutoSave();
     }
@@ -213,7 +266,7 @@
   };
 
   App.prototype.openFileDialog = async function (opts) {
-    if (!this.commitActiveEdit()) return false;
+    if (!commitBeforeOpen(this)) return false;
     var doc = await PF.open(this.filePath || undefined, opts);
     if (!doc) return false;
     if (doc.openedInWindows) return true;
@@ -268,19 +321,14 @@
     if (normCurrent && normCurrent === normTarget && !(opts && opts.forceReload)) {
       return true;
     }
-    if (!this.commitActiveEdit()) return false;
+    if (!commitBeforeOpen(this)) return false;
     if (PF.isElectron && PF.focusWindowByFile && !(opts && opts.skipFocusOther)) {
       try {
         if (await PF.focusWindowByFile(p)) return true;
       } catch (e) {}
     }
     var self = this;
-    return this.replaceDocument(async function () {
-      self.showLoading('正在打开…', 0);
-      var doc = await PF.read(p);
-      if (doc && !doc.error) return self.openDoc(doc);
-      self.hideLoading(); self.toast('无法打开：' + ((doc && doc.error) || p), 'error'); return false;
-    });
+    return this.replaceDocument(function () { return self._openCandidate(null, p); });
   };
 
   App.prototype.newFile = function () {
