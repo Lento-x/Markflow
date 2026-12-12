@@ -18,7 +18,7 @@ const LOCKED_FILE = 'resources/app/nested/deep/状态.dat';
 const ENTRY_SCRIPTS = [
   'node_modules/katex/dist/katex.min.js',
   'js/lexer.js', 'js/inline.js', 'js/highlighter.js', 'js/render.js',
-  'js/virtualizer.js', 'js/document-model.js', 'js/serializer.js',
+  'js/height-map.js', 'js/virtualizer.js', 'js/document-model.js', 'js/serializer.js',
   'js/editor.js', 'js/editor-widgets.js', 'js/editor-history.js', 'js/editor-selection.js',
   'js/platform.js', 'js/typora-themes.js', 'node_modules/mermaid/dist/mermaid.min.js',
   'js/find-replace.js', 'js/app.js', 'js/app-document.js', 'js/app-chrome.js',

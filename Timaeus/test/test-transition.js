@@ -5,7 +5,7 @@ const test = require('node:test');
 
 globalThis.PF = { isElectron: false };
 require('../js/lexer.js');
-require('../js/virtualizer.js');
+require('../js/height-map.js');
 require('../js/app.js');
 
 const { MF, PF } = globalThis;

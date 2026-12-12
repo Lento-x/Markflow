@@ -323,12 +323,11 @@
     }
     // Internal batch calls omit the finalizer and can discard the whole draft.
     var live = finish !== undefined;
-    var lines = this.sourceLines, previous, heights, history, spliced = false;
+    var lines = this.sourceLines, restoreLines, history, spliced = false;
     if (live) {
       // A structural splice allocates new arrays. An equal-size edit updates
       // only the affected heights and their Fenwick sums in place.
-      previous = { h: lines.h, bit: lines.bit, ids: lines.ids, size: lines.size, total: lines.total };
-      if (!delta) heights = lines.h.slice(patchAt, idx + count);
+      restoreLines = lines.checkpoint(patchAt, delta ? patchAt : idx + count);
       if (finish) history = preserveEditHistory(this);
     }
     var refs = this.refs, charCount = this.charCount, wordCount = this.wordCount;
@@ -353,13 +352,7 @@
         spliceBlocks(this.blocks, idx, nb.length, removed);
         this.idIndex.clear();
         for (var i = 0; i < this.blocks.length; i++) Map.prototype.set.call(this.idIndex, this.blocks[i].id, i);
-        Object.assign(lines, previous);
-        if (heights) {
-          lines.h.set(heights, patchAt);
-          MF.HeightMap.prototype._buildBit.call(lines);
-          previous.bit.set(lines.bit);
-          lines.bit = previous.bit;
-        }
+        restoreLines();
         this.refs = refs;
         this.charCount = charCount;
         this.wordCount = wordCount;
@@ -628,9 +621,7 @@
         staged = Object.assign(Object.create(DocumentModel.prototype), {
           li: this.li, _emptyStates: this._emptyStates, syntax: this.syntax,
           blocks: this.blocks.slice(), idIndex: new Map(this.idIndex),
-          sourceLines: Object.assign(Object.create(MF.HeightMap.prototype), lines, {
-            h: lines.h.slice(), bit: lines.bit.slice(), ids: lines.ids.slice()
-          }),
+          sourceLines: lines.clone(),
           refs: this.refs && Object.assign(Object.create(null), this.refs),
           countsReady: this.countsReady, charCount: this.charCount, wordCount: this.wordCount,
           revision: this.revision, changeSeq: this.changeSeq
@@ -733,13 +724,13 @@
       charCount: this.charCount, wordCount: this.wordCount, countsReady: this.countsReady
     };
     // Repartition rebuilds the line arrays in place on the same HeightMap.
-    var lines = Object.assign({}, this.sourceLines);
+    var restoreLines = this.sourceLines.checkpoint();
     var restoreHistory = preserveEditHistory(this);
     try {
       return finish(this._repartition(text));
     } catch (err) {
       Object.assign(this, previous);
-      Object.assign(this.sourceLines, lines);
+      restoreLines();
       restoreHistory();
       throw err;
     }

@@ -4,6 +4,7 @@ require('../js/lexer.js');
 require('../js/inline.js');
 require('../js/highlighter.js');
 require('../js/render.js');
+require('../js/height-map.js');
 require('../js/virtualizer.js');
 require('../js/typora-themes.js');
 require('../js/find-replace.js');

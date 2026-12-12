@@ -7,7 +7,7 @@ assert.equal(typeof window, 'undefined');
 assert.equal(typeof document, 'undefined');
 require('../js/document-model.js');
 require('../js/lexer.js');
-require('../js/virtualizer.js');
+require('../js/height-map.js');
 
 const MF = globalThis.MF;
 const FENCE = String.fromCharCode(96).repeat(3);

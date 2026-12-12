@@ -6,7 +6,7 @@ const test = require('node:test');
 require('../js/lexer.js');
 require('../js/inline.js');
 require('../js/render.js');
-require('../js/virtualizer.js');
+require('../js/height-map.js');
 require('../js/document-model.js');
 require('../js/editor.js');
 
