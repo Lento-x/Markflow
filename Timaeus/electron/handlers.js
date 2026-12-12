@@ -229,7 +229,9 @@ function registerHandlers(options) {
   });
 
   const images = require('./managed-images').createManagedImages(path.join(os.tmpdir(), 'markflow-assets'));
-  registerDocumentIPC({ images, handle, BrowserWindow, dialog, windowManager, store, addRecent });
+  const recovery = require('./recovery').createRecovery(path.join(app.getPath('userData'), 'recovery'));
+  registerDocumentIPC({ recovery, recoveryEnabled: () => loadPersistedSettings()?.recovery === true,
+    images, handle, BrowserWindow, dialog, windowManager, store, addRecent });
   handle('doc:export', async (a, e) => {
     const r = await dialog.showSaveDialog(senderWin(e), { title: '导出', defaultPath: a.defaultName || 'document.html', filters: a.filters || [{ name: 'HTML 网页', extensions: ['html'] }] });
     if (r.canceled || !r.filePath) return null;

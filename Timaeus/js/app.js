@@ -11,7 +11,7 @@
 
   var DEFAULTS = {
     fontSize: 16, lineWidth: 860, clickMode: 'single',
-    autoSave: false, focusMode: false, typewriter: false, showToolbar: true,
+    recovery: false, autoSave: false, focusMode: false, typewriter: false, showToolbar: true,
     tables: true, tasks: true, strike: true, autolink: true,
     mark: true, footnotes: true, math: true, frontmatter: true, html: true, sanitize: true,
     theme: 'light'
@@ -298,6 +298,7 @@
     this.updateStatus();
     this.updateTitle();
     global.__app = this;
+    this.initRecovery?.();
   };
 
   /* ---------------- rendering ---------------- */
@@ -670,6 +671,7 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
     require('./document-model.js');
     require('./app-document.js');
+    require('./app-recovery.js');
     require('./app-chrome.js');
   }
 })(typeof window !== 'undefined' ? window : globalThis);

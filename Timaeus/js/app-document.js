@@ -141,6 +141,7 @@
       this.hideFloatingBar();
       this.editor.clearDocSelection(false);
       // The editor and finder keep references to this model instance.
+      this.endRecovery?.();
       Object.assign(this.doc, candidate);
       this._docId++;
       this._savePromise = null;
@@ -154,6 +155,7 @@
       this.fileFormat = doc.format || null;
       this._setSavePause(this.fileFormat && this.fileFormat.lossy ? '编码无法无损保存，请另存副本' : '');
       this._imageBases = new Set(baseUrl ? [baseUrl] : []);
+      if (doc.assetBase) this._imageBases.add(doc.assetBase);
       this.baseUrl = baseUrl;
       this._savedRevision = this.doc.revision;
       this.syncDirty();
@@ -408,6 +410,7 @@
   };
   App.prototype.syncDirty = function () {
     this.dirty = this.doc.revision !== this._savedRevision || !!(this.editor && this.editor.hasUncommittedChanges());
+    this.scheduleRecovery?.();
   };
 
   App.prototype.save = function (opts) {
@@ -748,6 +751,7 @@
   };
 
   App.prototype.scheduleAutoSave = function () {
+    this.scheduleRecovery?.();
     clearTimeout(this._autoSaveT);
     this._autoSaveT = null;
     if (this._savePause || !this.settings.autoSave || !this.filePath || !this.dirty) {

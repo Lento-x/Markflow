@@ -952,6 +952,7 @@
     this.mirrorSettings();
     this.applySettings();
     if (changed.includes('theme')) this.applyTheme(this.settings.theme);
+    if (changed.includes('recovery')) this.scheduleRecovery?.();
     if (changed.includes('autoSave')) this.scheduleAutoSave();
     this.syncSettingsUI();
     if (syntaxChanged) this.refreshView();
@@ -975,6 +976,7 @@
     byId('set-width').value = this.settings.lineWidth; byId('lw-val').textContent = this.settings.lineWidth + 'px';
     var s = this.settings;
     this.dom.settings.querySelectorAll('input[name="click-mode"]').forEach(function (radio) { radio.checked = radio.value === s.clickMode; });
+    if (byId('set-recovery')) byId('set-recovery').checked = !!s.recovery;
     if (byId('set-autosave')) byId('set-autosave').checked = !!s.autoSave;
     if (byId('set-focus')) byId('set-focus').checked = !!s.focusMode;
     if (byId('set-typewriter')) byId('set-typewriter').checked = !!s.typewriter;

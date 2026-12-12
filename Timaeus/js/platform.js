@@ -16,6 +16,7 @@
       newWindow: mf.newWindow, openInWindows: mf.openInWindows,
       closeWindow: mf.closeWindow, windowCount: mf.windowCount,
       info: mf.info, openExternal: mf.openExternal, revealInFolder: mf.revealInFolder, pathForFile: mf.pathForFile, typoraRaw: mf.typoraRaw,
+      recovery: mf.recovery,
       openFolder: mf.openFolder, listFolder: mf.listFolder, saveImage: mf.saveImage, pickImage: mf.pickImage,
       onMenu: mf.onMenu, onOpenPath: mf.onOpenPath
     };

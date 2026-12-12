@@ -58,6 +58,6 @@ function createManagedImages(cache) {
       copied.add(name);
     }
   }
-  return { paste, prepare };
+  return { paste, prepare, cacheBase: pathToFileURL(cache + path.sep).href };
 }
 module.exports = { createManagedImages };

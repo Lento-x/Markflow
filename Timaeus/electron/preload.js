@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('markflow', {
   typoraRaw: () => ipcRenderer.invoke('typora:raw'),
   openFolder: (defaultPath) => ipcRenderer.invoke('folder:open', defaultPath),
   listFolder: (dirPath) => ipcRenderer.invoke('folder:list', dirPath),
+  recovery: (op, data) => ipcRenderer.invoke('draft:request', { op, data }),
   saveImage: (docPath, dataBase64, ext) => ipcRenderer.invoke('doc:saveImage', { docPath, dataBase64, ext }),
   pickImage: (docPath) => ipcRenderer.invoke('doc:pickImage', docPath),
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (_) { return ''; } },

@@ -167,6 +167,7 @@
       self._pendingInputType = null;
       var view = self.rich && self.activeView();
       if (view && view.contains(e.target)) self.finishRichInput(view, STRUCTURAL_HISTORY);
+      else if (self.changed) self.window.scheduleAutoSave();
     });
 
     c.addEventListener('beforeinput', function (e) {
@@ -1871,6 +1872,41 @@
     if (mathEd) mathEd.remove();
   };
 
+  Editor.prototype.readEdit = function (idx, b, view, ta, cancel, snapshot) {
+    var wasRich = this.rich;
+    var emptyRich, oldRaw = this.doc.getBlockText(b);
+    var newRaw = oldRaw;
+    if (!cancel && this.changed && (wasRich ? !view : !ta)) return false;
+    if (!cancel && wasRich && this.changed) {
+      if (!snapshot) this.syncMarkerState();
+      var hadNl = !!b.hadNl || /\n$/.test(oldRaw) || (idx + 1 < this.doc.blockCount());
+      var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: hadNl });
+      newRaw = MF.viewToMarkdown(view, opts);
+      if (/\r\n/.test(oldRaw)) newRaw = restoreRawSeparators(oldRaw, rawBody(newRaw));
+      if (newRaw !== oldRaw && (newRaw === '' || newRaw === '\n')) {
+        emptyRich = b.empty;
+        newRaw = '';
+      }
+    } else if (!cancel && ta) {
+      newRaw = restoreRawSeparators(oldRaw, ta.value);
+      if (!oldRaw && newRaw && b.empty && b.hadNl && idx + 1 < this.doc.blockCount()) {
+        // An empty paragraph between blocks still occupies a source line.
+        var nextRaw = this.doc.getBlockText(idx + 1);
+        newRaw += (nextRaw.match(/\r\n|\r|\n/) || ['\n'])[0];
+      }
+    }
+    return { oldRaw: oldRaw, newRaw: newRaw, emptyRich: emptyRich };
+  };
+
+  Editor.prototype.snapshotEdit = function () {
+    var idx = this.editing;
+    if (this.composing) return null;
+    var el = this.viewport.getMountedElement(idx), b = this.doc.getBlock(idx);
+    if (!el || !b || el.getAttribute('data-id') !== String(b.id)) return null;
+    var edit = this.readEdit(idx, b, el.querySelector('.mf-view'), this.rich ? null : el.querySelector('.mf-src'), false, true);
+    return edit ? { idx: idx, text: edit.emptyRich ? edit.oldRaw : edit.newRaw } : null;
+  };
+
   Editor.prototype.commit = function (cancel) {
     var idx = this.editing;
     if (idx < 0) return true;
@@ -1884,27 +1920,11 @@
     var ta = wasRich ? null : el.querySelector('.mf-src');
     var oldRaw, applied, emptyRich;
     try {
-      oldRaw = this.doc.getBlockText(b);
-      var newRaw = oldRaw;
-      if (!cancel && this.changed && (wasRich ? !view : !ta)) return false;
-      if (!cancel && wasRich && this.changed) {
-        this.syncMarkerState();
-        var hadNl = !!b.hadNl || /\n$/.test(oldRaw) || (idx + 1 < this.doc.blockCount());
-        var opts = Object.assign(this.ui.getRenderOpts(), { hadNewline: hadNl });
-        newRaw = MF.viewToMarkdown(view, opts);
-        if (/\r\n/.test(oldRaw)) newRaw = restoreRawSeparators(oldRaw, rawBody(newRaw));
-        if (newRaw !== oldRaw && (newRaw === '' || newRaw === '\n')) {
-          emptyRich = b.empty;
-          newRaw = '';
-        }
-      } else if (!cancel && ta) {
-        newRaw = restoreRawSeparators(oldRaw, ta.value);
-        if (!oldRaw && newRaw && b.empty && b.hadNl && idx + 1 < this.doc.blockCount()) {
-          // An empty paragraph between blocks still occupies a source line.
-          var nextRaw = this.doc.getBlockText(idx + 1);
-          newRaw += (nextRaw.match(/\r\n|\r|\n/) || ['\n'])[0];
-        }
-      }
+      var edit = this.readEdit(idx, b, view, ta, cancel, false);
+      if (!edit) return false;
+      oldRaw = edit.oldRaw;
+      var newRaw = edit.newRaw;
+      emptyRich = edit.emptyRich;
       if (newRaw !== oldRaw && !emptyRich) {
         var docSel = this._docSel, selAnchor = this._selAnchor;
         try {

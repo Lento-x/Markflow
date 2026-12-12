@@ -189,6 +189,11 @@
     return numbers.join('\n');
   };
 
+  DocumentModel.prototype.serializeDraft = function (edit) {
+    if (!edit) return this.serialize();
+    return this._rawRange(0, edit.idx, edit.text ? edit.idx : undefined) + edit.text + this.serialize(edit.idx + 1);
+  };
+
   DocumentModel.prototype.serialize = function (idx, count) {
     return this._rawRange(idx === undefined ? 0 : idx, count === undefined ? this.blocks.length : count);
   };

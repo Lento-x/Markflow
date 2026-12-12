@@ -672,6 +672,34 @@ async function runSmoke() {
   const guard = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),original=a.showDialog;await a.openText("保留原文"+nl,"guard.md",null);a.applyEdit(0,"未保存修改"+nl);a.showDialog=function(){return Promise.resolve("cancel");};await a.newFile();var cancelled=a.serialize()==="未保存修改"+nl&&a.dirty;a.showDialog=function(){return Promise.resolve("discard");};await a.newFile();var discarded=a.fileName==="未命名.md"&&!a.dirty&&a.editor.isEditing();a.showDialog=original;document.execCommand("insertText",false,"新文档内容");var typed=a.serialize()==="新文档内容";return {cancelled:cancelled,discarded:discarded,typed:typed,raw:a.serialize()};})()');
   rec('document guard cancels safely and discards only after confirmation', guard.cancelled && guard.discarded, guard);
   rec('a new empty document accepts typing immediately', guard.typed, guard);
+  const recoveryResult = await run(`(async () => {
+    const a = window.__app, original = a.settings.recovery;
+    try {
+      a.settings.recovery = true;
+      await a.saveSettings();
+      await a.openText('~~~js\\nold\\n~~~\\n', 'draft.md', null);
+      a.editor.enter(0);
+      const input = a.dom.content.querySelector('.mf-src');
+      input.value = '~~~js\\nnew\\n~~~';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      await a._draft?.tail;
+      const id = a._draft?.id;
+      if (!id || !a.editor.isEditing() || !a.doc.serialize().includes('old')) return false;
+      const snapshot = await window.PF.recovery('read', { id });
+      if (!snapshot.text?.includes('new')) return false;
+      a.editor.commit(true);
+      const copy = await window.PF.recovery('write', { name: 'draft.md', text: snapshot.text });
+      if (!await a.restoreDraft(copy.id)) return false;
+      await window.PF.recovery('remove', { id: copy.id });
+      return a.dirty && !a.filePath && a.doc.serialize() === snapshot.text;
+    } finally {
+      a.settings.recovery = original;
+      await a.saveSettings();
+      await a.endRecovery();
+    }
+  })()`);
+  rec('recovery snapshots live input without commit and opens a dirty untitled copy', recoveryResult);
   const rawCancel = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),bt=String.fromCharCode(96),md=bt+bt+bt+"js"+nl+"let a=1;"+nl+bt+bt+bt+nl;await a.openText(md,"raw-cancel.md",null);a.editor.enter(0);var ta=a.dom.content.querySelector(".mf-src");ta.value=bt+bt+bt+"js"+nl+"let a=2;"+nl+bt+bt+bt;ta.dispatchEvent(new Event("input",{bubbles:true}));var marked=a.dirty;a.editor.commit(true);return {marked:marked,cancelled:!a.dirty&&a.serialize()===md};})()');
   rec('raw edits mark dirty immediately and Escape restores the saved state', rawCancel.marked && rawCancel.cancelled, rawCancel);
   const rawBoundaries = await run('(' + (async () => {
@@ -1282,7 +1310,11 @@ async function runSmoke() {
   await wait(150); await shot('16-compact-settings');
   await run('window.__app.closeSettings()');
   await shot('16-compact');
-  win.setSize(620, 500); await wait(250);
+  win.setSize(620, 500);
+  for (let i = 0; i < 60; i++) {
+    await wait(30);
+    if (await run("innerWidth <= 640 && document.querySelector('.settings-tabs').getAttribute('aria-orientation') === 'horizontal'")) break;
+  }
   const narrowSettings = await run('(' + (() => {
     const app = window.__app, opener = app.dom.btnSettings, layer = app.dom.settings;
     const tab = name => document.getElementById('settings-tab-' + name);
@@ -2403,8 +2435,12 @@ async function runSmoke() {
     win.webContents.sendInputEvent({ type: 'mouseDown', ...dragStart, button: 'left', clickCount: 1 });
     await wait(25);
     win.webContents.sendInputEvent({ type: 'mouseWheel', ...dragStart, deltaY: -41000, deltaX: 0, modifiers: ['leftButtonDown'] });
-    await wait(180);
-    const wheelDrag = await docSelectionState();
+    let wheelDrag;
+    for (let i = 0; i < 60; i++) {
+      await wait(30);
+      wheelDrag = await docSelectionState();
+      if (wheelDrag.bounds?.end.blockIdx > 120) break;
+    }
     await scrollToParagraph(300);
     const dragTail = await paragraphPoint(label(300), 'end');
     win.webContents.sendInputEvent({ type: 'mouseMove', ...dragTail, modifiers: ['leftButtonDown'] });

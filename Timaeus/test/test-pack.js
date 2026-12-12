@@ -21,13 +21,13 @@ const ENTRY_SCRIPTS = [
   'js/height-map.js', 'js/virtualizer.js', 'js/document-model.js', 'js/serializer.js',
   'js/editor.js', 'js/editor-widgets.js', 'js/editor-history.js', 'js/editor-selection.js',
   'js/platform.js', 'js/typora-themes.js', 'node_modules/mermaid/dist/mermaid.min.js',
-  'js/find-replace.js', 'js/app.js', 'js/app-document.js', 'js/app-chrome.js',
+  'js/find-replace.js', 'js/app.js', 'js/app-document.js', 'js/app-recovery.js', 'js/app-chrome.js',
   'js/extra entry.js',
 ];
 const ENTRY_FILES = [...ENTRY_SCRIPTS, 'node_modules/katex/dist/katex.min.css',
   'css/app.css', 'css/imported.css', 'css/fonts/example.woff2'];
 const RUNTIME_FILES = [...ENTRY_FILES, 'electron/preload.js', 'electron/handlers.js',
-  'electron/document-ipc.js', 'electron/managed-images.js', 'electron/document-store.js', 'electron/text-codec.js', 'electron/quit-coordinator.js',
+  'electron/document-ipc.js', 'electron/managed-images.js', 'electron/recovery.js', 'electron/document-store.js', 'electron/text-codec.js', 'electron/quit-coordinator.js',
   'assets/icon.png', 'assets/typora-themes/night.css'];
 const ENTRY_HTML = `<!doctype html>
 <!-- <script src="ignored-comment.js"></script> -->

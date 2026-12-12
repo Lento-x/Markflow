@@ -1,0 +1,34 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { createRecovery } = require('../electron/recovery');
+
+test('atomic drafts survive interrupted publication and only inactive snapshots are offered', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'timaeus-recovery-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const disk = Object.create(fs);
+  const request = createRecovery(root, { disk, limit: 1024 });
+  const first = { name: '记录.md', text: '初稿', source: 'original.md' };
+  const { id } = await request(1, 'write', first);
+  assert.deepEqual(await request(2, 'list'), []);
+  await assert.rejects(request(2, 'remove', { id }));
+  await assert.rejects(request(1, 'write', { ...first, id, text: 'x'.repeat(1024) }), /空间已满/);
+  disk.rename = async () => { throw new Error('ENOSPC'); };
+  await assert.rejects(request(1, 'write', { ...first, id, text: 'later' }), /ENOSPC/);
+  assert.deepEqual(await fs.readdir(root), [id + '.json']);
+  await request(1, 'release');
+  const restarted = createRecovery(root);
+  assert.equal((await restarted(3, 'list'))[0].id, id);
+  assert.deepEqual(await restarted(3, 'read', { id }), { ...first, id });
+  await fs.writeFile(path.join(root, id + '.json'), '{');
+  assert.equal((await restarted(3, 'list'))[0].damaged, true);
+  await assert.rejects(restarted(3, 'read', { id: '../file' }));
+  await restarted(3, 'remove', { id });
+  assert.deepEqual(await restarted(3, 'list'), []);
+  await restarted(3, 'write', first);
+  await restarted(3, 'discard');
+  assert.deepEqual(await fs.readdir(root), []);
+});

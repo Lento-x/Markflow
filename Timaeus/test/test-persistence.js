@@ -161,6 +161,32 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
     await fsp.rm(dir, { recursive: true, force: true });
   });
 
+  await t.test('draft IPC rejects disabled writes, isolates windows and distinguishes crash from clean close', async () => {
+    const draft = (op, data, w = blank) => invoke('draft:request', { op, data }, w);
+    const payload = { name: 'draft.md', text: 'private' };
+    assert.ok((await draft('write', payload)).error);
+    await fsp.writeFile(settingsFile, JSON.stringify({ recovery: true }));
+    const peer = manager.createWindow();
+    peer.finishLoad({ dirty: false });
+    const { id } = await draft('write', payload, peer);
+    assert.ok(id);
+    assert.ok((await draft('read', { id })).error);
+    assert.deepEqual(await draft('list'), []);
+    peer.webContents.emit('render-process-gone');
+    peer.destroy();
+    assert.equal((await draft('list'))[0].id, id);
+    assert.equal((await draft('read', { id })).text, payload.text);
+    await draft('remove', { id });
+    const normal = manager.createWindow();
+    normal.finishLoad({ dirty: false });
+    assert.ok((await draft('write', payload, normal)).id);
+    normal.close();
+    await tick();
+    assert.ok(normal.isDestroyed());
+    assert.deepEqual(await draft('list'), []);
+    await fsp.unlink(settingsFile);
+  });
+
   const recentLabels = menu => menu.find(item => item.label === '文件(&F)').submenu
     .find(item => item.label === '最近打开').submenu.slice(0, -2).map(item => item.label);
 

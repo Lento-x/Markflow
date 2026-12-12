@@ -6,7 +6,7 @@ const MD_FILTERS = [
   { name: '所有文件', extensions: ['*'] }
 ];
 
-function registerDocumentIPC({ images, handle, BrowserWindow, dialog, windowManager, store, addRecent }) {
+function registerDocumentIPC({ recovery, recoveryEnabled, images, handle, BrowserWindow, dialog, windowManager, store, addRecent }) {
   const { readDoc, writeDestination, pathKey } = store;
   const grants = new WeakMap();
   function documentRequest(event) {
@@ -22,10 +22,11 @@ function registerDocumentIPC({ images, handle, BrowserWindow, dialog, windowMana
     let state = grants.get(sender);
     if (!state || state.epoch !== epoch || state.frame !== frame) {
       state = { epoch, frame, targets: new Set() };
+      if (state && recovery) recovery(state, 'release');
       grants.set(sender, state);
     }
     return {
-      owner, valid,
+      owner, valid, session: state,
       approve(file) {
         if (!valid()) return;
         const key = pathKey(file);
@@ -121,6 +122,35 @@ function registerDocumentIPC({ images, handle, BrowserWindow, dialog, windowMana
       addRecent(file);
     }
     return doc;
+  });
+  documentHandle('draft:request', async (arg, request) => {
+    const { op, data } = arg || {};
+    if (!['write', 'read', 'remove', 'list'].includes(op)) return invalid;
+    const session = request.session;
+    if (op === 'write') {
+      if (!recoveryEnabled() || !data || (data.source && !request.mayWrite(data.source))) return invalid;
+      if (!session.watching) {
+        session.watching = true;
+        const sender = request.owner.webContents;
+        const finish = (event, url, inPlace, main) => {
+          if (typeof main === 'boolean' && (!main || inPlace)) return;
+          for (const name of events) sender.removeListener(name, finish);
+          const discard = windowManager.closingNormally(request.owner);
+          recovery(session, discard ? 'discard' : 'release').catch(err => console.warn('Recovery cleanup:', err.code));
+        };
+        const events = ['destroyed', 'render-process-gone', 'did-start-navigation'];
+        for (const name of events) sender.on(name, finish);
+      }
+    }
+    const result = await recovery(session, op, data);
+    if (op === 'read') {
+      result.assetBase = images.cacheBase;
+      if (result.source) {
+        try { await images.prepare(result.source, null, result.text); }
+        catch { result.imageWarning = true; }
+      }
+    }
+    return result;
   });
   documentHandle('doc:saveImage', async (a, request) => {
     if (!a || typeof a.dataBase64 !== 'string' || (a.docPath && (!validPath(a.docPath) || !request.mayWrite(a.docPath)))) return invalid;

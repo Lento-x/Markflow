@@ -222,6 +222,7 @@
               <button type="button" class="btn ghost" data-act="help"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-help"/></svg>快捷键与操作指南</button>
             </div>
           </div>
+          <button id="recover-welcome" class="btn ghost hidden" type="button">恢复草稿</button>
           <div id="recent-wrap" class="hidden"><div class="recent-head"><h3>最近打开</h3><button type="button" class="recent-clear" data-act="clearRecent">清空</button></div><ul id="recent-list"></ul></div>
           <p class="hint">输入 <code># </code>、<code>- [ ] </code>、<code>```js</code>、<code>**粗体**</code> 实时渲染 · 拖放文件即开 · <code>Ctrl+/</code> 切换源码</p>
         </div>
@@ -382,6 +383,10 @@
               </label>
             </div>
           </fieldset>
+          <div id="recovery-controls" class="hidden">
+            <label class="chk settings-save"><input id="set-recovery" type="checkbox"><span class="chk-label">崩溃恢复<small>停笔后将未保存的文字以明文存入本机配置目录。每篇最多 8 MiB，共 64 MiB。关闭会停止备份，历史草稿可手动删除。</small></span></label>
+            <button type="button" class="btn ghost" id="manage-drafts">管理恢复草稿</button>
+          </div>
           <label class="chk settings-save"><input id="set-autosave" type="checkbox"><span class="chk-label">自动保存<small>将修改自动写入已保存的本地文档</small></span></label>
         </section>
         <section id="settings-reading" role="tabpanel" aria-labelledby="settings-tab-reading" hidden>
@@ -498,6 +503,7 @@
 <script src="js/find-replace.js"></script>
 <script src="js/app.js"></script>
 <script src="js/app-document.js"></script>
+<script src="js/app-recovery.js"></script>
 <script src="js/app-chrome.js"></script>
 </body>
 </html>
