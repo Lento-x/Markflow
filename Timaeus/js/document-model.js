@@ -51,11 +51,36 @@
   }
   DocumentModel.createEmptyParagraph = createEmptyParagraph;
 
-  function makeBlankBlock(line) {
+  function makeBlankBlock(line, eol) {
     return {
       id: MF.nextBlockId(), type: 'blank', start: line || 0, end: (line || 0) + 1,
-      raw: '\n', html: null, height: -1, level: 0, text: null
+      raw: eol, html: null, height: -1, level: 0, text: null
     };
+  }
+
+  function blockEol(li, b, fromStart) {
+    var raw = b.raw, lf;
+    if (raw == null) {
+      // Unedited blocks can read the boundary directly from the source index.
+      var end = Math.min(b.end, li.count - 1);
+      if (b.start >= end) return '';
+      raw = li.text;
+      lf = li.lineStart(fromStart ? b.start + 1 : end) - 1;
+    } else {
+      lf = fromStart ? raw.indexOf('\n') : raw.lastIndexOf('\n');
+      if (lf < 0) return '';
+    }
+    return raw.charCodeAt(lf - 1) === 13 ? '\r\n' : '\n';
+  }
+
+  function preferredEol(li, blocks, idx, fromStart) {
+    var eol = blockEol(li, blocks[idx], fromStart);
+    // A placeholder or unterminated line may need to borrow a separator.
+    for (var distance = 1; !eol && (idx >= distance || idx + distance < blocks.length); distance++) {
+      var prev = blocks[idx - distance], next = blocks[idx + distance];
+      eol = (prev && blockEol(li, prev, false)) || (next && blockEol(li, next, true));
+    }
+    return eol || '\n';
   }
 
   function copyBlock(b) { return Object.assign({}, b); }
@@ -241,7 +266,7 @@
     if (!validRange(this.blocks, idx, count)) return null;
     var removed = this.blocks.slice(idx, idx + count);
     var nb = insertedBlocks.map(copyBlock);
-    if (!nb.length) nb = [makeBlankBlock(removed[0].start)];
+    if (!nb.length) nb = [makeBlankBlock(removed[0].start, preferredEol(this.li, this.blocks, idx, true))];
     if (!exact) nb[0].id = removed[0].id;
     var seen = new Set(), touchesRefs = false, anyHeading = false;
     for (var u = 0; u < nb.length; u++) {
@@ -480,13 +505,14 @@
     if (!validRange(this.blocks, idx, 1)) return null;
     var old = this.blocks[idx];
     var beforeRaw = old.empty ? '' : MF.blockRaw(this.li, old);
+    var eol = preferredEol(this.li, this.blocks, idx, false);
     var base = this.sourceLines.prefix(idx);
-    var left = leftMd ? MF.relex(leftMd + '\n', base, false, this.syntax) : [createEmptyParagraph(base, true)];
-    var blank = makeBlankBlock(base + 1);
-    var right = rightMd ? MF.relex(rightMd + '\n', base + 2, false, this.syntax) : [createEmptyParagraph(base + 2, /\n$/.test(beforeRaw))];
+    var left = leftMd ? MF.relex(leftMd + eol, base, false, this.syntax) : [createEmptyParagraph(base, true)];
+    var blank = makeBlankBlock(base + 1, eol);
+    var right = rightMd ? MF.relex(rightMd + eol, base + 2, false, this.syntax) : [createEmptyParagraph(base + 2, /\n$/.test(beforeRaw))];
     if (rightMd && opts && opts.emptyBeforeRight) {
       // Caret was at the end of a line that still has content after it: open an empty paragraph in between.
-      right = [createEmptyParagraph(base + 2, true), makeBlankBlock(base + 3)].concat(MF.relex(rightMd + '\n', base + 4, false, this.syntax));
+      right = [createEmptyParagraph(base + 2, true), makeBlankBlock(base + 3, eol)].concat(MF.relex(rightMd + eol, base + 4, false, this.syntax));
     }
     return this._replaceBlocks(idx, 1, left.concat([blank], right), false, opts && opts.beforeCommit, receipt =>
       this._finishEdit(receipt, true, idx + left.length + 1));
@@ -496,9 +522,10 @@
     if (!validRange(this.blocks, idx, 1)) return null;
     var old = this.blocks[idx];
     var beforeRaw = old.empty ? '' : MF.blockRaw(this.li, old);
-    var oldClone = Object.assign({}, old, { raw: beforeRaw || '\n', empty: !!old.empty });
-    if (!oldClone.empty && !/\n$/.test(oldClone.raw)) oldClone.raw += '\n';
-    var blank = makeBlankBlock(old.end || 1);
+    var eol = preferredEol(this.li, this.blocks, idx, false);
+    var oldClone = Object.assign({}, old, { raw: beforeRaw || eol, empty: !!old.empty });
+    if (!oldClone.empty && !/\n$/.test(oldClone.raw)) oldClone.raw += eol;
+    var blank = makeBlankBlock(old.end || 1, eol);
     var empty = createEmptyParagraph((old.end || 1) + 1, true);
     if (ephemeral) empty.ephemeral = true;
     return this._replaceBlocks(idx, 1, [oldClone, blank, empty], false, opts && opts.beforeCommit, receipt =>
@@ -510,7 +537,7 @@
     var old = this.blocks[idx];
     var beforeRaw = old.empty ? '' : MF.blockRaw(this.li, old);
     var empty = createEmptyParagraph(old.start || 0);
-    var blank = makeBlankBlock((old.start || 0) + 1);
+    var blank = makeBlankBlock((old.start || 0) + 1, preferredEol(this.li, this.blocks, idx, true));
     var oldClone = Object.assign({}, old, { id: MF.nextBlockId(), raw: beforeRaw });
     return this._replaceBlocks(idx, 1, [empty, blank, oldClone], false, opts && opts.beforeCommit, receipt =>
       this._finishEdit(receipt, true, idx));

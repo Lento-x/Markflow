@@ -3190,7 +3190,7 @@ async function runSmoke() {
   await sendKey('Delete');
   const hAfterDel = await run('window.__app.blocks.filter(function(b){ return b.empty; }).length');
   rec('blank lines between headings persist across save and reopen visually, in Markdown, and in source mode',
-    hSavedMd === '### 神主不是什么\n\n\n\r\n### 神主是什么\r\n' &&
+    hSavedMd === '### 神主不是什么\r\n\r\n\r\n\r\n### 神主是什么\r\n' &&
     hAfterReopen.emptyCount === 2 &&
     hAfterReopen.emptyHeights.every(h => h > 20) &&
     hAfterReopen.gap > hGapBefore + 40 &&

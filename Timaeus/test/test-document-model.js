@@ -199,6 +199,69 @@ test('split can open an empty paragraph before the right-hand content in one und
   assert.deepEqual(state(doc), original);
 });
 
+test('split uses the local line ending and keeps supplied internal separators', () => {
+  const cases = [
+    ['one two\r\n', 0, 'one', 'two', {}, 'one\r\n\r\ntwo\r\n'],
+    ['one two\r\n', 0, 'one', 'two', { emptyBeforeRight: true }, 'one\r\n\r\n\r\ntwo\r\n'],
+    ['# earlier\n\none two\r\n\r\n# later\n', 2, 'one', 'two', {},
+      '# earlier\n\none\r\n\r\ntwo\r\n\r\n# later\n'],
+    ['# earlier\n\r\none two', 2, 'one', 'two', {}, '# earlier\n\r\none\r\n\r\ntwo\r\n'],
+    ['one\r\ntwo three\n', 0, 'one\r\ntwo', 'three', {}, 'one\r\ntwo\n\nthree\n'],
+    ['one\r\ntwo three', 0, 'one\r\ntwo', 'three', {}, 'one\r\ntwo\r\n\r\nthree\r\n'],
+    ['one', 0, 'one', '', {}, 'one\n\n']
+  ];
+  for (const [original, idx, left, right, opts, expected] of cases) {
+    const doc = load(original);
+    transact(doc, () => doc.splitBlockIntoTwo(idx, left, right, opts));
+    assert.equal(doc.serialize(), expected);
+    transact(doc, () => doc.undo());
+    assert.equal(doc.serialize(), original);
+    transact(doc, () => doc.redo());
+    assert.equal(doc.serialize(), expected);
+  }
+});
+
+test('consecutive Enter at a CRLF heading and its empty paragraph keeps CRLF through reopen', () => {
+  const original = '### first\r\n\r\n### second\r\n';
+  const doc = load(original);
+  const first = transact(doc, () => doc.splitBlockIntoTwo(0, '### first', ''));
+  assert.equal(doc.serialize(), '### first\r\n\r\n\r\n### second\r\n');
+  transact(doc, () => doc.splitBlockIntoTwo(first.focusIndex, '', ''));
+  const saved = '### first\r\n\r\n\r\n\r\n### second\r\n';
+  assert.equal(doc.serialize(), saved);
+  const reopened = load(saved);
+  assert.equal(reopened.serialize(), saved);
+  assert.equal(reopened.blocks.filter(block => block.empty).length, 2);
+  checkIndexes(reopened);
+});
+
+test('insert, append and empty replacement take their separators from live blocks', () => {
+  const original = '# first\n\r\nlast';
+  const doc = load(original);
+  const inserted = transact(doc, () => doc.insertEmptyParagraphBefore(2));
+  assert.equal(doc.serialize(), '# first\n\r\n\r\nlast');
+  transact(doc, () => doc.undo());
+  assert.equal(doc.serialize(), original);
+  transact(doc, () => doc.redo());
+  assert.equal(doc.serialize(), '# first\n\r\n\r\nlast');
+
+  const last = inserted.focusIndex + 2;
+  transact(doc, () => doc.applyEdit(last, 'last\n'));
+  const appended = transact(doc, () => doc.appendEmptyParagraphAfter(last, true));
+  assert.equal(doc.serialize(), '# first\n\r\n\r\nlast\n');
+  const empty = doc.getBlock(appended.focusIndex);
+  empty.empty = empty.ephemeral = false;
+  transact(doc, () => doc.applyEdit(appended.focusIndex, 'new tail'));
+  assert.equal(doc.serialize(), '# first\n\r\n\r\nlast\n\nnew tail');
+
+  const crlf = load('# first\r\n\r\nlast');
+  transact(crlf, () => crlf.appendEmptyParagraphAfter(2, false));
+  assert.equal(crlf.serialize(), '# first\r\n\r\nlast\r\n\r\n');
+  transact(crlf, () => crlf.undo());
+  transact(crlf, () => crlf.replaceBlocks(2, 1, []));
+  assert.equal(crlf.serialize(), '# first\r\n\r\n\r\n');
+});
+
 test('splits, merges, inserts, converts and removes empty paragraphs', () => {
   const doc = load('hello world');
   const original = state(doc);
