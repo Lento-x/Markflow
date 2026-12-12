@@ -841,7 +841,7 @@
     } else if (act === 'colDel') {
       if (colCount <= 1 || (firstCol === 0 && lastCol >= colCount - 1)) {
         var bIdx = this.editing;
-        this.commit(false);
+        if (!this.commit(false)) return;
         this.doc.applyEdit(bIdx, '');
         return;
       }
@@ -1112,12 +1112,7 @@
       if (up && lineStart === 0 && p <= lineEnd) { e.preventDefault(); this.moveVertical(true); }
       else if (!up && lineEnd === ta.value.length && p >= lineStart) {
         e.preventDefault();
-        if (!this.moveVertical(false)) {
-          var cur = this.editing;
-          this.commit(false);
-          var np = this.doc.appendEmptyParagraphAfter(cur);
-          if (np >= 0) this.enter(np, { atStart: true });
-        }
+        this.moveVertical(false, true);
       }
     }
   };
