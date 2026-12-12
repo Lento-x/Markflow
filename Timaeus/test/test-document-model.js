@@ -68,15 +68,17 @@ function batchState(doc) {
   };
 }
 
-function assertBatchFailure(doc, error, run) {
+function assertEditFailure(doc, error, run) {
   const before = batchState(doc);
   const changeSeq = doc.changeSeq;
   const history = structuredClone([doc.undoStack, doc.redoStack]);
   const availability = [doc.canUndo(), doc.canRedo()];
   const blocks = doc.blocks.slice();
   const undo = doc.undoStack.slice(), redo = doc.redoStack.slice();
-  const fields = ['blocks', 'idIndex', 'sourceLines', 'refs', 'undoStack', 'redoStack'];
+  const fields = ['li', 'blocks', 'idIndex', 'sourceLines', 'refs', '_emptyStates', 'undoStack', 'redoStack'];
   const references = fields.map(field => doc[field]);
+  const { h, bit, ids, total, size } = doc.sourceLines;
+  const lineArrays = [h.slice(), bit.slice(), ids.slice()];
 
   assert.throws(run, err => err === error);
   assert.deepEqual(batchState(doc), before);
@@ -84,6 +86,11 @@ function assertBatchFailure(doc, error, run) {
   assert.deepEqual([doc.undoStack, doc.redoStack], history);
   assert.deepEqual([doc.canUndo(), doc.canRedo()], availability);
   fields.forEach((field, i) => assert.equal(doc[field], references[i], field));
+  for (const [i, field] of ['h', 'bit', 'ids'].entries()) {
+    assert.equal(doc.sourceLines[field], [h, bit, ids][i]);
+    assert.deepEqual(doc.sourceLines[field], lineArrays[i]);
+  }
+  assert.deepEqual([doc.sourceLines.total, doc.sourceLines.size], [total, size]);
   blocks.forEach((block, i) => assert.equal(doc.blocks[i], block));
   undo.forEach((op, i) => assert.equal(doc.undoStack[i], op));
   redo.forEach((op, i) => assert.equal(doc.redoStack[i], op));
@@ -253,6 +260,151 @@ test('ephemeral paragraph undo restores a dormant separator and committed flags'
   assert.deepEqual(state(doc), written);
 });
 
+test('a plain edit rolls back revision and redo clearing when recording throws', () => {
+  const doc = load('paragraph\n\ntail');
+  doc.applyEdit(0, 'earlier edit\n');
+  doc.applyEdit(0, 'future edit\n');
+  doc.undo();
+  doc.setCounts(doc.serialize().length, MF.countWords(doc.serialize()));
+  const error = new Error('record failed after clearing redo');
+  const before = batchState(doc);
+  const record = doc._record;
+  doc._record = function (op, receipt) {
+    record.call(this, op, receipt);
+    assert.equal(this.serialize(), 'replacement with\nmore words\n\ntail');
+    assert.equal(this.revision, 3);
+    assert.equal(this.canRedo(), false);
+    throw error;
+  };
+  assertEditFailure(doc, error, () => doc.applyEdit(0, 'replacement with\nmore words\n', {
+    beforeCommit() { assert.deepEqual(batchState(doc), before); }
+  }));
+  delete doc._record;
+  transact(doc, () => doc.redo());
+  transact(doc, () => doc.undo());
+  assert.deepEqual(batchState(doc), before);
+  transact(doc, () => doc.applyEdit(0, 'replacement with\nmore words\n'));
+  assert.equal(doc.revision, 3);
+  assert.equal(doc.undoStack.length, 2);
+});
+
+test('a split rolls back the splice and a pruned history entry when recording throws', () => {
+  const doc = load('start\n\ntail');
+  for (let i = 0; i < 300; i++) doc.applyEdit(0, 'edit ' + i + '\n');
+  const first = doc.undoStack[0];
+  const error = new Error('record failed after pruning history');
+  const record = doc._record;
+  doc._record = function (op, receipt) {
+    record.call(this, op, receipt);
+    assert.equal(this.blockCount(), 5);
+    assert.equal(this.undoStack.length, 300);
+    assert.notEqual(this.undoStack[0], first);
+    throw error;
+  };
+  assertEditFailure(doc, error, () => doc.splitBlockIntoTwo(0, 'left', 'right'));
+  delete doc._record;
+  const before = batchState(doc);
+  transact(doc, () => doc.splitBlockIntoTwo(0, 'left', 'right'));
+  transact(doc, () => doc.undo());
+  assert.deepEqual(batchState(doc), before);
+});
+
+test('an exact staged replacement rolls back partially updated source lines', () => {
+  const doc = load('text');
+  const { focusIndex } = doc.appendEmptyParagraphAfter(0, true);
+  const original = doc.getBlock(focusIndex);
+  const { set } = doc.sourceLines;
+  const error = new Error('source line update failed');
+  doc.sourceLines.set = function (idx, height) {
+    set.call(this, idx, height);
+    if (idx === focusIndex) {
+      assert.equal(this.get(idx - 1), 1);
+      throw error;
+    }
+  };
+  const blocks = [{ ...original, raw: 'written\n', empty: false, ephemeral: false }];
+  const replace = () => doc.replaceBlocks(focusIndex, 1, blocks, { stage: true, exact: true });
+  assertEditFailure(doc, error, replace);
+  delete doc.sourceLines.set;
+  const receipt = transact(doc, replace);
+  assert.equal(receipt.revision, 1);
+  assert.equal(doc.undoStack.length, 1);
+  assert.equal(doc.getBlock(focusIndex).id, original.id);
+  assert.equal(doc.serialize(), 'text\n\nwritten\n');
+});
+
+test('a reference refresh failure rolls back a structural edit and its statistics', () => {
+  const doc = structuralBatchDocument();
+  const { collectRefDefs } = MF;
+  const error = new Error('reference refresh failed');
+  const before = batchState(doc);
+  MF.collectRefDefs = (li, blocks) => {
+    assert.equal(blocks, doc.blocks);
+    assert.equal(collectRefDefs(li, blocks).link.url, 'https://example.com/new');
+    assert.notEqual(doc.charCount, before.charCount);
+    assert.notEqual(doc.wordCount, before.wordCount);
+    throw error;
+  };
+  const edit = () => doc.applyEdit(6, '[link]: https://example.com/new\n\nmore words here\n');
+  try {
+    assertEditFailure(doc, error, edit);
+  } finally {
+    MF.collectRefDefs = collectRefDefs;
+  }
+  const receipt = transact(doc, edit);
+  assert.ok(receipt.delta > 0);
+  assert.equal(doc.refs.link.url, 'https://example.com/new');
+});
+
+test('undo rolls back when publishing redo history fails with or without a syntax switch', () => {
+  for (const changedSyntax of [false, true]) {
+    const doc = load('| header |\n| --- |\nold\n\ntail');
+    const initial = doc.serialize();
+    doc.applyEdit(0, '| header |\n| --- |\nnew\n');
+    if (changedSyntax) doc.setSyntax({ tables: false });
+    const error = new Error('redo publication failed');
+    Object.defineProperty(doc.redoStack, 'push', {
+      configurable: true,
+      value(op) {
+        Array.prototype.push.call(this, op);
+        assert.equal(doc.serialize(), initial);
+        assert.equal(doc.canUndo(), false);
+        throw error;
+      }
+    });
+    assertEditFailure(doc, error, () => doc.undo());
+    delete doc.redoStack.push;
+    transact(doc, () => doc.undo());
+    assert.equal(doc.serialize(), initial);
+    transact(doc, () => doc.redo());
+    assert.match(doc.serialize(), /\bnew\b/);
+  }
+});
+
+test('a successful small edit updates the existing indexes only within its splice', () => {
+  const doc = load('paragraph\n\n'.repeat(1000) + 'tail');
+  const { blocks, idIndex, sourceLines } = doc;
+  const { h, bit } = sourceLines;
+  const setId = idIndex.set;
+  const idx = 1000;
+  let updates = 0;
+  idIndex.set = function (id, position) {
+    assert.equal(position, idx);
+    updates++;
+    return setId.call(this, id, position);
+  };
+  const receipt = doc.applyEdit(idx, 'new\nline\n');
+  assert.equal(receipt.insertedCount, 1);
+  assert.equal(receipt.lineDelta, 1);
+  assert.equal(doc.sourceLineOf(idx + 1), idx + 3);
+  assert.equal(updates, 1);
+  assert.equal(doc.blocks, blocks);
+  assert.equal(doc.idIndex, idIndex);
+  assert.equal(doc.sourceLines, sourceLines);
+  assert.equal(sourceLines.h, h);
+  assert.equal(sourceLines.bit, bit);
+});
+
 test('a disjoint structural batch reports one splice and replays atomically', () => {
   const doc = load('prefix\n\nleft\n\nkeep\n\nright\n\nend');
   const initial = batchState(doc);
@@ -345,7 +497,7 @@ test('batch callback failure after a match leaves the document and selection unt
   const error = new Error('second match failed');
   const before = batchState(doc);
   let matches = 0;
-  assertBatchFailure(doc, error, () => doc.applyBatchReplace(raw => {
+  assertEditFailure(doc, error, () => doc.applyBatchReplace(raw => {
     assert.deepEqual(batchState(doc), before);
     if (++matches === 2) throw error;
     return { text: raw.replace('alpha', 'beta'), count: 1 };
@@ -377,7 +529,7 @@ test('batch finalization failure discards plain and structural replacements', ()
       }
       throw error;
     };
-    assertBatchFailure(doc, error, () => doc.applyBatchReplace(replace, {
+    assertEditFailure(doc, error, () => doc.applyBatchReplace(replace, {
       beforeCommit() { assert.fail('finalization failure cannot prepare a commit'); }
     }));
   }
@@ -394,7 +546,7 @@ test('batch beforeCommit failure leaves the live document untouched after finali
     finalized = true;
     return normalized;
   };
-  assertBatchFailure(doc, error, () => doc.applyBatchReplace(replaceFenceAndRef, {
+  assertEditFailure(doc, error, () => doc.applyBatchReplace(replaceFenceAndRef, {
     beforeCommit() {
       assert.equal(finalized, true);
       assert.deepEqual(batchState(doc), before);
@@ -422,7 +574,7 @@ test('batch record failure rolls back publication with existing undo and redo hi
     assert.equal(this.canRedo(), false);
     throw error;
   };
-  assertBatchFailure(doc, error, () => doc.applyBatchReplace(replaceFenceAndRef, {
+  assertEditFailure(doc, error, () => doc.applyBatchReplace(replaceFenceAndRef, {
     beforeCommit() { assert.deepEqual(batchState(doc), before); }
   }));
   transact(doc, () => doc.redo());

@@ -202,8 +202,7 @@
     return Number.isInteger(idx) && Number.isInteger(count) && idx >= 0 && count > 0 && idx + count <= blocks.length;
   }
 
-  function spliceIndexed(blocks, index, idx, count, nb) {
-    for (var r = idx; r < idx + count; r++) index.delete(blocks[r].id);
+  function spliceBlocks(blocks, idx, count, nb) {
     var delta = nb.length - count;
     if (nb.length < 16384) {
       blocks.splice(idx, count, ...nb);
@@ -215,8 +214,18 @@
       for (var insert = 0; insert < nb.length; insert++) blocks[idx + insert] = nb[insert];
       blocks.length = oldLength + delta;
     }
-    var end = delta ? blocks.length : idx + nb.length;
+  }
+
+  function updateSpliceIndex(blocks, index, idx, removed, added) {
+    for (var r = 0; r < removed.length; r++) index.delete(removed[r].id);
+    var end = added !== removed.length ? blocks.length : idx + added;
     for (var i = idx; i < end; i++) index.set(blocks[i].id, i);
+  }
+
+  function spliceIndexed(blocks, index, idx, count, nb) {
+    var removed = blocks.slice(idx, idx + count);
+    spliceBlocks(blocks, idx, count, nb);
+    updateSpliceIndex(blocks, index, idx, removed, nb.length);
   }
 
   function makeReceipt(idx, count, inserted, revision, oldLines, newLines, touchesRefs, anyHeading) {
@@ -228,7 +237,7 @@
     };
   }
 
-  DocumentModel.prototype._replaceBlocks = function (idx, count, insertedBlocks, exact, beforeCommit) {
+  DocumentModel.prototype._replaceBlocks = function (idx, count, insertedBlocks, exact, beforeCommit, finish) {
     if (!validRange(this.blocks, idx, count)) return null;
     var removed = this.blocks.slice(idx, idx + count);
     var nb = insertedBlocks.map(copyBlock);
@@ -243,7 +252,6 @@
         b.id = id;
       }
       seen.add(id);
-      rememberEmpty(this._emptyStates, b);
       touchesRefs = touchesRefs || isRefDef(b);
       anyHeading = anyHeading || b.type === 'heading';
     }
@@ -259,25 +267,13 @@
     var patchLine = this.sourceLines.prefix(patchAt);
     var patchLead = patchAt !== idx ? this.blocks[patchAt] : null;
     var patchTail = this.blocks[idx + count];
-    spliceIndexed(this.blocks, this.idIndex, idx, count, nb);
-    if (delta) this.sourceLines.splice(idx, count, nb, function () { return 0; });
-    var firstLineUpdate = idx > 0 && this.blocks[idx - 1].type === 'blank' ? idx - 1 : idx;
-    for (var k = firstLineUpdate; k < idx + nb.length; k++) {
-      this.sourceLines.set(k, dormantSeparator(this.blocks, k) ? 0 : newlineCount(this.li, this.blocks[k]));
-    }
-
-    if (beforeStats) {
-      this.charCount = Math.max(0, this.charCount - beforeStats.chars + afterStats.chars);
-      this.wordCount = Math.max(0, this.wordCount - beforeStats.words + afterStats.words);
-    }
-    if (touchesRefs) this.refs = MF.collectRefDefs(this.li, this.blocks);
 
     if (!exact) {
       var li = this.li, emptyStates = this._emptyStates;
       var change = {
         id: nb[0].id, beforeCount: count, afterCount: nb.length,
         prevId: idx ? this.blocks[idx - 1].id : null,
-        nextId: idx + nb.length < this.blocks.length ? this.blocks[idx + nb.length].id : null,
+        nextId: patchTail ? patchTail.id : null,
         beforeBlocks: removed.map(function (b) { return copyBlock(emptyStates.get(b) || b); }),
         afterBlocks: nb.map(copyBlock),
         get before() { return this.beforeBlocks.map(function (b) { return MF.blockText(li, b); }).join(''); },
@@ -300,15 +296,61 @@
       } });
       Object.defineProperty(nb, 'change', { value: change });
     }
-    return makeReceipt(idx, count, nb, this.revision, oldLines, this.totalSourceLines(), touchesRefs, anyHeading);
+    // Internal batch calls omit the finalizer and can discard the whole draft.
+    var live = finish !== undefined;
+    var lines = this.sourceLines, previous, heights, history, spliced = false;
+    if (live) {
+      // A structural splice allocates new arrays. An equal-size edit updates
+      // only the affected heights and their Fenwick sums in place.
+      previous = { h: lines.h, bit: lines.bit, ids: lines.ids, size: lines.size, total: lines.total };
+      if (!delta) heights = lines.h.slice(patchAt, idx + count);
+      if (finish) history = preserveEditHistory(this);
+    }
+    var refs = this.refs, charCount = this.charCount, wordCount = this.wordCount;
+    try {
+      spliceBlocks(this.blocks, idx, count, nb);
+      spliced = true;
+      updateSpliceIndex(this.blocks, this.idIndex, idx, removed, nb.length);
+      if (delta) lines.splice(idx, count, nb, function () { return 0; });
+      for (var k = patchAt; k < idx + nb.length; k++) {
+        lines.set(k, dormantSeparator(this.blocks, k) ? 0 : newlineCount(this.li, this.blocks[k]));
+      }
+      if (beforeStats) {
+        this.charCount = Math.max(0, charCount - beforeStats.chars + afterStats.chars);
+        this.wordCount = Math.max(0, wordCount - beforeStats.words + afterStats.words);
+      }
+      if (touchesRefs) this.refs = MF.collectRefDefs(this.li, this.blocks);
+      var receipt = makeReceipt(idx, count, nb, this.revision, oldLines, this.totalSourceLines(), touchesRefs, anyHeading);
+      for (var b of nb) rememberEmpty(this._emptyStates, b);
+      return finish ? finish(receipt) : receipt;
+    } catch (err) {
+      if (live && spliced) {
+        spliceBlocks(this.blocks, idx, nb.length, removed);
+        this.idIndex.clear();
+        for (var i = 0; i < this.blocks.length; i++) Map.prototype.set.call(this.idIndex, this.blocks[i].id, i);
+        Object.assign(lines, previous);
+        if (heights) {
+          lines.h.set(heights, patchAt);
+          MF.HeightMap.prototype._buildBit.call(lines);
+          previous.bit.set(lines.bit);
+          lines.bit = previous.bit;
+        }
+        this.refs = refs;
+        this.charCount = charCount;
+        this.wordCount = wordCount;
+        for (var b of nb) this._emptyStates.delete(b);
+        if (history) history();
+      }
+      throw err;
+    }
   };
 
   // Prebuilt block replacement. Stage mode supports callers that manage their
   // own revision/history boundary. Exact staging keeps the supplied IDs.
   DocumentModel.prototype.replaceBlocks = function (idx, count, blocks, opts) {
     var stage = opts && opts.stage;
-    var receipt = this._replaceBlocks(idx, count, blocks, stage && opts.exact, opts && opts.beforeCommit);
-    return stage ? receipt : this._finishEdit(receipt, !opts || opts.record !== false);
+    var finish = stage ? null : receipt => this._finishEdit(receipt, !opts || opts.record !== false);
+    return this._replaceBlocks(idx, count, blocks, stage && opts.exact, opts && opts.beforeCommit, finish);
   };
 
   function sameBlock(li, a, b) {
@@ -376,7 +418,7 @@
       blocks: parsed.slice(skip, parsed.length - suffix) };
   };
 
-  DocumentModel.prototype._replaceRange = function (idx, count, newRaw, batch, beforeCommit) {
+  DocumentModel.prototype._replaceRange = function (idx, count, newRaw, batch, beforeCommit, finish) {
     if (!validRange(this.blocks, idx, count)) return null;
     var plan, plain = this._plainReplacement(idx, count, newRaw);
     if (plain) {
@@ -389,7 +431,7 @@
     } else {
       plan = this._parseReplacement(idx, count, newRaw);
     }
-    var receipt = this._replaceBlocks(plan.idx, plan.count, plan.blocks, false, beforeCommit);
+    var receipt = this._replaceBlocks(plan.idx, plan.count, plan.blocks, false, beforeCommit, finish);
     if (batch && !plain && receipt) receipt.inserted.change.needsContext = true;
     return receipt;
   };
@@ -401,6 +443,22 @@
     if (this.undoStack.length > 300) this.undoStack.shift();
     this.redoStack.length = 0;
   };
+
+  function preserveEditHistory(doc) {
+    var revision = doc.revision, seq = doc.changeSeq;
+    var undo = doc.undoStack, redo = doc.redoStack;
+    var undoEntries = undo.slice(), redoEntries = redo.slice();
+    return function () {
+      doc.revision = revision;
+      doc.changeSeq = seq;
+      doc.undoStack = undo;
+      doc.redoStack = redo;
+      undo.length = undoEntries.length;
+      redo.length = redoEntries.length;
+      for (var i = 0; i < undoEntries.length; i++) undo[i] = undoEntries[i];
+      for (var j = 0; j < redoEntries.length; j++) redo[j] = redoEntries[j];
+    };
+  }
 
   DocumentModel.prototype._finishEdit = function (receipt, record, focusIndex) {
     if (!receipt) return null;
@@ -414,8 +472,8 @@
     if (!validRange(this.blocks, idx, 1) || typeof newRaw !== 'string') return null;
     var old = this.blocks[idx];
     if (!old.empty && MF.blockRaw(this.li, old) === newRaw) return null;
-    var receipt = this._replaceRange(idx, 1, newRaw, false, opts && opts.beforeCommit);
-    return this._finishEdit(receipt, !opts || opts.record !== false, Math.min(idx, this.blocks.length - 1));
+    return this._replaceRange(idx, 1, newRaw, false, opts && opts.beforeCommit, receipt =>
+      this._finishEdit(receipt, !opts || opts.record !== false, Math.min(idx, this.blocks.length - 1)));
   };
 
   DocumentModel.prototype.splitBlockIntoTwo = function (idx, leftMd, rightMd, opts) {
@@ -430,8 +488,8 @@
       // Caret was at the end of a line that still has content after it: open an empty paragraph in between.
       right = [createEmptyParagraph(base + 2, true), makeBlankBlock(base + 3)].concat(MF.relex(rightMd + '\n', base + 4, false, this.syntax));
     }
-    var receipt = this._replaceBlocks(idx, 1, left.concat([blank], right), false, opts && opts.beforeCommit);
-    return this._finishEdit(receipt, true, idx + left.length + 1);
+    return this._replaceBlocks(idx, 1, left.concat([blank], right), false, opts && opts.beforeCommit, receipt =>
+      this._finishEdit(receipt, true, idx + left.length + 1));
   };
 
   DocumentModel.prototype.appendEmptyParagraphAfter = function (idx, ephemeral, opts) {
@@ -443,8 +501,8 @@
     var blank = makeBlankBlock(old.end || 1);
     var empty = createEmptyParagraph((old.end || 1) + 1, true);
     if (ephemeral) empty.ephemeral = true;
-    var receipt = this._replaceBlocks(idx, 1, [oldClone, blank, empty], false, opts && opts.beforeCommit);
-    return this._finishEdit(receipt, true, idx + 2);
+    return this._replaceBlocks(idx, 1, [oldClone, blank, empty], false, opts && opts.beforeCommit, receipt =>
+      this._finishEdit(receipt, true, idx + 2));
   };
 
   DocumentModel.prototype.insertEmptyParagraphBefore = function (idx, opts) {
@@ -454,16 +512,16 @@
     var empty = createEmptyParagraph(old.start || 0);
     var blank = makeBlankBlock((old.start || 0) + 1);
     var oldClone = Object.assign({}, old, { id: MF.nextBlockId(), raw: beforeRaw });
-    var receipt = this._replaceBlocks(idx, 1, [empty, blank, oldClone], false, opts && opts.beforeCommit);
-    return this._finishEdit(receipt, true, idx);
+    return this._replaceBlocks(idx, 1, [empty, blank, oldClone], false, opts && opts.beforeCommit, receipt =>
+      this._finishEdit(receipt, true, idx));
   };
 
   DocumentModel.prototype.convertBlockToEmptyParagraph = function (idx, opts) {
     if (!validRange(this.blocks, idx, 1)) return null;
     var old = this.blocks[idx];
     if (old.type === 'paragraph' && old.empty && !old.raw && !old.hadNl && !old.ephemeral) return null;
-    var receipt = this._replaceBlocks(idx, 1, [createEmptyParagraph(old.start || 0)], false, opts && opts.beforeCommit);
-    return this._finishEdit(receipt, true);
+    return this._replaceBlocks(idx, 1, [createEmptyParagraph(old.start || 0)], false, opts && opts.beforeCommit, receipt =>
+      this._finishEdit(receipt, true));
   };
 
   DocumentModel.prototype.removeEmptyBlockAt = function (idx, opts) {
@@ -472,14 +530,14 @@
     if (start > 0) start--; // Anchor onto the preceding real block.
     var anchor = this.blocks[start];
     var keepRaw = anchor.empty ? '' : MF.blockRaw(this.li, anchor);
-    var receipt = this._replaceRange(start, idx - start + 1, keepRaw, false, opts && opts.beforeCommit);
-    return this._finishEdit(receipt, true, start);
+    return this._replaceRange(start, idx - start + 1, keepRaw, false, opts && opts.beforeCommit, receipt =>
+      this._finishEdit(receipt, true, start));
   };
 
   DocumentModel.prototype.mergeBlocks = function (firstIdx, lastIdx, raw, opts) {
     if (!Number.isInteger(lastIdx) || typeof raw !== 'string') return null;
-    var receipt = this._replaceRange(firstIdx, lastIdx - firstIdx + 1, raw, false, opts && opts.beforeCommit);
-    return this._finishEdit(receipt, true);
+    return this._replaceRange(firstIdx, lastIdx - firstIdx + 1, raw, false, opts && opts.beforeCommit, receipt =>
+      this._finishEdit(receipt, true));
   };
 
   DocumentModel.prototype._finishRangeBatch = function (changes) {
@@ -628,7 +686,7 @@
     return { idx: idx, count: from.length, blocks: to };
   }
 
-  DocumentModel.prototype._replaySourceHistory = function (op, undo, opts) {
+  DocumentModel.prototype._replaySourceHistory = function (op, undo, opts, finish) {
     if (!this.syntaxChanged) return null;
     var steps = op.batch ? (undo ? op.batch.slice().reverse() : op.batch) : [op];
     var text = this.serialize();
@@ -643,7 +701,21 @@
       text = text.slice(0, at) + step.patchText(!undo) + text.slice(at + before.length);
     }
     if (opts && opts.beforeCommit) opts.beforeCommit();
-    return this._repartition(text);
+    var previous = {
+      li: this.li, blocks: this.blocks, idIndex: this.idIndex, refs: this.refs, _emptyStates: this._emptyStates,
+      charCount: this.charCount, wordCount: this.wordCount, countsReady: this.countsReady
+    };
+    // Repartition rebuilds the line arrays in place on the same HeightMap.
+    var lines = Object.assign({}, this.sourceLines);
+    var restoreHistory = preserveEditHistory(this);
+    try {
+      return finish(this._repartition(text));
+    } catch (err) {
+      Object.assign(this, previous);
+      Object.assign(this.sourceLines, lines);
+      restoreHistory();
+      throw err;
+    }
   };
 
   DocumentModel.prototype._replayHistory = function (undo, opts) {
@@ -670,14 +742,15 @@
     } else if (op.sourceIndex === this.li) {
       plan = historyRange(this.li, this.blocks, this.idIndex, op, undo);
     }
-    var receipt = plan ? this._replaceBlocks(plan.idx, plan.count, plan.blocks, true, opts && opts.beforeCommit) :
-      this._replaySourceHistory(op, undo, opts);
-    if (!receipt) return null;
-    stack.pop();
-    (undo ? this.redoStack : this.undoStack).push(op);
-    receipt.revision = this.revision = undo ? op.beforeRevision : op.afterRevision;
-    if (op.batch) receipt.totalReplaced = op.totalReplaced;
-    return receipt;
+    var finish = receipt => {
+      stack.pop();
+      (undo ? this.redoStack : this.undoStack).push(op);
+      receipt.revision = this.revision = undo ? op.beforeRevision : op.afterRevision;
+      if (op.batch) receipt.totalReplaced = op.totalReplaced;
+      return receipt;
+    };
+    return plan ? this._replaceBlocks(plan.idx, plan.count, plan.blocks, true, opts && opts.beforeCommit, finish) :
+      this._replaySourceHistory(op, undo, opts, finish);
   };
 
   DocumentModel.prototype.undo = function (opts) { return this._replayHistory(true, opts); };
