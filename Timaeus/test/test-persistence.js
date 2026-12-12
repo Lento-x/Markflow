@@ -210,6 +210,21 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
     assert.deepEqual(recentLabels(applicationMenu), recent.map(entry => entry.name));
   });
 
+  await t.test('directory scans share reads and distinguish inaccessible roots from empty roots', async t => {
+    const root = path.join(dir, 'sidebar');
+    await fsp.mkdir(root);
+    const other = manager.createWindow();
+    const readdir = t.mock.method(fsp, 'readdir', async () => { await wait(35); return []; });
+    try {
+      const [one, two] = await Promise.all([invoke('folder:list', root, blank), invoke('folder:list', root, other)]);
+      assert.equal(readdir.mock.callCount(), 1);
+      assert.deepEqual(one, two);
+      assert.equal(one.partial, false);
+      readdir.mock.mockImplementation(async () => { throw new Error('denied'); });
+      assert.equal((await invoke('folder:list', root, blank)).partial, true);
+    } finally { other.destroy(); }
+  });
+
   await t.test('saved native background survives resize and close before the renderer reports', async t => {
     assert.equal(blank.backgroundColor, '#363B40');
     blank.bounds.width++;

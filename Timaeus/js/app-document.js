@@ -581,7 +581,16 @@
     self.syncDirty();
     self.updateTitle(); self.updateStatus();
     if (saveAs) self.refreshRecent();
-    if (self.filePath) self.loadFolderForPath(self.filePath);
+    if (self.filePath && (saveAs || snapshot.path !== self.filePath)) {
+      self.loadFolderForPath(self.filePath);
+    } else if (self.folderData && self.folderData.files) {
+      var file = self.folderData.files.find(function (item) { return item.path === self.filePath; });
+      if (file) {
+        if (Number.isFinite(r.bytes)) file.size = r.bytes;
+        file.mtime = self.fileMtime;
+        self.renderFilesList();
+      }
+    }
     if (!request.silent) self.toast(self.dirty ? '已保存；此后的修改仍未保存' : '已保存 ' + self.fileName);
     return true;
   };

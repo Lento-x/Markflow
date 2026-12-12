@@ -352,7 +352,7 @@
       return !q || f.rel.toLowerCase().indexOf(q) >= 0;
     });
     if (!list.length) {
-      d.filesList.innerHTML = '<div class="ol-empty">' + (q ? '无匹配文件' : '该目录下暂无 Markdown 文件') + '</div>';
+      d.filesList.innerHTML = '<div class="ol-empty">' + (this.folderData.partial ? '部分目录读取失败' : this.folderData.truncated ? '已达到扫描上限' : q ? '无匹配文件' : '该目录下暂无 Markdown 文件') + '</div>';
       return;
     }
     var h = [];
@@ -371,7 +371,8 @@
         '</div>'
       );
     }
-    if (this.folderData.truncated) h.push('<div class="ol-empty">仅显示前 600 个文件</div>');
+    if (this.folderData.partial) h.push('<div class="ol-empty">部分目录或文件读取失败</div>');
+    if (this.folderData.truncated) h.push('<div class="ol-empty">已达到扫描深度或文件数量上限</div>');
     d.filesList.innerHTML = h.join('');
   };
 

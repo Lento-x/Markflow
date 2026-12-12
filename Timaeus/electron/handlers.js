@@ -353,19 +353,50 @@ function registerHandlers(options) {
 const MD_EXT_RE = /\.(md|markdown|mdown|mkd|mkdn|mdx|txt)$/i;
 const IGNORE_DIRS = new Set(['node_modules', '.git', '.hg', '.svn', 'dist', 'build', 'release', '.next', 'target', '__pycache__']);
 
-async function scanMarkdownDir(rootDir) {
+const scans = new Map(), subscriptions = new WeakMap();
+function listDirectory(root, sender) {
+  const key = pathKey(root);
+  let job = scans.get(key);
+  if (!job) {
+    job = { clients: new Set() };
+    scans.set(key, job);
+    job.result = Promise.resolve().then(() => scanMarkdownDir(root, () => job.clients.size === 0)).finally(() => {
+      if (scans.get(key) === job) scans.delete(key);
+    });
+  }
+  const prior = subscriptions.get(sender);
+  if (prior?.job === job) return job.result;
+  prior?.cancel();
+  function cancel() {
+    job.clients.delete(sender);
+    subscriptions.delete(sender);
+    sender.removeListener('destroyed', cancel);
+    sender.removeListener('did-start-loading', cancel);
+    if (!job.clients.size && scans.get(key) === job) scans.delete(key);
+  }
+  subscriptions.set(sender, { job, cancel });
+  job.clients.add(sender);
+  sender.once('destroyed', cancel);
+  sender.once('did-start-loading', cancel);
+  return job.result.finally(() => { if (subscriptions.get(sender)?.job === job) cancel(); });
+}
+
+async function scanMarkdownDir(rootDir, cancelled) {
+  let partial = false, truncated = false;
   const files = [];
   const MAX_FILES = 600;
   async function walk(dir, rel, depth) {
-    if (depth > 4 || files.length >= MAX_FILES) return;
+    if (cancelled()) return;
+    if (depth > 4 || files.length >= MAX_FILES) { truncated = true; return; }
     let ents = [];
-    try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch (_) { return; }
+    try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch (_) { partial = true; return; }
     ents.sort((a, b) => {
       if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
       return a.name.localeCompare(b.name, 'zh-CN');
     });
     for (const e of ents) {
-      if (files.length >= MAX_FILES) break;
+      if (cancelled()) return;
+      if (files.length >= MAX_FILES) { truncated = true; break; }
       if (e.name.startsWith('.') && e.name !== '.github') continue;
       const full = path.join(dir, e.name);
       const relPath = rel ? rel + '/' + e.name : e.name;
@@ -373,13 +404,13 @@ async function scanMarkdownDir(rootDir) {
         if (!IGNORE_DIRS.has(e.name) && !/\.assets$/i.test(e.name)) await walk(full, relPath, depth + 1);
       } else if (MD_EXT_RE.test(e.name)) {
         let size = 0, mtime = 0;
-        try { const st = await fsp.stat(full); size = st.size; mtime = st.mtimeMs; } catch (_) {}
+        try { const st = await fsp.stat(full); size = st.size; mtime = st.mtimeMs; } catch (_) { partial = true; }
         files.push({ name: e.name, path: full, rel: relPath, dir: rel || '', size, mtime });
       }
     }
   }
   await walk(rootDir, '', 0);
-  return { root: rootDir, name: path.basename(rootDir) || rootDir, files, truncated: files.length >= MAX_FILES };
+  return { root: rootDir, name: path.basename(rootDir) || rootDir, files, truncated, partial };
 }
 
   handle('folder:open', async (defaultPath, e) => {
@@ -387,13 +418,13 @@ async function scanMarkdownDir(rootDir) {
       title: '打开文件夹', defaultPath, properties: ['openDirectory']
     });
     if (r.canceled || !r.filePaths[0]) return null;
-    return scanMarkdownDir(r.filePaths[0]);
+    return listDirectory(r.filePaths[0], e.sender);
   });
-  handle('folder:list', async (dirPath) => {
+  handle('folder:list', async (dirPath, e) => {
     if (!dirPath) return null;
     const st = await fsp.stat(dirPath);
     const root = st.isDirectory() ? dirPath : path.dirname(dirPath);
-    return scanMarkdownDir(root);
+    return listDirectory(root, e.sender);
   });
   handle('doc:saveImage', async (a) => {
     const ext = String((a && a.ext) || 'png').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'png';

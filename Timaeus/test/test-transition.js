@@ -387,3 +387,15 @@ test('rejected widget drafts prevent whole-table deletion and trailing paragraph
     { value: 'x', selectionStart: 1, selectionEnd: 1 }, true);
   assert.equal(attempts, 2);
 });
+
+test('ordinary save updates file size and time without rescanning or changing the sidebar root', async t => {
+  const app = await fixture();
+  const file = { path: original.path };
+  app.folderData = { root: '/', files: [file] };
+  t.mock.method(app, 'loadFolderForPath', () => assert.fail('unexpected scan'));
+  t.mock.method(PF, 'save', async () => ({ path: original.path, bytes: 6, mtime: 77 }));
+  app.applyEdit(0, 'saved\n');
+  assert.equal(await app.save(), true);
+  assert.deepEqual(file, { path: original.path, size: 6, mtime: 77 });
+  assert.equal(app.folderData.root, '/');
+});
