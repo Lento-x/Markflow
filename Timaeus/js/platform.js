@@ -8,7 +8,7 @@
   if (mf && mf.isElectron) {
     global.PF = {
       isElectron: true,
-      loadSettingsSync: mf.loadSettingsSync, saveSettingsSync: mf.saveSettingsSync, onSettingsUpdated: mf.onSettingsUpdated,
+      loadSettingsSync: mf.loadSettingsSync, patchSettings: mf.patchSettings, onSettingsUpdated: mf.onSettingsUpdated,
       open: mf.open, read: mf.read, save: mf.save, saveAs: mf.saveAs,
       export: mf.export, print: mf.print, pdf: mf.pdf, stat: mf.stat,
       recent: mf.recent, clearRecent: mf.clearRecent, setTitle: mf.setTitle,
@@ -165,7 +165,7 @@
   global.PF = {
     isElectron: false,
     loadSettingsSync: function () { return null; },
-    saveSettingsSync: function () { return false; },
+    patchSettings: function () { return false; },
     onSettingsUpdated: function () { return function () {}; },
     open: pickOpen,
     read: async function () { return null; },

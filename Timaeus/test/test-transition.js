@@ -399,3 +399,38 @@ test('ordinary save updates file size and time without rescanning or changing th
   assert.deepEqual(file, { path: original.path, size: 6, mtime: 77 });
   assert.equal(app.folderData.root, '/');
 });
+
+test('settings acknowledgements keep newer edits and retry failed keys', async t => {
+  const app = await fixture();
+  const requests = [];
+  PF.isElectron = true;
+  PF.loadSettingsSync = () => ({ fontSize: 16 });
+  PF.patchSettings = patch => {
+    const next = deferred();
+    requests.push({ patch, reply: (ok, version) => next.resolve({ ok, version, requestId: patch.requestId, settings: patch.data }) });
+    return next.promise;
+  };
+  t.after(() => { PF.isElectron = false; delete PF.loadSettingsSync; delete PF.patchSettings; });
+  app.loadSettings();
+  app.settings.fontSize = 22;
+  const first = app.saveSettings();
+  app.settings.fontSize = 16;
+  const second = app.saveSettings();
+  requests[0].reply(true, 1);
+  await first;
+  assert.equal(app.settings.fontSize, 16);
+  assert.equal(app._settingsPending.size, 1);
+  requests[1].reply(true, 2);
+  await second;
+  app.syncDesktopSettings({ settings: { fontSize: 22 }, version: 1 });
+  assert.equal(app.settings.fontSize, 16);
+  app.settings.lineWidth = 1090;
+  const failed = app.saveSettings();
+  requests[2].reply(false);
+  assert.equal(await failed, false);
+  const flushed = app.flushSettings();
+  assert.deepEqual(requests[3].patch.changedKeys, ['lineWidth']);
+  requests[3].reply(true, 3);
+  assert.equal(await flushed, true);
+  assert.equal(app._settingsBaseline.lineWidth, 1090);
+});

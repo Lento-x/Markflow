@@ -876,52 +876,76 @@
     try { return validSettings(PF.loadSettingsSync()); } catch (e) { return null; }
   }
 
-  function writeDesktopSettings(settings, seed, changedKeys) {
-    try { return PF.saveSettingsSync(settings, seed, changedKeys) === true; } catch (e) { return false; }
-  }
-
   App.prototype.loadSettings = function () {
-    var raw = readDesktopSettings();
+    var raw = readDesktopSettings(), seed = false;
     if (!raw) {
       try { raw = validSettings(JSON.parse(localStorage.getItem('markflow.settings'))); } catch (e) {}
-      if (raw && PF.isElectron) {
-        writeDesktopSettings(normalizeSettings(raw), true);
-        raw = readDesktopSettings() || raw;
-      }
+      seed = !!raw && PF.isElectron;
     }
     this.settings = normalizeSettings(raw);
     this._settingsBaseline = Object.assign({}, this.settings);
+    this._settingsPending = new Map();
+    this._settingsVersion = -1;
+    this._settingsRequest = 0;
     if (raw) this.mirrorSettings();
+    if (seed) this.saveSettings(true);
   };
   App.prototype.mirrorSettings = function () {
     try { localStorage.setItem('markflow.settings', JSON.stringify(this.settings)); } catch (e) {}
   };
-  App.prototype.saveSettings = function () {
-    if (PF.isElectron) {
-      var baseline = this._settingsBaseline;
-      var changedKeys = Object.keys(DEFAULTS).filter(function (k) {
-        return this.settings[k] !== baseline[k];
-      }, this);
-      if (changedKeys.length && writeDesktopSettings(this.settings, false, changedKeys)) {
-        this._settingsBaseline = Object.assign({}, this.settings);
-      }
-    }
+  App.prototype.saveSettings = function (seed) {
+    clearTimeout(this._settingsTimer);
+    this._settingsTimer = null;
     this.mirrorSettings();
+    if (!PF.isElectron) return;
+    var keys = Object.keys(DEFAULTS).filter(function (key) {
+      var pending = this._settingsPending.get(key);
+      return this.settings[key] !== (pending ? pending.value : this._settingsBaseline[key]);
+    }, this);
+    if (!keys.length && !seed) return this._settingsWrite;
+    var requestId = ++this._settingsRequest;
+    var data = Object.assign({}, this.settings);
+    for (var key of keys) this._settingsPending.set(key, { requestId: requestId, value: data[key] });
+    return this._settingsWrite = PF.patchSettings({ data, changedKeys: keys, requestId, seed: !!seed })
+      .catch(function () { return null; }).then(receipt => {
+        var ok = receipt && receipt.ok && receipt.requestId === requestId;
+        for (var key of keys) {
+          if (this._settingsPending.get(key)?.requestId !== requestId) continue;
+          this._settingsPending.delete(key);
+          if (ok && receipt.version >= this._settingsVersion) this._settingsBaseline[key] = data[key];
+        }
+        if (ok && requestId === this._settingsRequest) this._settingsWrite = null;
+        if (ok) this.syncDesktopSettings(receipt);
+        else this.toast('偏好设置尚未写入磁盘，请检查配置目录权限后重试。', 'error');
+        return !!ok;
+      });
   };
-  App.prototype.syncDesktopSettings = function () {
-    // A queued notification can predate this window's latest save. Read the current snapshot.
-    var raw = readDesktopSettings();
-    if (!raw) return;
-    var settings = normalizeSettings(raw);
+  App.prototype.flushSettings = async function () {
+    if (!PF.isElectron || !this._settingsPending) return true;
+    if (this._settingsTimer || !this._settingsPending.size) this.saveSettings();
+    var timer;
+    try {
+      return await Promise.race([
+        Promise.resolve(this._settingsWrite).then(ok => ok !== false),
+        new Promise(resolve => { timer = setTimeout(() => resolve(false), 2000); })
+      ]);
+    } finally { clearTimeout(timer); }
+  };
+  App.prototype.syncDesktopSettings = function (receipt) {
+    if (!receipt || receipt.version < this._settingsVersion) return;
+    var settings = normalizeSettings(receipt.settings);
     var previous = this._settingsBaseline;
-    var changed = Object.keys(settings).filter(function (k) { return settings[k] !== previous[k]; });
+    var changed = Object.keys(settings).filter(function (k) {
+      return settings[k] !== previous[k] && !this._settingsPending.has(k) && this.settings[k] === previous[k];
+    }, this);
+    this._settingsVersion = receipt.version;
     if (!changed.length) return;
     var syntaxChanged = changed.some(function (key) {
       return /^(tables|tasks|strike|autolink|mark|footnotes|math|frontmatter|html|sanitize)$/.test(key);
     });
     if (syntaxChanged && !this.commitActiveEdit()) return;
     changed.forEach(function (k) { this.settings[k] = settings[k]; }, this);
-    this._settingsBaseline = settings;
+    for (var key of changed) previous[key] = settings[key];
     this.mirrorSettings();
     this.applySettings();
     if (changed.includes('theme')) this.applyTheme(this.settings.theme);
@@ -1028,8 +1052,20 @@
       e.preventDefault();
       selectTab(tabs[index]);
     }, true);
-    byId('set-font').addEventListener('input', function () { self.settings.fontSize = +this.value; byId('fs-val').textContent = this.value + 'px'; self.applySettings(); self.saveSettings(); self.virt.invalidateAll(); });
-    byId('set-width').addEventListener('input', function () { self.settings.lineWidth = +this.value; byId('lw-val').textContent = this.value + 'px'; self.applySettings(); self.saveSettings(); self.virt.invalidateAll(); });
+    function bindSlider(id, label, key) {
+      var input = byId(id);
+      input.addEventListener('input', function () {
+        self.settings[key] = +this.value;
+        byId(label).textContent = this.value + 'px';
+        self.applySettings();
+        self.virt.invalidateAll();
+        clearTimeout(self._settingsTimer);
+        self._settingsTimer = setTimeout(() => self.saveSettings(), 180);
+      });
+      input.addEventListener('change', () => self.saveSettings());
+    }
+    bindSlider('set-font', 'fs-val', 'fontSize');
+    bindSlider('set-width', 'lw-val', 'lineWidth');
     layer.querySelectorAll('input[name="click-mode"]').forEach(function (radio) {
       radio.addEventListener('change', function () {
         if (!this.checked) return;

@@ -221,6 +221,13 @@
 
   App.prototype.confirmWindowClose = async function (opts) {
     var quitting = !!(opts && opts.quitting);
+    if ((this._settingsTimer || this._settingsWrite) && !await this.flushSettings()) {
+      var proceed = await this.showDialog({
+        title: '偏好设置尚未保存', message: '设置写入失败或超时。取消关闭可重试，继续将放弃未写入的设置。',
+        buttons: [{ id: 'cancel', label: '取消关闭' }, { id: 'continue', label: '继续关闭' }]
+      });
+      if (proceed !== 'continue') return 'cancel';
+    }
     var isDirty = !!(this.dirty || (this.editor && this.editor.hasUncommittedChanges()));
     if (!isDirty) return 'discard';
     var choice = await this.showDialog({

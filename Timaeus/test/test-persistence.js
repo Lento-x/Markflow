@@ -254,7 +254,7 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
     themed.destroy();
   });
 
-  await t.test('settings IPC reads and atomically merges preferences and notifies peers', t => {
+  await t.test('settings IPC reads and atomically merges preferences and notifies peers', async t => {
     const other = manager.createWindow();
     const destroyed = new MockWindow({});
     destroyed.destroy();
@@ -265,52 +265,64 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
     t.mock.method(MockWindow, 'getAllWindows', () => [blank, other, destroyed, crashed, disconnected]);
     t.after(() => { other.destroy(); blank.sent.length = 0; });
     const get = () => invokeSync('settings:getSync', undefined, blank);
-    const persist = (settings, w = blank, ...options) => invokeSync('settings:saveSync', settings, w, ...options);
+    let seq = 0;
+    const persist = async (data, w = blank, seed, changedKeys) => {
+      const requestId = ++seq;
+      const receipt = await invoke('settings:patch', { data, requestId, seed, changedKeys }, w);
+      assert.equal(receipt.requestId, requestId);
+      return receipt.ok;
+    };
     const disk = () => JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
     assert.equal(get(), null);
     for (const invalid of ['broken', 'null', '[]', '"dark"', '42', '{}']) {
       fs.writeFileSync(settingsFile, invalid, 'utf8');
       assert.equal(get(), null);
     }
-    for (const invalid of [null, [], 'dark', {}, new Date()]) assert.equal(persist(invalid), false);
+    for (const invalid of [null, [], 'dark', {}, new Date()]) assert.equal(await persist(invalid), false);
 
-    const rename = fs.renameSync;
+    const rename = fsp.rename;
     const transient = process.platform === 'win32' ? ['EPERM', 'EACCES', 'EBUSY'] : [];
     const observed = [];
     let blocked = false;
-    const renameMock = t.mock.method(fs, 'renameSync', (tmp, destination) => {
+    const renameMock = t.mock.method(fsp, 'rename', async (tmp, destination) => {
       assert.equal(path.dirname(tmp), profile);
       assert.match(path.basename(tmp), /^\.settings-tmp-[\da-f-]{36}$/);
       assert.equal(destination, settingsFile);
       observed.push(JSON.parse(fs.readFileSync(tmp, 'utf8')));
       if (blocked) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
       if (transient.length) throw Object.assign(new Error('locked'), { code: transient.shift() });
-      rename(tmp, destination);
+      await rename(tmp, destination);
     });
     const dark = { theme: 'dark' };
-    assert.equal(persist(dark), true);
+    assert.equal(await persist(dark), true);
     assert.equal(renameMock.mock.callCount(), process.platform === 'win32' ? 4 : 1);
     assert.deepEqual(get(), dark);
     assert.deepEqual(disk(), dark);
-    assert.equal(persist({ theme: 'light', fontSize: 16 }, other, true), true);
+    assert.equal(await persist({ theme: 'light', fontSize: 16 }, other, true), true);
     assert.deepEqual(disk(), dark);
     const night = { theme: 'typora:night' };
-    assert.equal(persist(night), true);
+    assert.equal(await persist(night), true);
     assert.deepEqual(get(), night);
     assert.deepEqual(disk(), night);
-    assert.equal(persist({ theme: 'dark', fontSize: 22 }, other, false, ['fontSize']), true);
+    assert.equal(await persist({ theme: 'dark', fontSize: 22 }, other, false, ['fontSize']), true);
     const merged = { ...night, fontSize: 22 };
     assert.deepEqual(get(), merged);
     assert.deepEqual(disk(), merged);
     assert.deepEqual(observed.at(-1), merged);
-    assert.deepEqual(blank.sent, [['settings:updated', merged]]);
-    assert.deepEqual(other.sent, [['settings:updated', dark], ['settings:updated', night]]);
+    assert.deepEqual(blank.sent.map(([channel, r]) => [channel, r.settings]), [['settings:updated', merged]]);
+    assert.deepEqual(other.sent.map(([channel, r]) => [channel, r.settings]), [['settings:updated', dark], ['settings:updated', night]]);
     for (const window of [destroyed, crashed, disconnected]) assert.deepEqual(window.sent, []);
 
+    const receipts = await Promise.all([
+      invoke('settings:patch', { data: { fontSize: 25 }, changedKeys: ['fontSize'] }, blank),
+      invoke('settings:patch', { data: { theme: 'paper' }, changedKeys: ['theme'] }, other)
+    ]);
+    assert.ok(receipts[1].version > receipts[0].version);
+    assert.deepEqual(disk(), { fontSize: 25, theme: 'paper' });
     blocked = true;
-    assert.equal(persist({ theme: 'paper' }), false);
-    assert.deepEqual(disk(), merged);
-    assert.equal(other.sent.length, 2);
+    assert.equal(await persist({ theme: 'light' }), false);
+    assert.deepEqual(disk(), { fontSize: 25, theme: 'paper' });
+    assert.equal(other.sent.length, 3);
     assert.ok(fs.readdirSync(profile).every(name => !name.startsWith('.settings-tmp-')));
   });
 

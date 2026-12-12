@@ -37,7 +37,7 @@ contextBridge.exposeInMainWorld('markflow', {
   setWindowFile: (info) => ipcRenderer.invoke('win:setFile', info),
   setThemeBg: (color) => { revealPage(); return ipcRenderer.invoke('win:themeBg', color); },
   loadSettingsSync: () => ipcRenderer.sendSync('settings:getSync'),
-  saveSettingsSync: (settings, seed, changedKeys) => ipcRenderer.sendSync('settings:saveSync', settings, seed === true, changedKeys),
+  patchSettings: patch => ipcRenderer.invoke('settings:patch', patch),
   onSettingsUpdated: (cb) => {
     const handler = (_event, settings) => cb(settings);
     ipcRenderer.on('settings:updated', handler);

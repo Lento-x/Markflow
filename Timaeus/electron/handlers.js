@@ -100,26 +100,26 @@ function loadPersistedSettings() {
   } catch (_) { return null; }
 }
 
-function savePersistedSettings(settings) {
+async function savePersistedSettings(settings) {
   if (!isSettingsObject(settings)) return false;
   let tmp;
   try {
     const destination = settingsFile();
     const dir = path.dirname(destination);
-    fs.mkdirSync(dir, { recursive: true });
+    await fsp.mkdir(dir, { recursive: true });
     tmp = path.join(dir, '.settings-tmp-' + randomUUID());
-    fs.writeFileSync(tmp, JSON.stringify(settings), { encoding: 'utf8', flag: 'wx', flush: true });
+    await fsp.writeFile(tmp, JSON.stringify(settings), { encoding: 'utf8', flag: 'wx', flush: true });
     for (let attempt = 0; ; attempt++) {
       try {
-        fs.renameSync(tmp, destination);
+        await fsp.rename(tmp, destination);
         return true;
       } catch (err) {
         if (attempt === renameRetryDelays.length || !renameRetryCodes.has(err.code)) throw err;
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, renameRetryDelays[attempt]);
+        await new Promise(resolve => setTimeout(resolve, renameRetryDelays[attempt]));
       }
     }
   } catch (_) {
-    if (tmp) { try { fs.unlinkSync(tmp); } catch (_) {} }
+    if (tmp) { try { await fsp.unlink(tmp); } catch (_) {} }
     return false;
   }
 }
@@ -127,27 +127,34 @@ function savePersistedSettings(settings) {
 function registerSettingsHandlers() {
   if (typeof ipcMain.on !== 'function') return;
   ipcMain.on('settings:getSync', event => { event.returnValue = loadPersistedSettings(); });
-  ipcMain.on('settings:saveSync', (event, data, seed, changedKeys) => {
-    if (!isSettingsObject(data)) { event.returnValue = false; return; }
-    // Synchronous IPC serializes the read, merge and atomic write in the main process.
-    const current = loadPersistedSettings();
-    if (seed === true && current) {
-      event.returnValue = true;
-      return;
-    }
-    const updates = current && Array.isArray(changedKeys)
-      ? Object.fromEntries(Object.entries(data).filter(([key]) => changedKeys.includes(key)))
-      : data;
-    const settings = { ...current, ...updates };
-    const saved = savePersistedSettings(settings);
-    event.returnValue = saved;
-    if (!saved) return;
-    for (const w of BrowserWindow.getAllWindows()) {
-      if (w.isDestroyed()) continue;
-      const contents = w.webContents;
-      if (contents === event.sender || contents.isDestroyed() || contents.isCrashed()) continue;
-      try { contents.send('settings:updated', settings); } catch (_) {}
-    }
+  let queue = Promise.resolve(), version = 0;
+  ipcMain.handle('settings:patch', (event, patch) => {
+    const write = async () => {
+      const { data, seed, changedKeys, requestId } = patch || {};
+      if (!isSettingsObject(data)) return { ok: false, requestId };
+      let current;
+      try {
+        const raw = JSON.parse(await fsp.readFile(settingsFile(), 'utf8'));
+        if (isSettingsObject(raw)) current = raw;
+      } catch (error) {
+        if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+      }
+      if (seed && current) return { ok: true, version, requestId, settings: current };
+      const updates = current && Array.isArray(changedKeys)
+        ? Object.fromEntries(Object.entries(data).filter(([key]) => changedKeys.includes(key))) : data;
+      const settings = { ...current, ...updates };
+      if (!await savePersistedSettings(settings)) return { ok: false, requestId };
+      const receipt = { ok: true, requestId, settings, version: ++version };
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (w.isDestroyed()) continue;
+        const contents = w.webContents;
+        if (contents === event.sender || contents.isDestroyed() || contents.isCrashed()) continue;
+        try { contents.send('settings:updated', receipt); } catch (_) {}
+      }
+      return receipt;
+    };
+    queue = queue.then(write).catch(() => ({ ok: false, requestId: patch?.requestId }));
+    return queue;
   });
 }
 

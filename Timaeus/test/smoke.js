@@ -271,8 +271,8 @@ async function checkThemePersistence() {
   const night = { theme: 'typora', label: 'Night', preference: 'typora:night', mirroredTheme: 'typora:night' };
   let peer;
   try {
-    const selectedPaper = await run('window.__app.setTheme("paper")');
-    rec('Paper is written to desktop settings immediately', selectedPaper && diskTheme() === paper.preference);
+    const selectedPaper = await run('window.__app.setTheme("paper") && window.__app.flushSettings()');
+    rec('Paper is persisted after settings acknowledgement', selectedPaper && diskTheme() === paper.preference);
     await reload();
     const paperReload = await waitForTheme(win, paper);
     peer = manager.createWindow({ parentWindow: win });
@@ -291,8 +291,8 @@ async function checkThemePersistence() {
       window.__themeDraft = { node, input, text: input.value };
     })()`);
 
-    const selectedDark = await run('window.__app.setTheme("dark")');
-    rec('Dark is written to desktop settings immediately', selectedDark && diskTheme() === dark.preference);
+    const selectedDark = await run('window.__app.setTheme("dark") && window.__app.flushSettings()');
+    rec('Dark is persisted after settings acknowledgement', selectedDark && diskTheme() === dark.preference);
     const darkRemote = await waitForTheme(peer, dark);
     const draftPreserved = await peer.webContents.executeJavaScript(`(() => {
       const a = window.__app, draft = window.__themeDraft;
@@ -313,7 +313,7 @@ async function checkThemePersistence() {
       if (await run('!!window.__app?.typoraThemes?.night')) break;
       await wait(60);
     }
-    const selectedNight = await run('window.__app.setTheme("typora:night")');
+    const selectedNight = await run('window.__app.setTheme("typora:night") && window.__app.flushSettings()');
     const nightOnDisk = diskTheme();
     await reload();
     const nightReload = await waitForTheme(win, night);
@@ -482,7 +482,7 @@ async function runSmoke() {
   rec('demo WYSIWYG renders heading/code/table/task', demo.h1 && demo.code && demo.table && demo.task && demo.mark, demo);
   rec('demo DOM stays small', demo.nodes < 80, { nodes: demo.nodes });
   await wait(350); await shot('01-demo-light');
-  await run('window.__app.setTheme("dark")'); await wait(250); await shot('02-demo-dark');
+  await run('window.__app.setTheme("dark") && window.__app.flushSettings()'); await wait(250); await shot('02-demo-dark');
   await run('window.__app.setTheme("light")');
 
   const png = (pixels, width, height) =>
@@ -606,6 +606,28 @@ async function runSmoke() {
   const saveRace = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),oldSave=PF.save,release;await a.openText("旧"+nl,"save-race.md",null);a.filePath="save-race.md";a.fileMtime=1;a.applyEdit(0,"第一次"+nl);PF.save=function(){return new Promise(function(resolve){release=resolve;});};var pending=a.save();a.applyEdit(0,"第二次"+nl);release({ok:true,path:"save-race.md",mtime:2});var saved=await pending;PF.save=oldSave;var ok=saved&&a.dirty&&a.serialize()==="第二次"+nl;return {ok:ok,dirty:a.dirty,raw:a.serialize()};})()');
   rec('saving does not clear edits made while the write is pending', saveRace.ok, saveRace);
   const ioDir = fs.mkdtempSync(path.join(os.tmpdir(), 'markflow-save-test-')), ioFile = path.join(ioDir, '磁盘 文档.md');
+  const sourceRoundTrip = '[old] and [old][]\n\n[old]: https://example.org/link\n\nA | B\n---|---\n| one | two | hidden |\n';
+  fs.writeFileSync(ioFile, sourceRoundTrip);
+  const editedRoundTrip = await run(`(async () => {
+    const a = window.__app, file = ${JSON.stringify(ioFile)};
+    await a.openDoc(await PF.read(file));
+    a.editor.enter(0);
+    const links = a.dom.content.querySelectorAll('.mf-editing a[data-mf-ref]');
+    for (const link of links) link.textContent = 'new';
+    a.editor.markChanged();
+    if (!a.editor.commit(false)) return {};
+    a.editor.enter(a.blocks.findIndex(b => b.type === 'table'));
+    const cell = a.dom.content.querySelector('.mf-editing td');
+    if (!cell) return {};
+    cell.textContent = 'edited';
+    a.editor.markChanged();
+    if (!a.editor.commit(false) || !await a.save()) return {};
+    await a.openDoc(await PF.read(file));
+    return { raw: a.serialize(), links: a.dom.content.querySelectorAll('a[data-mf-ref]').length };
+  })()`);
+  rec('edited reference labels and hidden table columns survive disk save and reopen',
+    editedRoundTrip.links === 2 && editedRoundTrip.raw === sourceRoundTrip.replace('[old] and [old][]', '[new][old] and [new][old]').replace('one', 'edited'),
+    editedRoundTrip);
   fs.writeFileSync(ioFile, '磁盘原文\n', 'utf8');
   const diskSave = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),doc=await PF.read(' + JSON.stringify(ioFile) + ');await a.openDoc(doc);a.applyEdit(0,"本地保存"+nl);var ok=await a.save();return {ok:ok,clean:!a.dirty};})()');
   rec('real IPC save writes atomically and clears only the saved revision', diskSave.ok && diskSave.clean && fs.readFileSync(ioFile, 'utf8') === '本地保存\n', diskSave);
@@ -3496,6 +3518,8 @@ async function runSmoke() {
 
       a.applyEdit(0, 'Discard on close\n');
       const closing = a.confirmWindowClose();
+      for (let attempt = 0; !a._modalResolve && attempt < 100; attempt++) await turn();
+      if (!a._modalResolve) throw new Error('Close confirmation did not appear');
       advance();
       await turn();
       a.closeDialog('discard');
