@@ -13,7 +13,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { registerHandlers, getRecent, clearRecent, writeProfileJson } = require('./handlers');
-const { createQuitCoordinator, quitInRenderer } = require('./quit-coordinator');
+const { createQuitCoordinator } = require('./quit-coordinator');
 
 const windows = new Set();
 const windowMeta = new WeakMap();
@@ -263,17 +263,7 @@ async function runPendingOpen(w, meta) {
   const argument = JSON.stringify(request.path).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   try {
     // Await the open itself so canceling before doc:read still releases the path.
-    const result = await w.webContents.executeJavaScript(`(async () => {
-      const a = window.__app;
-      if (!a || typeof a.openPath !== 'function') return null;
-      try {
-        if (!await a.openPath(${argument}, { skipFocusOther: true })) return false;
-        return { path: a.filePath, name: a.fileName, dirty: !!(a.dirty || a.editor?.changed) };
-      } catch (err) {
-        a.toast('打开失败：' + (err && err.message || err), 'error');
-        return false;
-      }
-    })()`);
+    const result = await w.webContents.executeJavaScript(`window.MF.desktop.open(${argument})`);
     if (meta.pendingOpen !== request || w.isDestroyed()) return;
     if (result === null) meta.rendererFailed = true;
     // Keep the successful path reserved if the renderer's win:setFile is still in flight.
@@ -321,10 +311,7 @@ async function confirmCloseWindow(w, opts) {
   const sameRenderer = () => rendererAvailable(w, meta) && meta.rendererEpoch === epoch;
   try {
     if (sameRenderer()) {
-      const reported = await w.webContents.executeJavaScript(`(() => {
-        const a = window.__app;
-        return a && typeof a.dirty === 'boolean' ? !!(a.dirty || a.editor?.changed || a.hasPendingSettings?.()) : null;
-      })()`);
+      const reported = await w.webContents.executeJavaScript(`window.MF.desktop.pending()`);
       if (sameRenderer() && typeof reported === 'boolean') {
         dirty = reported;
         rendererAlive = true;
@@ -338,7 +325,7 @@ async function confirmCloseWindow(w, opts) {
   if (rendererAlive) {
     try {
       const outcome = await w.webContents.executeJavaScript(
-        'window.__app && window.__app.confirmWindowClose ? window.__app.confirmWindowClose(' + JSON.stringify({ quitting: !!opts.quitting }) + ') : "fallback"'
+        'window.MF.desktop.confirm(' + JSON.stringify({ quitting: !!opts.quitting }) + ')'
       );
       if (sameRenderer() && (outcome === 'saved' || outcome === 'discard' || outcome === 'cancel')) return outcome;
     } catch (_) {}
@@ -350,12 +337,7 @@ async function confirmCloseWindow(w, opts) {
     if (r.response === 1) return 'discard';
     if (r.response === 0 && rendererAvailable(w, meta)) {
       const saveEpoch = meta.rendererEpoch;
-      const saved = await w.webContents.executeJavaScript(`(async () => {
-        const a = window.__app;
-        if (!a || typeof a.save !== 'function') return false;
-        const ok = await a.save();
-        return ok === true && a === window.__app && a.dirty === false && !a.editor?.changed;
-      })()`);
+      const saved = await w.webContents.executeJavaScript(`window.MF.desktop.save()`);
       if (saved === true && rendererAvailable(w, meta) && meta.rendererEpoch === saveEpoch) return 'saved';
     }
   } catch (_) {}
@@ -372,9 +354,8 @@ function showNativeCloseDialog(w, dirty, quitting, signal) {
   });
 }
 
-const quitRendererSource = quitInRenderer.toString();
 function runQuitOperation(w, operation, id) {
-  return w.webContents.executeJavaScript(`(${quitRendererSource})(${JSON.stringify(operation)}, ${id})`);
+  return w.webContents.executeJavaScript(`window.MF.desktop.quit(${JSON.stringify(operation)}, ${id})`);
 }
 
 async function authorizeQuit(w, id, epoch, signal) {

@@ -289,7 +289,6 @@ function registerHandlers(options) {
   });
   handle('win:count', async () => windowManager ? windowManager.getWindows().length : BrowserWindow.getAllWindows().length);
   handle('app:info', async () => ({ electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, platform: process.platform, version: app.getVersion() }));
-  handle('app:dirty', async (_arg, e) => { const w = senderWin(e); if (!w) return false; try { return await w.webContents.executeJavaScript('!!(window.__app && window.__app.dirty)'); } catch (_) { return false; } });
   handle('typora:raw', async () => {
     const live = path.join(process.env.APPDATA || '', 'Typora', 'themes');
     const base = process.argv.includes('--smoke') || !fs.existsSync(live)

@@ -58,23 +58,7 @@
     }, 300);
   };
 
-  // Saving may legitimately change a path without changing the source.
-  // A write receipt, in contrast, must still belong to the original target.
-  function sameTarget(app, snapshot) {
-    return app._docId === snapshot.docId && app.filePath === snapshot.path;
-  }
-
-  function sourceVersion(app) {
-    return { docId: app._docId, revision: app.doc.revision, changeSeq: app.doc.changeSeq };
-  }
-
-  function isSourceCurrent(app, source) {
-    // Undo can revisit a revision. changeSeq still records intervening edits.
-    // The baseline has no draft, so any pending draft or composition is newer.
-    return app._docId === source.docId && app.doc.revision === source.revision &&
-      app.doc.changeSeq === source.changeSeq &&
-      !(app.editor && (app.editor.composing || app.editor.hasUncommittedChanges()));
-  }
+  var { sameTarget, sourceVersion, isSourceCurrent } = MF.DocumentSession;
 
   function checkOpenSource(app, source) {
     if (isSourceCurrent(app, source)) return true;

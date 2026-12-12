@@ -2435,13 +2435,17 @@ async function runSmoke() {
     win.webContents.sendInputEvent({ type: 'mouseDown', ...dragStart, button: 'left', clickCount: 1 });
     await wait(25);
     win.webContents.sendInputEvent({ type: 'mouseWheel', ...dragStart, deltaY: -41000, deltaX: 0, modifiers: ['leftButtonDown'] });
+    await wait(180); // Let Chromium finish the synthetic wheel gesture before moving the pointer.
     let wheelDrag;
     for (let i = 0; i < 60; i++) {
       await wait(30);
       wheelDrag = await docSelectionState();
       if (wheelDrag.bounds?.end.blockIdx > 120) break;
     }
-    await scrollToParagraph(300);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await scrollToParagraph(300);
+      if (await run(`Array.from(document.querySelectorAll('#write .mf-p')).some(p => p.textContent.startsWith(${JSON.stringify(label(300))}))`)) break;
+    }
     const dragTail = await paragraphPoint(label(300), 'end');
     win.webContents.sendInputEvent({ type: 'mouseMove', ...dragTail, modifiers: ['leftButtonDown'] });
     await wait(30);

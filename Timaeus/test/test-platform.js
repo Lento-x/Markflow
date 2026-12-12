@@ -73,6 +73,7 @@ function appFor(context) {
   function App() {}
   App._internal = { FENCE: '```' };
   context.MF = { App };
+  vm.runInContext(source('document-session.js'), context);
   vm.runInContext(documentModule, context);
   const app = Object.assign(new App(), {
     _docId: 0,

@@ -34,6 +34,7 @@ class MockWindow extends EventEmitter {
     this.backgroundColor = backgroundColor;
     this.bounds = { width, height, x: 0, y: 0 };
     this.page = {};
+    require('./desktop-page')({ window: this.page });
     this.sent = [];
     this.webContents = Object.assign(new EventEmitter(), {
       window: this, mainFrame: {},

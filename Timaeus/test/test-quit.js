@@ -22,7 +22,7 @@ function page(renderer) {
     addEventListener: (type, listener) => events.set(type, listener),
     removeEventListener: type => events.delete(type)
   };
-  return { document, window, events, clearTimeout() {} };
+  return require('./desktop-page')({ document, window, events, clearTimeout() {} });
 }
 
 async function boot(t) {

@@ -670,6 +670,7 @@
   MF.App = App;
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
     require('./document-model.js');
+    require('./document-session.js');
     require('./app-document.js');
     require('./app-recovery.js');
     require('./app-chrome.js');
