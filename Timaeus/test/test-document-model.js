@@ -851,3 +851,55 @@ test('statistics reject stale versions, including a syntax change without revisi
   assert.equal(doc.publishCounts(0, doc.partitionEpoch, 100, 10), false);
   assert.equal(doc.charCount, 3);
 });
+
+test('dense structural edits preserve callback coordinates, identity and a single history range', () => {
+  const source = 'item\nnext\n\n'.repeat(40) + 'keep\n\n' + 'item\nnext\n\n'.repeat(40) + 'tail';
+  const doc = load(source);
+  const keep = doc.getBlock(80);
+  const calls = [];
+  const receipt = transact(doc, () => doc.applyBatchReplace((text, block, idx) => {
+    calls.push(idx);
+    return text.startsWith('item') ? { text: text.replace('item', '# head'), count: 1 } : null;
+  }));
+  assert.equal(receipt.totalReplaced, 80);
+  assert.deepEqual(calls.slice(0, 3), [0, 3, 6]);
+  assert.equal(doc.getBlockById(keep.id), keep);
+  assert.equal(doc.undoStack[0].batch.length, 1);
+  const expected = source.replaceAll('item', '# head');
+  assert.equal(doc.serialize(), expected);
+  assert.deepEqual(partition(doc), partition(load(expected)));
+  checkIndexes(doc);
+  transact(doc, () => doc.undo());
+  assert.equal(doc.serialize(), source);
+  transact(doc, () => doc.redo());
+  assert.equal(doc.serialize(), expected);
+  doc.setSyntax({ tables: false });
+  transact(doc, () => doc.undo());
+  assert.equal(doc.serialize(), source);
+});
+
+test('dense changes across fences, references and blank lines agree with a fresh parse', () => {
+  const source = 'item\nnext\n\n'.repeat(33) + 'open\n\ninside\n\nclose\n\n[ref]: https://example.org/old\n\n\n\nend';
+  const doc = load(source);
+  const replace = raw => ({ text: raw.replace('item', '# head').replace('open', '~~~js')
+    .replace('close', '~~~').replace('old', 'new'), count: 1 });
+  const error = new Error('reject dense publication');
+  assertEditFailure(doc, error, () => doc.applyBatchReplace(replace, { beforeCommit() { throw error; } }));
+  transact(doc, () => doc.applyBatchReplace(replace));
+  const expected = replace(source.replaceAll('item', '# head')).text;
+  assert.equal(doc.serialize(), expected);
+  assert.equal(doc.refs.ref.url, 'https://example.org/new');
+  assert.deepEqual(partition(doc), partition(load(expected)));
+  transact(doc, () => doc.undo());
+  assert.equal(doc.serialize(), source);
+  transact(doc, () => doc.redo());
+  assert.equal(doc.serialize(), expected);
+});
+
+test('a newer edit invalidates a prepared batch before publication', () => {
+  const doc = load('item\nnext\n\n'.repeat(40));
+  assert.equal(doc.applyBatchReplace(raw => ({ text: raw.replace('item', '# head'), count: 1 }),
+    { beforeCommit() { doc.applyEdit(0, 'newer\n'); } }), null);
+  assert.ok(doc.serialize().startsWith('newer\n'));
+  assert.equal(doc.undoStack.length, 1);
+});

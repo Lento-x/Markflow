@@ -284,6 +284,9 @@
         do { id = MF.nextBlockId(); } while (seen.has(id) || this.idIndex.has(id));
         b.id = id;
       }
+      if (finish === undefined && existing >= 0 && this.blocks[existing] === insertedBlocks[u] && id === insertedBlocks[u].id) {
+        nb[u] = insertedBlocks[u];
+      }
       seen.add(id);
       touchesRefs = touchesRefs || isRefDef(b);
       anyHeading = anyHeading || b.type === 'heading';
@@ -389,7 +392,7 @@
     return first.type === 'hr' && /^ {0,3}---[ \t]*\r?\n?$/.test(MF.blockText(li, first));
   }
 
-  DocumentModel.prototype._plainReplacement = function (idx, count, raw) {
+  DocumentModel.prototype._plainReplacement = function (idx, count, raw, base) {
     var blocks = this.blocks, n = blocks.length, end = idx + count;
     var old = blocks[idx];
     // A plain paragraph between separators cannot change either boundary.
@@ -397,7 +400,7 @@
         (!idx || blocks[idx - 1].type === 'blank') && (end === n || (blocks[end].type === 'blank' && raw.endsWith('\n'))) &&
         raw.endsWith('\n') === MF.blockText(this.li, old).endsWith('\n') &&
         !(unmatchedFrontmatter(this.li, blocks[0]) && /^ {0,3}(?:---|\.\.\.)[ \t]*\r?$/m.test(raw))) {
-      var local = MF.relex(raw, this.sourceLines.prefix(idx), end === n, this.syntax);
+      var local = MF.relex(raw, base == null ? this.sourceLines.prefix(idx) : base, end === n, this.syntax);
       if (local.length === 1 && local[0].type === 'paragraph') return local;
     }
     return null;
@@ -444,21 +447,15 @@
       blocks: parsed.slice(skip, parsed.length - suffix) };
   };
 
-  DocumentModel.prototype._replaceRange = function (idx, count, newRaw, batch, beforeCommit, finish) {
+  DocumentModel.prototype._replaceRange = function (idx, count, newRaw, beforeCommit, finish) {
     if (!validRange(this.blocks, idx, count)) return null;
     var plan, plain = this._plainReplacement(idx, count, newRaw);
     if (plain) {
       plan = { idx: idx, count: count, blocks: plain };
-    } else if (batch) {
-      // Visit original matches before reparsing any shared boundaries.
-      var base = this.sourceLines.prefix(idx);
-      var local = newRaw ? MF.relex(newRaw, base, false, this.syntax) : [createEmptyParagraph(base)];
-      plan = { idx: idx, count: count, blocks: local };
     } else {
       plan = this._parseReplacement(idx, count, newRaw);
     }
     var receipt = this._replaceBlocks(plan.idx, plan.count, plan.blocks, false, beforeCommit, finish);
-    if (batch && !plain && receipt) receipt.inserted.change.needsContext = true;
     return receipt;
   };
 
@@ -498,7 +495,7 @@
     if (!validRange(this.blocks, idx, 1) || typeof newRaw !== 'string') return null;
     var old = this.blocks[idx];
     if (!old.empty && MF.blockRaw(this.li, old) === newRaw) return null;
-    return this._replaceRange(idx, 1, newRaw, false, opts && opts.beforeCommit, receipt =>
+    return this._replaceRange(idx, 1, newRaw, opts && opts.beforeCommit, receipt =>
       this._finishEdit(receipt, !opts || opts.record !== false, Math.min(idx, this.blocks.length - 1)));
   };
 
@@ -558,13 +555,13 @@
     if (start > 0) start--; // Anchor onto the preceding real block.
     var anchor = this.blocks[start];
     var keepRaw = anchor.empty ? '' : MF.blockRaw(this.li, anchor);
-    return this._replaceRange(start, idx - start + 1, keepRaw, false, opts && opts.beforeCommit, receipt =>
+    return this._replaceRange(start, idx - start + 1, keepRaw, opts && opts.beforeCommit, receipt =>
       this._finishEdit(receipt, true, start));
   };
 
   DocumentModel.prototype.mergeBlocks = function (firstIdx, lastIdx, raw, opts) {
     if (!Number.isInteger(lastIdx) || typeof raw !== 'string') return null;
-    return this._replaceRange(firstIdx, lastIdx - firstIdx + 1, raw, false, opts && opts.beforeCommit, receipt =>
+    return this._replaceRange(firstIdx, lastIdx - firstIdx + 1, raw, opts && opts.beforeCommit, receipt =>
       this._finishEdit(receipt, true));
   };
 
@@ -615,36 +612,58 @@
    * replacement. It must not mutate the document. All replacements undo together.
    */
   DocumentModel.prototype.applyBatchReplace = function (replaceBlock, opts) {
-    var staged = this, batch, total = 0, range;
-    for (var i = 0; i < staged.blocks.length; i++) {
-      var b = staged.blocks[i];
+    var revision = this.revision, epoch = this.partitionEpoch, seq = this.changeSeq;
+    var plans = [], total = 0, shift = 0, lineShift = 0, structural = 0;
+    // Callers see the index after prior local replacements. Shared boundaries
+    // are deliberately resolved only after the final callback.
+    for (var i = 0; i < this.blocks.length; i++) {
+      var b = this.blocks[i];
       if (!b || b.type === 'blank' || b.empty) continue;
       var raw = MF.blockText(this.li, b);
-      var res = replaceBlock(raw, b, i);
+      var res = replaceBlock(raw, b, i + shift);
       if (!res || !res.count || typeof res.text !== 'string' || res.text === raw) continue;
-      if (staged === this) {
-        // Splices replace block objects and reference definitions rather than
-        // mutating their entries. The line index has mutable typed arrays.
-        var lines = this.sourceLines;
-        staged = Object.assign(Object.create(DocumentModel.prototype), {
-          li: this.li, _emptyStates: this._emptyStates, syntax: this.syntax,
-          blocks: this.blocks.slice(), idIndex: new Map(this.idIndex),
-          sourceLines: lines.clone(),
-          refs: this.refs && Object.assign(Object.create(null), this.refs),
-          countsReady: this.countsReady, charCount: this.charCount, wordCount: this.wordCount,
-          revision: this.revision, changeSeq: this.changeSeq
-        });
-        batch = [];
-      }
-      var receipt = staged._replaceRange(i, 1, res.text, true);
-      if (!receipt) continue;
-      batch.push(receipt.inserted.change);
+      var base = this.sourceLines.prefix(i) + lineShift;
+      var plain = this._plainReplacement(i, 1, res.text, base);
+      var local = plain || (res.text ? MF.relex(res.text, base, false, this.syntax) : [createEmptyParagraph(base)]);
+      local[0].id = b.id;
+      plans.push({ idx: i, blocks: local, needsContext: !plain });
+      if (!plain) structural++;
       total += res.count;
-      i += receipt.delta;
-      if (range) extendReceipt(range, receipt);
-      else range = receipt;
+      shift += local.length - 1;
+      lineShift -= this.sourceLines.get(i);
+      for (var part of local) lineShift += newlineCount(this.li, part);
     }
-    if (!range) return null;
+    if (!plans.length || this.revision !== revision || this.partitionEpoch !== epoch || this.changeSeq !== seq) return null;
+    var staged = Object.assign(Object.create(DocumentModel.prototype), {
+      li: this.li, _emptyStates: this._emptyStates, syntax: this.syntax,
+      blocks: this.blocks.slice(), idIndex: new Map(this.idIndex),
+      sourceLines: this.sourceLines.clone(), refs: this.refs,
+      countsReady: this.countsReady, charCount: this.charCount, wordCount: this.wordCount,
+      revision: revision, changeSeq: seq
+    });
+    var range, batch = [];
+    var first = plans[0].idx, span = plans[plans.length - 1].idx - first + 1;
+    // Bound extra history for distant matches. Dense structural edits share
+    // one splice and one inverse, avoiding repeated suffix and Fenwick rebuilds.
+    if (structural >= 32 && span <= plans.length * 16) {
+      var combined = [], cursor = first;
+      for (var plan of plans) {
+        while (cursor < plan.idx) combined.push(this.blocks[cursor++]);
+        for (var block of plan.blocks) combined.push(block);
+        cursor++;
+      }
+      range = staged._replaceBlocks(first, span, combined);
+      range.inserted.change.needsContext = true;
+      batch.push(range.inserted.change);
+    } else {
+      for (var step of plans) {
+        var receipt = staged._replaceBlocks(step.idx + (range ? range.delta : 0), 1, step.blocks);
+        receipt.inserted.change.needsContext = step.needsContext;
+        batch.push(receipt.inserted.change);
+        if (range) extendReceipt(range, receipt);
+        else range = receipt;
+      }
+    }
 
     var normalized = this._finishRangeBatch.call(staged, batch);
     if (normalized) {
@@ -677,6 +696,7 @@
     staged.redoStack = previous.redoStack.slice();
     var fields = Object.keys(previous);
     if (opts && typeof opts.beforeCommit === 'function') opts.beforeCommit();
+    if (this.revision !== revision || this.partitionEpoch !== epoch || this.changeSeq !== seq) return null;
     try {
       for (var field of fields) this[field] = staged[field];
       this._record(op, range);
