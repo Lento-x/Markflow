@@ -691,13 +691,32 @@ function send(action) {
 }
 
 function buildMenu() {
+  try {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate()));
+  } catch (error) {
+    console.log('MENU_FALLBACK ' + error.message);
+    try {
+      Menu.setApplicationMenu(Menu.buildFromTemplate([{
+        label: '文件(&F)', submenu: [
+          { label: '打开…', click: () => send('open') },
+          { label: '保存', click: () => send('save') },
+          { label: '退出', click: () => { app.quit(); } }
+        ]
+      }]));
+    } catch (fallbackError) {
+      console.log('MENU_FALLBACK_FAILED ' + fallbackError.message);
+    }
+  }
+}
+
+function buildMenuTemplate() {
   const recent = getRecent();
   const recentSub = recent.length
     ? recent.map(r => ({ label: r.name, click: () => { openFileInWindow(r.path, { preferredWindow: getFocusedWindow() }); } }))
         .concat([{ type: 'separator' }, { label: '清空最近', click: () => { try { fs.unlinkSync(path.join(app.getPath('userData'), 'recent.json')); } catch (_) {} buildMenu(); } }])
     : [{ label: '无最近文件', enabled: false }];
 
-  const template = [
+  return [
     ...(isMac ? [{ role: 'appMenu' }] : []),
     {
       label: '文件(&F)', submenu: [
@@ -827,6 +846,4 @@ function buildMenu() {
       ]
     }
   ];
-  try { Menu.setApplicationMenu(Menu.buildFromTemplate(template)); }
-  catch (e) { console.log('MENU_FALLBACK ' + e.message); Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: '文件(&F)', submenu: [{ label: '打开…', click: () => send('open') }, { label: '保存', click: () => send('save') }, { label: '退出', click: () => { app.quit(); } }] }])); }
 }

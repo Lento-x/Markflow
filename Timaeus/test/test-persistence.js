@@ -78,7 +78,7 @@ class MockWindow extends EventEmitter {
   }
 }
 
-function bootMain(userData) {
+function bootMain(userData, menu) {
   app.getPath = () => userData;
   const electron = {
     app, dialog, BrowserWindow: MockWindow,
@@ -86,7 +86,7 @@ function bootMain(userData) {
       handle: (name, handler) => ipc.set(name, handler),
       on: (name, handler) => ipc.set(name, handler)
     },
-    Menu: { setApplicationMenu() {}, buildFromTemplate: items => items },
+    Menu: menu,
     screen: { getDisplayMatching: () => null }
   };
   const load = Module._load;
@@ -129,15 +129,85 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
   const profile = path.join(dir, 'profile');
   const stateFile = path.join(profile, 'window-state.json');
   const settingsFile = path.join(profile, 'settings.json');
+  const recentFile = path.join(profile, 'recent.json');
+  const first = { path: path.join(dir, 'first.md'), name: '原有名称', at: 100 };
+  const second = { path: path.join(dir, 'offline.md'), name: 'offline.md' };
+  const third = { path: path.join(dir, 'third.md'), name: 'third.md' };
+  const extra = Array.from({ length: 10 }, (_, i) => ({ path: path.join(dir, `${i}.md`), name: `${i}.md` }));
+  const expectedRecent = [first, second, third, ...extra.slice(0, 9)];
+  const mixedRecent = JSON.stringify([
+    null, {}, 'text', { path: 7 }, { path: ' ' }, { path: 'invalid\0path.md' }, first,
+    { path: alias(first.path), name: 'duplicate' }, { path: second.path }, { ...third, name: 42 }, ...extra
+  ]);
   await fsp.mkdir(profile);
   await fsp.writeFile(stateFile, JSON.stringify({ width: 1250, height: 850, themeBg: '#363B40' }));
-  bootMain(profile);
+  await fsp.writeFile(first.path, 'original');
+  await fsp.writeFile(recentFile, mixedRecent);
+  const menuAttempts = [];
+  let applicationMenu;
+  bootMain(profile, {
+    buildFromTemplate(items) {
+      menuAttempts.push(items);
+      if (menuAttempts.length === 1) throw new Error('simulated native menu failure');
+      return items;
+    },
+    setApplicationMenu(items) { applicationMenu = items; }
+  });
   await tick();
   const manager = global.__markflowWindows;
   const blank = manager.getWindows()[0];
   t.after(async () => {
     for (const w of manager.getWindows()) w.destroy();
     await fsp.rm(dir, { recursive: true, force: true });
+  });
+
+  const recentLabels = menu => menu.find(item => item.label === '文件(&F)').submenu
+    .find(item => item.label === '最近打开').submenu.slice(0, -2).map(item => item.label);
+
+  await t.test('mixed recent data preserves healthy entries and a failed menu cannot block the first window', async () => {
+    assert.ok(blank);
+    assert.deepEqual(recentLabels(menuAttempts[0]), expectedRecent.map(entry => entry.name));
+    assert.deepEqual(applicationMenu[0].submenu.map(item => item.label), ['打开…', '保存', '退出']);
+    assert.deepEqual(await invoke('recent:get'), expectedRecent);
+    assert.equal(await fsp.readFile(recentFile, 'utf8'), mixedRecent);
+
+    for (const invalid of ['[', 'null', '{}', '[null]']) {
+      await fsp.writeFile(recentFile, invalid);
+      assert.deepEqual(await invoke('recent:get'), []);
+      assert.equal(await fsp.readFile(recentFile, 'utf8'), invalid);
+    }
+    await fsp.writeFile(recentFile, mixedRecent);
+  });
+
+  await t.test('a recent list update preserves usable records and a profile write failure leaves the document save successful', async t => {
+    const mkdir = fs.mkdirSync;
+    const denied = t.mock.method(fs, 'mkdirSync', (name, ...options) => {
+      if (name === profile) throw Object.assign(new Error('read-only profile'), { code: 'EACCES' });
+      return mkdir(name, ...options);
+    });
+    const file = path.join(dir, 'new.md');
+    assert.equal((await save(file, 'saved')).ok, true);
+    assert.equal(await fsp.readFile(file, 'utf8'), 'saved');
+    assert.equal(await fsp.readFile(recentFile, 'utf8'), mixedRecent);
+    assert.deepEqual(recentLabels(applicationMenu), expectedRecent.map(entry => entry.name));
+
+    denied.mock.restore();
+    const readFile = fs.readFileSync;
+    const unreadable = t.mock.method(fs, 'readFileSync', (name, ...options) => {
+      if (name === recentFile) throw Object.assign(new Error('unreadable recent list'), { code: 'EACCES' });
+      return readFile(name, ...options);
+    });
+    assert.deepEqual(await invoke('recent:get'), []);
+    assert.equal((await invoke('doc:read', file)).text, 'saved');
+    assert.equal(await fsp.readFile(recentFile, 'utf8'), mixedRecent);
+
+    unreadable.mock.restore();
+    assert.equal((await invoke('doc:read', file)).text, 'saved');
+    const recent = await invoke('recent:get');
+    assert.equal(recent[0].path, file);
+    assert.deepEqual(recent.slice(1), expectedRecent.slice(0, 11));
+    assert.deepEqual(JSON.parse(await fsp.readFile(recentFile, 'utf8')), recent);
+    assert.deepEqual(recentLabels(applicationMenu), recent.map(entry => entry.name));
   });
 
   await t.test('saved native background survives resize and close before the renderer reports', async t => {

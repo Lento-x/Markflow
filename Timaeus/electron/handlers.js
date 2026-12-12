@@ -118,26 +118,54 @@ async function writeDestination(filePath, data, expectedMtime) {
   }
 }
 
-function normalizeRecentKey(p) {
-  if (!p || typeof p !== 'string') return '';
-  let resolved = p;
-  try { resolved = path.resolve(p); } catch (_) {}
+const RECENT_LIMIT = 12;
+
+function recentPathKey(filePath) {
+  const resolved = path.resolve(filePath);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
+
+function parseRecent(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const recent = [];
+  for (const entry of value) {
+    const filePath = entry?.path;
+    if (typeof filePath !== 'string' || !filePath.trim() || filePath.includes('\0')) continue;
+    const basename = path.basename(filePath);
+    if (!basename || basename === '.' || basename === '..') continue;
+    const key = recentPathKey(filePath);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const name = typeof entry.name === 'string' && entry.name.trim() && !entry.name.includes('\0')
+      ? entry.name : basename;
+    recent.push({ ...entry, name });
+    if (recent.length === RECENT_LIMIT) break;
+  }
+  return recent;
+}
+
 function recentFile() { return path.join(app.getPath('userData'), 'recent.json'); }
+function readRecent() {
+  try {
+    return parseRecent(JSON.parse(fs.readFileSync(recentFile(), 'utf8')));
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return [];
+    throw error;
+  }
+}
 function getRecent() {
-  try { const a = JSON.parse(fs.readFileSync(recentFile(), 'utf8')); return Array.isArray(a) ? a : []; }
+  try { return readRecent(); }
   catch (_) { return []; }
 }
 function addRecent(p) {
-  if (!p || !trackRecent) return getRecent();
-  const key = normalizeRecentKey(p);
-  let a = getRecent().filter(x => x && x.path && normalizeRecentKey(x.path) !== key);
-  a.unshift({ path: path.resolve(p), name: path.basename(p), at: Date.now() });
-  a = a.slice(0, 12);
-  try { fs.mkdirSync(path.dirname(recentFile()), { recursive: true }); fs.writeFileSync(recentFile(), JSON.stringify(a)); } catch (_) {}
+  if (typeof p !== 'string' || !p || !trackRecent) return;
+  let current;
+  // An unreadable list may still contain usable records.
+  try { current = readRecent(); } catch (_) { return; }
+  const recent = parseRecent([{ path: path.resolve(p), name: path.basename(p), at: Date.now() }, ...current]);
+  try { fs.mkdirSync(path.dirname(recentFile()), { recursive: true }); fs.writeFileSync(recentFile(), JSON.stringify(recent)); } catch (_) {}
   if (onRecentChange) { try { onRecentChange(); } catch (_) {} }
-  return a;
 }
 
 function settingsFile() { return path.join(app.getPath('userData'), 'settings.json'); }
@@ -324,23 +352,7 @@ function registerHandlers(options) {
   handle('doc:print', async (a, e) => printHtml(a.html, a.title, false, null, senderWin(e)));
   handle('doc:pdf', async (a, e) => printHtml(a.html, a.title, true, a.defaultName, senderWin(e)));
   handle('doc:stat', async (p) => { try { const st = await fsp.stat(p); return { exists: true, size: st.size, mtime: st.mtimeMs }; } catch (_) { return { exists: false }; } });
-  handle('recent:get', async () => {
-    const list = getRecent();
-    const seen = new Set();
-    const existing = [];
-    for (const x of list) {
-      if (!x || !x.path || !fs.existsSync(x.path)) continue;
-      const key = normalizeRecentKey(x.path);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      existing.push(x);
-    }
-    if (existing.length !== list.length && trackRecent) {
-      try { fs.writeFileSync(recentFile(), JSON.stringify(existing)); } catch (_) {}
-      if (onRecentChange) { try { onRecentChange(); } catch (_) {} }
-    }
-    return existing;
-  });
+  handle('recent:get', getRecent);
   handle('recent:clear', async () => { try { fs.unlinkSync(recentFile()); } catch (_) {} if (onRecentChange) onRecentChange(); return []; });
   handle('win:title', async (t, e) => { const w = senderWin(e); if (w) w.setTitle(t); return true; });
   handle('win:setFile', async (info, e) => {
