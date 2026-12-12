@@ -999,7 +999,10 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     '[**details**][ Read \t ME ] ![][SNAP] ![sNaP][] ![snap] [Read ME][] [Read ME]');
   const serializeInline = node => MF.viewToMarkdown({ childNodes: [node] }, { hadNewline: false });
   eq('serializer preserves original markup in a collapsed label',
-    serializeInline(makeRefNode('A', 'text', '__text__', 'collapsed')), '[__text__][]');
+    serializeInline(makeRefNode('A', 'text', '__text__', 'collapsed', { 'data-mf-ref-original': 'text' })), '[__text__][]');
+  for (const style of ['shortcut', 'collapsed']) {
+    eq('edited reference keeps target ' + style, serializeInline(makeRefNode('A', 'new', 'old', style)), '[new][old]');
+  }
   eq('serializer re-escapes brackets in full reference text',
     serializeInline(makeRefNode('A', 'a]b', 'snap', 'full')), '[a\\]b][snap]');
   eq('serializer re-escapes brackets in full reference alt',

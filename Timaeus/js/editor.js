@@ -1768,6 +1768,7 @@
       this.prepareFootnoteRefs(view);
       this.prepareQuoteMarkers(view);
       if (view.querySelector('table')) this.prepareTableTools(view);
+      MF.snapshotReferences(view, this.ui.getRenderOpts());
       MF.snapshotFootnotes(view, this.ui.getRenderOpts());
       if (opts.focus !== false) {
         try { view.focus({ preventScroll: true }); } catch (e) { view.focus(); }
@@ -2422,6 +2423,7 @@
     if (anchor.hasAttribute('data-mf-ref') && url === this.linkUrl(anchor)) return;
     anchor.removeAttribute('data-mf-ref');
     anchor.removeAttribute('data-mf-ref-style');
+    anchor.removeAttribute('data-mf-ref-original');
     anchor.href = url;
     anchor.setAttribute('data-mf-url', url);
     var id = anchor.getAttribute('data-mf-inline-id');

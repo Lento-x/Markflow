@@ -45,6 +45,8 @@
     var label = el.getAttribute('data-mf-ref');
     if (label === null) return null;
     var style = el.getAttribute('data-mf-ref-style');
+    var original = el.getAttribute('data-mf-ref-original');
+    if (text !== (original === null ? label : original)) return prefix + '[' + text + '][' + label + ']';
     if (style === 'shortcut') return prefix + '[' + label + ']';
     if (style === 'collapsed') return prefix + '[' + label + '][]';
     return prefix + '[' + text + '][' + label + ']';
@@ -521,6 +523,14 @@
     return raw;
   }
 
+  MF.snapshotReferences = function (view, ctx) {
+    var opts = Object.assign({}, ctx, { referenceText: true });
+    view.querySelectorAll('a[data-mf-ref]').forEach(function (el) {
+      if (!el.hasAttribute('data-mf-ref-original')) {
+        el.setAttribute('data-mf-ref-original', inlineChildren(el, opts));
+      }
+    });
+  };
   MF.snapshotFootnotes = snapshotFootnotes;
   MF.viewToMarkdown = viewToMarkdown;
   MF.escapeMarkdownText = escapeText;
