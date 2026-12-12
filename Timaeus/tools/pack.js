@@ -21,8 +21,9 @@ const REQUIRED_FILES = [
   'resources/app/package.json', 'resources/app/index.html',
   // Electron startup and assets loaded by application code.
   'resources/app/electron/main.js', 'resources/app/electron/preload.js',
-  'resources/app/electron/handlers.js', 'resources/app/assets/icon.ico',
-  'resources/app/assets/icon.png',
+  'resources/app/electron/handlers.js', 'resources/app/electron/document-store.js',
+  'resources/app/electron/text-codec.js', 'resources/app/electron/quit-coordinator.js',
+  'resources/app/assets/icon.ico', 'resources/app/assets/icon.png',
   ...['github.css', 'newsprint.css', 'night.css', 'pixyll.css', 'whitey.css',
     'codeblock.dark.css', 'mermaid.dark.css', 'sourcemode.dark.css']
     .map(file => `resources/app/assets/typora-themes/${file}`),
