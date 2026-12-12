@@ -1093,21 +1093,21 @@
       }
     }
 
-    var blocks = content.querySelectorAll('.mf-block:not(.mf-block-blank)');
-    if (!blocks.length) return null;
+    var nodes = content.querySelectorAll('.mf-block:not(.mf-block-blank)');
+    if (!nodes.length) return null;
     var targetBlock = null, position = 'inside', bestDist = Infinity;
-    for (var i = 0; i < blocks.length; i++) {
-      var br = this.doc.getBlock(i).getBoundingClientRect();
+    for (var i = 0; i < nodes.length; i++) {
+      var br = nodes[i].getBoundingClientRect();
       if (br.height <= 0) continue;
       if (cy >= br.top && cy <= br.bottom) {
-        targetBlock = this.doc.getBlock(i);
+        targetBlock = nodes[i];
         position = 'inside';
         break;
       }
       var d = cy < br.top ? (br.top - cy) : (cy - br.bottom);
       if (d < bestDist) {
         bestDist = d;
-        targetBlock = this.doc.getBlock(i);
+        targetBlock = nodes[i];
         position = cy < br.top ? 'above' : 'below';
       }
     }
