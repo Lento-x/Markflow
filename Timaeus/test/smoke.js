@@ -619,12 +619,17 @@ async function runSmoke() {
     a.editor.enter(a.blocks.findIndex(b => b.type === 'table'));
     const cell = a.dom.content.querySelector('.mf-editing td');
     if (!cell) return {};
+    const range = document.createRange();
+    range.selectNode(cell.closest('table'));
+    const clipboard = a.editor.extractCleanSelection(range, true);
+    const clean = clipboard.html.includes('one') && !/data-mf-row|data-mf-delimiter|hidden/.test(clipboard.html);
     cell.textContent = 'edited';
     a.editor.markChanged();
     if (!a.editor.commit(false) || !await a.save()) return {};
     await a.openDoc(await PF.read(file));
-    return { raw: a.serialize(), links: a.dom.content.querySelectorAll('a[data-mf-ref]').length };
+    return { raw: a.serialize(), clean, links: a.dom.content.querySelectorAll('a[data-mf-ref]').length };
   })()`);
+  rec('table clipboard excludes private source snapshots and hidden cells', editedRoundTrip.clean, editedRoundTrip);
   rec('edited reference labels and hidden table columns survive disk save and reopen',
     editedRoundTrip.links === 2 && editedRoundTrip.raw === sourceRoundTrip.replace('[old] and [old][]', '[new][old] and [new][old]').replace('one', 'edited'),
     editedRoundTrip);
