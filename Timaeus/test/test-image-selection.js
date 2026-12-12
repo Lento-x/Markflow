@@ -28,6 +28,8 @@ function fixture(t, mode = 'live', text = original) {
     doc: {
       getDocId: () => host.id,
       getLi: () => doc.li,
+      getRevision: () => doc.revision,
+      getChangeSeq: () => doc.changeSeq,
       getBlocks: () => doc.blocks,
       getBlock: i => doc.getBlock(i),
       getBlockText: block => MF.blockText(doc.li, block),

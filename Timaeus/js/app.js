@@ -138,6 +138,8 @@
     this.editor = new MF.Editor({
       doc: {
         getDocId: function () { return self._docId; },
+        getRevision: function () { return self.doc.revision; },
+        getChangeSeq: function () { return self.doc.changeSeq; },
         getLi: function () { return self.doc.li; },
         getBlocks: function () { return self.doc.blocks; },
         blockCount: function () { return self.doc.blockCount(); },

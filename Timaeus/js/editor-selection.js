@@ -692,10 +692,10 @@
     var session = editor._editSession;
     var mode = bounds && editor.ui.getMode();
     var selection = bounds && editor._docSel;
-    // The editor adapter exposes the line index and blocks. Model edits replace
-    // block objects, and loading or changing syntax can replace the line index.
+    // Syntax changes replace the line index without changing the revision.
     var lineIndex = bounds && editor.doc.getLi();
-    var blocks = bounds && editor.doc.getBlocks().slice();
+    var revision = bounds && editor.doc.getRevision();
+    var changeSeq = bounds && editor.doc.getChangeSeq();
 
     function samePoint(a, b) {
       return a.blockId === b.blockId && a.blockIdx === b.blockIdx && a.charOffset === b.charOffset;
@@ -710,9 +710,7 @@
         var current = editor.activeDocSelectionBounds();
         if (!current || current.reversed !== bounds.reversed ||
             !samePoint(current.start, bounds.start) || !samePoint(current.end, bounds.end)) return false;
-        var liveBlocks = editor.doc.getBlocks();
-        return liveBlocks.length === blocks.length &&
-          blocks.every(function (b, i) { return b === liveBlocks[i]; });
+        return editor.doc.getRevision() === revision && editor.doc.getChangeSeq() === changeSeq;
       }
       var activeBlock = editor.doc.getBlock(editor.editing);
       return editor.rich === rich && activeBlock && activeBlock.id === block.id;

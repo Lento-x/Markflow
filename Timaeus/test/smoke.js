@@ -3275,7 +3275,8 @@ async function runSmoke() {
       const copyState = state();
       copies[0].resolve({ path: 'C:/stale/copy.md', name: 'copy.md', mtime: 22 });
       results.staleSaveAs = !await staleCopy && state() === copyState &&
-        copies[0].args.join('|') === 'same.md|Copy snapshot\n|C:/save-test/same.md';
+        copies[0].args.slice(0, 3).join('|') === 'same.md|Copy snapshot\n|C:/save-test/same.md' &&
+        copies[0].args[3].sourcePath === 'C:/save-test/same.md';
 
       const staleSilent = a.save({ silent: true });
       await install('conflict.md', 40);
@@ -3307,7 +3308,8 @@ async function runSmoke() {
       const overwriteState = state();
       forced.resolve({ path: 'C:/stale/forced.md', name: 'forced.md', mtime: 61 });
       results.staleOverwrite = !await staleOverwrite && state() === overwriteState &&
-        forced.args.join('|') === 'C:/save-test/overwrite.md|Overwrite snapshot\n|60|true';
+        forced.args.slice(0, 4).join('|') === 'C:/save-test/overwrite.md|Overwrite snapshot\n|60|true' &&
+        forced.args[4].sourcePath === 'C:/save-test/overwrite.md';
       return results;
     } finally {
       Object.assign(pf, originals);
@@ -3376,6 +3378,21 @@ async function runSmoke() {
       images[2].resolve({ src: 'doc.assets/current.png' });
       results.currentPaste = await current && images[2].args.join('|') === 'C:/new/doc.md|AAAA|png' &&
         a.serialize().includes('![图片](doc.assets/current.png)');
+      await install('selection');
+      a.dom.content.focus();
+      editor.selectDocument();
+      const before = a.doc.serialize();
+      const pasteSelection = () => editor.pasteImageFile(new File(['fixture'], 'image.png', { type: 'image/png' }),
+        editor.activeDocSelectionBounds());
+      const failed = pasteSelection();
+      await finishRead();
+      images[3].resolve({ error: 'fixture' });
+      results.failedImage = !await failed && a.doc.serialize() === before && editor.hasDocSelection() && !a.dirty;
+      const accepted = pasteSelection();
+      await finishRead();
+      images[4].resolve({ src: '.assets/selection.png' });
+      results.imageUndo = await accepted && a.serialize().trim() === '![图片](.assets/selection.png)' &&
+        a.undo() && a.doc.serialize() === before && !a.dirty;
       return results;
     } finally {
       pf.listFolder = originalList;
@@ -3384,6 +3401,8 @@ async function runSmoke() {
     }
   })()`);
   rec('folder list ignores earlier requests and previous documents', asyncDocumentWork.latestFolder, asyncDocumentWork);
+  rec('cross-block image paste preserves a failed selection and undoes in one step',
+    asyncDocumentWork.failedImage && asyncDocumentWork.imageUndo, asyncDocumentWork);
   rec('image paste checks the document, editor session, and block across both asynchronous steps',
     asyncDocumentWork.staleRead && asyncDocumentWork.staleEditor && asyncDocumentWork.staleBlock && asyncDocumentWork.currentPaste,
     asyncDocumentWork);
@@ -3452,13 +3471,19 @@ async function runSmoke() {
       results.noConflictRetry = writes.length === 4 && timers.size === 0 && a.dirty && !a._modalResolve;
 
       a.scheduleAutoSave();
+      results.pauseVisible = timers.size === 0 && a._saveWarning && !a._saveWarning.hidden;
+      const retry = a.save();
+      writes[4].resolve({ mtime: 4.5 });
+      results.resumed = await retry && a._saveWarning.hidden;
+      a.applyEdit(0, 'After manual save\n');
+      a.scheduleAutoSave();
       editor.enter(0, { atStart: true });
       advance();
       await turn();
       editor.commit(false);
       await turn();
-      results.catchesAfterUnchangedEditor = writes.length === 5 && writes[4].text === 'Draft in editor\n';
-      writes[4].resolve({ mtime: 5 });
+      results.catchesAfterUnchangedEditor = writes.length === 6 && writes[5].text === 'After manual save\n';
+      writes[5].resolve({ mtime: 5 });
       await a._savePromise;
 
       a.applyEdit(0, 'Pending in old document\n');
@@ -3467,7 +3492,7 @@ async function runSmoke() {
       await turn();
       await a.openDoc({ path: 'C:/autosave/doc.md', name: 'doc.md', mtime: 6, text: 'Reopened\n' });
       await turn();
-      results.reinstallClearsPending = writes.length === 5 && timers.size === 0 && !a.dirty;
+      results.reinstallClearsPending = writes.length === 6 && timers.size === 0 && !a.dirty;
 
       a.applyEdit(0, 'Discard on close\n');
       const closing = a.confirmWindowClose();
@@ -3476,7 +3501,7 @@ async function runSmoke() {
       a.closeDialog('discard');
       results.discardSkipsPending = await closing === 'discard';
       await turn();
-      results.discardSkipsPending &&= writes.length === 5 && timers.size === 0;
+      results.discardSkipsPending &&= writes.length === 6 && timers.size === 0;
       a.setMode('live');
       return results;
     } finally {
