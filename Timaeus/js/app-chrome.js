@@ -1410,7 +1410,7 @@
     return layer.classList.contains('hidden') ? this.openHelp() : this.closeHelp();
   };
 
-  App.prototype.about = async function () { var info = await PF.info(); this.toast('Timaeus v' + (info.version || '3.4.6') + ' · ' + (info.electron ? 'Electron ' + info.electron : info.platform) + ' · 无文件大小上限'); };
+  App.prototype.about = async function () { var info = await PF.info(); this.toast('Timaeus v' + (info.version || '3.4.7') + ' · ' + (info.electron ? 'Electron ' + info.electron : info.platform) + ' · 无文件大小上限'); };
   App.prototype.aboutLarge = function () { this.toast('虚拟化渲染：仅渲染可视区块（约40个节点）；Fenwick 树增量管理高度；编辑只重排当前区块。'); };
 
 
