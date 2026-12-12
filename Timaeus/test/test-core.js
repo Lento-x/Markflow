@@ -10,10 +10,18 @@ require('../js/find-replace.js');
 require('../js/serializer.js');
 require('../js/editor.js');
 const MF = globalThis.MF;
+let pass = 0; const fails = [];
 const BT = String.fromCharCode(96);
 const F = BT + BT + BT;
+require('../js/editor-widgets.js');
+for (const fence of ['~~~', F]) {
+  const body = 'before\n' + fence + fence + '\nafter';
+  const raw = MF.Editor._internal.buildCodeRaw({ fence }, body, 'js');
+  const parsed = MF.lex(raw);
+  eq('embedded closing fence stays inside one block ' + fence, parsed.blocks.length, 1);
+  eq('fence retains marker and body ' + fence, raw, fence[0].repeat(7) + 'js\n' + body + '\n' + fence[0].repeat(7));
+}
 
-let pass = 0; const fails = [];
 function ok(name, cond, extra) { if (cond) pass++; else fails.push(name + (extra !== undefined ? ' :: ' + extra : '')); }
 function eq(name, a, b) { ok(name, a === b, 'got ' + JSON.stringify(a) + ' want ' + JSON.stringify(b)); }
 

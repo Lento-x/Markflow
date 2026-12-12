@@ -894,12 +894,16 @@
   function buildCodeRaw(parsed, body, info) {
     var lang = (info || '').trim();
     var content = String(body || '');
-    var runs = content.match(/`+/g) || [];
-    var maxTicks = 2;
-    for (var i = 0; i < runs.length; i++) if (runs[i].length > maxTicks) maxTicks = runs[i].length;
-    var fence = parsed && parsed.fence && parsed.fence.charAt(0) === '~' ? parsed.fence : new Array(maxTicks + 2).join('`');
+    var original = parsed && parsed.fence || '```';
+    var marker = original.charAt(0) === '~' ? '~' : '`';
+    var runs = content.match(marker === '~' ? /~+/g : /`+/g) || [];
+    var length = Math.max(3, original.length);
+    for (var run of runs) length = Math.max(length, run.length + 1);
+    var fence = marker.repeat(length);
     return (parsed && parsed.indent || '') + fence + (lang ? lang : '') + '\n' + content + '\n' + (parsed && parsed.indent || '') + fence;
   }
+
+  H.buildCodeRaw = buildCodeRaw;
 
   Editor.prototype.mountCodeWidget = function (el, b, raw, opts) {
     var parsed = parseCodeRaw(raw);
