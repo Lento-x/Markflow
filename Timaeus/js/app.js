@@ -444,7 +444,9 @@
       case 'zoomReset': this.settings.fontSize = 16; this.applySettings(); this.saveSettings(); this.syncSettingsUI(); this.virt.invalidateAll(); return true;
       case 'demo': return this.openDemo(opts);
       case 'largeDemo': return this.openLargeDemo(opts);
-      case 'clearRecent': var self = this; return PF.clearRecent().then(function () { self.refreshRecent(); self.toast('已清空最近打开'); return true; });
+      case 'clearRecent': var self = this; return PF.clearRecent().then(function (result) {
+        if (result && result.error) { self.toast(result.error, 'error'); return false; }
+        self.refreshRecent(); self.toast('已清空最近打开'); return true; });
       case 'reload': return this.replaceDocument(function () { global.location.reload(); return true; });
       case 'about': return this.about();
       case 'aboutLarge': return this.aboutLarge();

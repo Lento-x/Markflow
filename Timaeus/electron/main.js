@@ -12,7 +12,7 @@ const { app, BrowserWindow, Menu, shell, dialog, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { registerHandlers, getRecent } = require('./handlers');
+const { registerHandlers, getRecent, clearRecent, writeProfileJson } = require('./handlers');
 const { createQuitCoordinator, quitInRenderer } = require('./quit-coordinator');
 
 const windows = new Set();
@@ -111,8 +111,7 @@ function saveWindowState(w) {
     const maximized = w.isMaximized();
     const b = maximized ? (w._normalBounds || w.getNormalBounds()) : w.getBounds();
     const themeBg = validHexColor(cachedThemeBg) || '#ffffff';
-    fs.mkdirSync(path.dirname(winStateFile()), { recursive: true });
-    fs.writeFileSync(winStateFile(), JSON.stringify({ x: b.x, y: b.y, width: b.width, height: b.height, maximized, themeBg }));
+    writeProfileJson(winStateFile(), { x: b.x, y: b.y, width: b.width, height: b.height, maximized, themeBg });
   } catch (_) {}
 }
 function setThemeBg(color, source) {
@@ -765,7 +764,7 @@ function buildMenuTemplate() {
   const recent = getRecent();
   const recentSub = recent.length
     ? recent.map(r => ({ label: r.name, click: () => { openFileInWindow(r.path, { preferredWindow: getFocusedWindow() }); } }))
-        .concat([{ type: 'separator' }, { label: '清空最近', click: () => { try { fs.unlinkSync(path.join(app.getPath('userData'), 'recent.json')); } catch (_) {} buildMenu(); } }])
+        .concat([{ type: 'separator' }, { label: '清空最近', click: () => { const result = clearRecent(); if (result.error) dialog.showErrorBox('最近文件', result.error); } }])
     : [{ label: '无最近文件', enabled: false }];
 
   return [

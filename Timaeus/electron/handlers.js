@@ -61,13 +61,27 @@ function getRecent() {
   try { return readRecent(); }
   catch (_) { return []; }
 }
+function writeProfileJson(destination, data) {
+  const dir = path.dirname(destination);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, '.profile-tmp-' + randomUUID());
+  fs.writeFileSync(tmp, JSON.stringify(data), { encoding: 'utf8', flag: 'wx' });
+  try { fs.renameSync(tmp, destination); }
+  catch (error) { try { fs.unlinkSync(tmp); } catch (_) {} throw error; }
+}
+function clearRecent() {
+  try { fs.unlinkSync(recentFile()); }
+  catch (error) { if (error.code !== 'ENOENT') return { error: '清空最近文件失败，请检查配置目录权限。' }; }
+  if (onRecentChange) { try { onRecentChange(); } catch (_) {} }
+  return [];
+}
 function addRecent(p) {
   if (typeof p !== 'string' || !p || !trackRecent) return;
   let current;
   // An unreadable list may still contain usable records.
   try { current = readRecent(); } catch (_) { return; }
   const recent = parseRecent([{ path: path.resolve(p), name: path.basename(p), at: Date.now() }, ...current]);
-  try { fs.mkdirSync(path.dirname(recentFile()), { recursive: true }); fs.writeFileSync(recentFile(), JSON.stringify(recent)); } catch (_) {}
+  try { writeProfileJson(recentFile(), recent); } catch (_) { /* Rebuild the menu from the previous snapshot. */ }
   if (onRecentChange) { try { onRecentChange(); } catch (_) {} }
 }
 
@@ -279,7 +293,7 @@ function registerHandlers(options) {
   handle('doc:pdf', async (a, e) => printHtml(a.html, a.title, true, a.defaultName, senderWin(e)));
   handle('doc:stat', statDoc);
   handle('recent:get', getRecent);
-  handle('recent:clear', async () => { try { fs.unlinkSync(recentFile()); } catch (_) {} if (onRecentChange) onRecentChange(); return []; });
+  handle('recent:clear', clearRecent);
   handle('win:title', async (t, e) => { const w = senderWin(e); if (w) w.setTitle(t); return true; });
   handle('win:setFile', async (info, e) => {
     const source = e.sender && BrowserWindow.fromWebContents(e.sender);
@@ -475,4 +489,4 @@ async function scanMarkdownDir(rootDir, cancelled) {
   });
 }
 
-module.exports = { registerHandlers, getRecent };
+module.exports = { registerHandlers, getRecent, clearRecent, writeProfileJson };

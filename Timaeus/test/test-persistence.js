@@ -210,6 +210,13 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
     assert.deepEqual(recentLabels(applicationMenu), recent.map(entry => entry.name));
   });
 
+  await t.test('failed recent-list deletion reports failure and retains entries', async t => {
+    const before = await invoke('recent:get');
+    t.mock.method(fs, 'unlinkSync', () => { throw Object.assign(new Error('locked'), { code: 'EPERM' }); });
+    assert.ok((await invoke('recent:clear')).error);
+    assert.deepEqual(await invoke('recent:get'), before);
+  });
+
   await t.test('directory scans share reads and distinguish inaccessible roots from empty roots', async t => {
     const root = path.join(dir, 'sidebar');
     await fsp.mkdir(root);
