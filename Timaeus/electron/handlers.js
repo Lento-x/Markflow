@@ -230,7 +230,11 @@ function registerHandlers(options) {
 
   const images = require('./managed-images').createManagedImages(path.join(os.tmpdir(), 'markflow-assets'));
   const recovery = require('./recovery').createRecovery(path.join(app.getPath('userData'), 'recovery'));
-  registerDocumentIPC({ recovery, recoveryEnabled: () => loadPersistedSettings()?.recovery === true,
+  async function recoveryEnabled() {
+    try { return JSON.parse(await fsp.readFile(settingsFile(), 'utf8'))?.recovery === true; }
+    catch { return false; }
+  }
+  registerDocumentIPC({ recovery, recoveryEnabled,
     images, handle, BrowserWindow, dialog, windowManager, store, addRecent });
   handle('doc:export', async (a, e) => {
     const r = await dialog.showSaveDialog(senderWin(e), { title: '导出', defaultPath: a.defaultName || 'document.html', filters: a.filters || [{ name: 'HTML 网页', extensions: ['html'] }] });

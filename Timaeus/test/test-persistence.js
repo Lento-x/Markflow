@@ -599,4 +599,23 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
     assert.equal(w.isDestroyed(), true);
     assert.equal(native.mock.callCount(), 3);
   });
+
+  await t.test('recovery detects external changes without touching the source file', async () => {
+    const file = path.join(dir, 'recover.md');
+    await fsp.writeFile(file, 'original');
+    await fsp.writeFile(settingsFile, JSON.stringify({ recovery: true }));
+    const w = manager.createWindow();
+    w.finishLoad({ dirty: false });
+    const { version } = await invoke('doc:read', file, w);
+    const data = { name: 'recover.md', text: 'unsaved', source: file, version, revision: 2 };
+    const { id } = await invoke('draft:request', { op: 'write', data }, w);
+    w.destroy();
+    const read = () => invoke('draft:request', { op: 'read', data: { id } }, blank);
+    assert.equal((await read()).sourceChanged, false);
+    await fsp.writeFile(file, 'external');
+    const copy = await read();
+    assert.equal(copy.sourceChanged, true);
+    assert.equal(copy.text, data.text);
+    assert.equal(await fsp.readFile(file, 'utf8'), 'external');
+  });
 });

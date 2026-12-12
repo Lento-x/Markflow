@@ -128,7 +128,9 @@ function registerDocumentIPC({ recovery, recoveryEnabled, images, handle, Browse
     if (!['write', 'read', 'remove', 'list'].includes(op)) return invalid;
     const session = request.session;
     if (op === 'write') {
-      if (!recoveryEnabled() || !data || (data.source && !request.mayWrite(data.source))) return invalid;
+      if (!data || !await recoveryEnabled()) return invalid;
+      if (!request.valid()) return expired;
+      if (data.source != null && (!validPath(data.source) || !request.mayWrite(data.source))) return invalid;
       if (!session.watching) {
         session.watching = true;
         const sender = request.owner.webContents;
@@ -146,6 +148,13 @@ function registerDocumentIPC({ recovery, recoveryEnabled, images, handle, Browse
     if (op === 'read') {
       result.assetBase = images.cacheBase;
       if (result.source) {
+        if (result.version) {
+          try {
+            const stat = await store.statDoc(result.source);
+            result.sourceChanged = !stat.exists || stat.size !== result.version.size ||
+              stat.mtime !== result.version.mtimeMs || (await readDoc(result.source)).version.digest !== result.version.digest;
+          } catch { result.sourceChanged = true; }
+        }
         try { await images.prepare(result.source, null, result.text); }
         catch { result.imageWarning = true; }
       }

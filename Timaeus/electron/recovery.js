@@ -9,7 +9,11 @@ function createRecovery(root, { disk = fs, limit = 64 * 1024 * 1024 } = {}) {
   const active = new Map();
   const valid = id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
   const file = id => path.join(root, id + '.json');
-  let tail = Promise.resolve();
+  // The application owns the profile exclusively. A killed writer may have
+  // left an unpublished plaintext snapshot behind.
+  let tail = disk.readdir(root).then(names => Promise.all(names
+    .filter(name => name.endsWith('.tmp') && valid(name.slice(0, -4)))
+    .map(name => disk.unlink(path.join(root, name)).catch(() => {})))).catch(() => {});
   function enqueue(fn) {
     const next = tail.then(fn);
     tail = next.catch(() => {});

@@ -687,7 +687,14 @@ async function runSmoke() {
       const id = a._draft?.id;
       if (!id || !a.editor.isEditing() || !a.doc.serialize().includes('old')) return false;
       const snapshot = await window.PF.recovery('read', { id });
-      if (!snapshot.text?.includes('new')) return false;
+      if (!snapshot.text?.includes('new') || snapshot.documentId !== a._docId || snapshot.revision !== a.doc.revision) return false;
+      a.settings.recovery = false;
+      await a.saveSettings();
+      a.scheduleRecovery();
+      if ((await window.PF.recovery('read', { id })).text !== snapshot.text) return false;
+      if (!(await window.PF.recovery('write', { name: 'disabled.md', text: 'blocked' })).error) return false;
+      a.settings.recovery = true;
+      await a.saveSettings();
       a.editor.commit(true);
       const copy = await window.PF.recovery('write', { name: 'draft.md', text: snapshot.text });
       if (!await a.restoreDraft(copy.id)) return false;

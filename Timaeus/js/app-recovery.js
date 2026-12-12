@@ -40,7 +40,11 @@
   };
 
   App.prototype.scheduleRecovery = function () {
-    if (!this.settings?.recovery || !this.dirty) return this.endRecovery();
+    if (!this.dirty) return this.endRecovery();
+    if (!this.settings?.recovery) {
+      clearTimeout(this._draft?.timer);
+      return;
+    }
     var session = this._draft || (this._draft = { tail: Promise.resolve() });
     clearTimeout(session.timer);
     session.timer = setTimeout(() => {
@@ -53,7 +57,8 @@
         var text = this.doc.serializeDraft(edit);
         if (new Blob([text]).size > 8388608) throw new Error('草稿超过 8 MiB，未备份');
         var receipt = await request('write', { id: session.id, name: this.fileName,
-          source: this.filePath, text: text });
+          source: this.filePath, version: this.fileVersion, revision: this.doc.revision,
+          documentId: this._docId, text: text });
         session.id = receipt.id;
         session.failed = false;
       }).catch(err => {
@@ -70,7 +75,10 @@
       this._savedRevision = -1;
       this.syncDirty();
       this.updateTitle();
-      if (data.imageWarning) this.toast('部分图片无法恢复，请核对原目录', 'error');
+      var warnings = [];
+      if (data.sourceChanged) warnings.push('原件已变化或无法读取，已恢复为单独副本');
+      if (data.imageWarning) warnings.push('部分图片无法恢复，请核对原目录');
+      if (warnings.length) this.toast(warnings.join('。'), 'error');
       return true;
     });
   };

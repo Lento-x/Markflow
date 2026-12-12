@@ -20,8 +20,11 @@ test('atomic drafts survive interrupted publication and only inactive snapshots 
   await assert.rejects(request(1, 'write', { ...first, id, text: 'later' }), /ENOSPC/);
   assert.deepEqual(await fs.readdir(root), [id + '.json']);
   await request(1, 'release');
+  const orphan = path.join(root, id + '.tmp');
+  await fs.writeFile(orphan, 'partial plaintext');
   const restarted = createRecovery(root);
   assert.equal((await restarted(3, 'list'))[0].id, id);
+  await assert.rejects(fs.stat(orphan), { code: 'ENOENT' });
   assert.deepEqual(await restarted(3, 'read', { id }), { ...first, id });
   await fs.writeFile(path.join(root, id + '.json'), '{');
   assert.equal((await restarted(3, 'list'))[0].damaged, true);
