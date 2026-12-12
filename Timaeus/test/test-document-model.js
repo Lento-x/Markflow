@@ -903,3 +903,13 @@ test('a newer edit invalidates a prepared batch before publication', () => {
   assert.ok(doc.serialize().startsWith('newer\n'));
   assert.equal(doc.undoStack.length, 1);
 });
+
+test('failed grammar repartition leaves the current syntax and line index intact', t => {
+  const doc = load('a | b\n---|---\nc | d\n');
+  const initial = doc.syntax, epoch = doc.partitionEpoch;
+  const failure = new Error('index failed');
+  t.mock.method(MF.HeightMap.prototype, 'rebuild', () => { throw failure; });
+  assertEditFailure(doc, failure, () => doc.setSyntax({ tables: false }));
+  assert.equal(doc.syntax, initial);
+  assert.equal(doc.partitionEpoch, epoch);
+});

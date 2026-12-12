@@ -128,13 +128,14 @@
   DocumentModel.prototype._repartition = function (text) {
     var oldLi = this.li, blocks = this.blocks, old = 0;
     var lexed = MF.lex(text, this.syntax);
-    var oldLines = this.totalSourceLines(), offsets = this.sourceLines.h;
+    var oldLines = this.totalSourceLines(), previousLines = this.sourceLines;
+    this.sourceLines = new MF.HeightMap(0);
     this._installPartition(lexed.li, lexed.blocks, text);
     var oldLine = 0, nextLine = 0;
     for (var i = 0; i < this.blocks.length && old < blocks.length; i++) {
       // Match surviving blocks at the same source line. Placeholder and blank
       // blocks may share a source line, so consume only the actual match.
-      while (old < blocks.length && oldLine < nextLine) oldLine += offsets[old++];
+      while (old < blocks.length && oldLine < nextLine) oldLine += previousLines.get(old++);
       for (var k = old; k < blocks.length && oldLine === nextLine; k++) {
         var previous = blocks[k], current = this.blocks[i];
         if (previous.type === current.type && !!previous.empty === !!current.empty &&
@@ -142,10 +143,10 @@
           this.idIndex.delete(current.id);
           current.id = previous.id;
           this.idIndex.set(current.id, i);
-          while (old <= k) oldLine += offsets[old++];
+          while (old <= k) oldLine += previousLines.get(old++);
           break;
         }
-        if (offsets[k]) break;
+        if (previousLines.get(k)) break;
       }
       nextLine += this.sourceLines.get(i);
     }
@@ -157,10 +158,12 @@
   DocumentModel.prototype.setSyntax = function (opts) {
     var syntax = syntaxOptions(opts);
     if (sameSyntax(syntax, this.syntax)) return false;
-    this.syntax = syntax;
-    if (!this.blocks.length) return false;
-    this.syntaxChanged = true;
-    this._repartition(this.serialize());
+    if (!this.blocks.length) { this.syntax = syntax; return false; }
+    // Repartition builds fresh blocks and indexes. Publish them only after
+    // parsing and matching surviving IDs both succeed.
+    var candidate = Object.assign(Object.create(DocumentModel.prototype), this, { syntax: syntax, syntaxChanged: true });
+    candidate._repartition(this.serialize());
+    Object.assign(this, candidate);
     return true;
   };
 
@@ -455,8 +458,7 @@
     } else {
       plan = this._parseReplacement(idx, count, newRaw);
     }
-    var receipt = this._replaceBlocks(plan.idx, plan.count, plan.blocks, false, beforeCommit, finish);
-    return receipt;
+    return this._replaceBlocks(plan.idx, plan.count, plan.blocks, false, beforeCommit, finish);
   };
 
   DocumentModel.prototype._record = function (op, receipt) {
@@ -748,17 +750,14 @@
     }
     if (opts && opts.beforeCommit) opts.beforeCommit();
     var previous = {
-      partitionEpoch: this.partitionEpoch, li: this.li, blocks: this.blocks, idIndex: this.idIndex, refs: this.refs, _emptyStates: this._emptyStates,
+      sourceLines: this.sourceLines, partitionEpoch: this.partitionEpoch, li: this.li, blocks: this.blocks, idIndex: this.idIndex, refs: this.refs, _emptyStates: this._emptyStates,
       charCount: this.charCount, wordCount: this.wordCount, countsReady: this.countsReady
     };
-    // Repartition rebuilds the line arrays in place on the same HeightMap.
-    var restoreLines = this.sourceLines.checkpoint();
     var restoreHistory = preserveEditHistory(this);
     try {
       return finish(this._repartition(text));
     } catch (err) {
       Object.assign(this, previous);
-      restoreLines();
       restoreHistory();
       throw err;
     }

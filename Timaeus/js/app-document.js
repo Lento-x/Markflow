@@ -58,6 +58,12 @@
     }, 300);
   };
 
+  // Saving may legitimately change a path without changing the source.
+  // A write receipt, in contrast, must still belong to the original target.
+  function sameTarget(app, snapshot) {
+    return app._docId === snapshot.docId && app.filePath === snapshot.path;
+  }
+
   function sourceVersion(app) {
     return { docId: app._docId, revision: app.doc.revision, changeSeq: app.doc.changeSeq };
   }
@@ -469,8 +475,8 @@
         tail.silent = tail.silent && silent;
         return tail.promise;
       }
-      if (!tail && active && !active.saveAs && active.docId === this._docId &&
-          active.path === this.filePath && active.revision === this.doc.revision &&
+      if (!tail && active && !active.saveAs && sameTarget(this, active) &&
+          active.revision === this.doc.revision &&
           !(this.editor && this.editor.hasUncommittedChanges())) {
         active.silent = active.silent && silent;
         return active.promise;
@@ -516,7 +522,7 @@
       revision: this.doc.revision, text: this.doc.serialize()
     });
     function isCurrent() {
-      return self._docId === snapshot.docId && self.filePath === snapshot.path;
+      return sameTarget(self, snapshot);
     }
     var r, convertedCopy = false;
     var options = { sourcePath: snapshot.path, format: snapshot.format, expectedMtime: snapshot.mtime };
