@@ -153,6 +153,7 @@
       this.fileVersion = doc.version || null;
       this.fileFormat = doc.format || null;
       this._setSavePause(this.fileFormat && this.fileFormat.lossy ? '编码无法无损保存，请另存副本' : '');
+      this._imageBases = new Set(baseUrl ? [baseUrl] : []);
       this.baseUrl = baseUrl;
       this._savedRevision = this.doc.revision;
       this.syncDirty();
@@ -593,6 +594,7 @@
     if (!r) return false;
     self.filePath = r.path || snapshot.path; self.fileName = r.name || snapshot.name;
     self.baseUrl = self.computeBaseUrl(self.filePath);
+    if (self.baseUrl) self._imageBases.add(self.baseUrl);
     self.fileMtime = r.mtime == null ? (saveAs ? null : snapshot.mtime) : r.mtime;
     self.fileVersion = r.version || (saveAs ? null : snapshot.version);
     self.fileFormat = r.format || (saveAs ? null : snapshot.format);

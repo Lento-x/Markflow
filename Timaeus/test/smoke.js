@@ -606,6 +606,33 @@ async function runSmoke() {
   const saveRace = await run('(async()=>{var a=window.__app,nl=String.fromCharCode(10),oldSave=PF.save,release;await a.openText("旧"+nl,"save-race.md",null);a.filePath="save-race.md";a.fileMtime=1;a.applyEdit(0,"第一次"+nl);PF.save=function(){return new Promise(function(resolve){release=resolve;});};var pending=a.save();a.applyEdit(0,"第二次"+nl);release({ok:true,path:"save-race.md",mtime:2});var saved=await pending;PF.save=oldSave;var ok=saved&&a.dirty&&a.serialize()==="第二次"+nl;return {ok:ok,dirty:a.dirty,raw:a.serialize()};})()');
   rec('saving does not clear edits made while the write is pending', saveRace.ok, saveRace);
   const ioDir = fs.mkdtempSync(path.join(os.tmpdir(), 'markflow-save-test-')), ioFile = path.join(ioDir, '磁盘 文档.md');
+  const imageDocs = [path.join(ioDir, 'original.md'), path.join(ioDir, 'copy', 'copy.md')];
+  fs.mkdirSync(path.dirname(imageDocs[1]));
+  const originalImageDialog = dialog.showSaveDialog;
+  try {
+    const destinations = imageDocs.slice();
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: destinations.shift() });
+    const roundTrip = await run(`(async () => {
+      const a = window.__app;
+      await a.openText('image', 'untitled.md', null);
+      const bytes = Uint8Array.from(atob(${JSON.stringify(tinyPng.split(',')[1])}), c => c.charCodeAt(0));
+      a.editor.enter(0, { atStart: false });
+      await a.editor.pasteImageFile(new File([bytes], 'test.png', { type: 'image/png' }));
+      if (!a.editor.commit(false) || !await a.save()) return false;
+      const saved = a.serialize();
+      if (!saved.includes('.assets/timaeus-') || saved.includes('file:')) return false;
+      for (const file of ${JSON.stringify(imageDocs)}) {
+        if (file !== a.filePath && !await a.saveAs()) return false;
+        await a.openDoc(await PF.read(file));
+        const image = a.dom.content.querySelector('img.mf-img');
+        if (!image || a.serialize() !== saved) return false;
+        await image.decode();
+        if (!image.naturalWidth) return false;
+      }
+      return true;
+    })()`);
+    rec('managed image decodes after first save, reopen and cross-directory Save As', roundTrip);
+  } finally { dialog.showSaveDialog = originalImageDialog; }
   const sourceRoundTrip = '[old] and [old][]\n\n[old]: https://example.org/link\n\nA | B\n---|---\n| one | two | hidden |\n';
   fs.writeFileSync(ioFile, sourceRoundTrip);
   const editedRoundTrip = await run(`(async () => {

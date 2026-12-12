@@ -32,6 +32,11 @@
 
   function sourceUrl(value, ctx) {
     var url = value || '';
+    if (ctx && ctx.imageBases) {
+      for (var base of ctx.imageBases) {
+        if (url.startsWith(base + '.assets/timaeus-')) return url.slice(base.length);
+      }
+    }
     if (ctx && ctx.baseUrl && url.indexOf(ctx.baseUrl) === 0) return url.slice(ctx.baseUrl.length);
     return url;
   }

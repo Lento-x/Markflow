@@ -228,7 +228,8 @@ function registerHandlers(options) {
     catch (err) { return { error: String(err && err.message || err) }; }
   });
 
-  registerDocumentIPC({ handle, BrowserWindow, dialog, windowManager, store, addRecent });
+  const images = require('./managed-images').createManagedImages(path.join(os.tmpdir(), 'markflow-assets'));
+  registerDocumentIPC({ images, handle, BrowserWindow, dialog, windowManager, store, addRecent });
   handle('doc:export', async (a, e) => {
     const r = await dialog.showSaveDialog(senderWin(e), { title: '导出', defaultPath: a.defaultName || 'document.html', filters: a.filters || [{ name: 'HTML 网页', extensions: ['html'] }] });
     if (r.canceled || !r.filePath) return null;
@@ -378,30 +379,6 @@ async function scanMarkdownDir(rootDir, cancelled) {
     const st = await fsp.stat(dirPath);
     const root = st.isDirectory() ? dirPath : path.dirname(dirPath);
     return listDirectory(root, e.sender);
-  });
-  handle('doc:saveImage', async (a) => {
-    const ext = String((a && a.ext) || 'png').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'png';
-    const buf = Buffer.from(String((a && a.dataBase64) || ''), 'base64');
-    if (!buf.length) return { error: '空图片数据' };
-    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) + '-' + Math.random().toString(36).slice(2, 6);
-    const fileName = 'image-' + stamp + '.' + ext;
-    if (a && a.docPath) {
-      const docDir = path.dirname(a.docPath);
-      const assetFolder = '.assets';
-      const targetDir = path.join(docDir, assetFolder);
-      await fsp.mkdir(targetDir, { recursive: true });
-      const targetPath = path.join(targetDir, fileName);
-      const saved = await writeDestination(targetPath, buf);
-      if (saved.error) return saved;
-      return { src: encodeURI(assetFolder + '/' + fileName), path: targetPath };
-    }
-    const tmpDir = path.join(os.tmpdir(), 'markflow-assets');
-    await fsp.mkdir(tmpDir, { recursive: true });
-    const tmpPath = path.join(tmpDir, fileName);
-    const saved = await writeDestination(tmpPath, buf);
-    if (saved.error) return saved;
-    const fileUrl = 'file:///' + encodeURI(tmpPath.replace(/\\/g, '/').replace(/^\/+/, ''));
-    return { src: fileUrl, path: tmpPath };
   });
   handle('doc:pickImage', async (docPath, e) => {
     const defaultDir = docPath ? path.dirname(docPath) : undefined;

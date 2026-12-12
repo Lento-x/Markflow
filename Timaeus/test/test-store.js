@@ -106,3 +106,23 @@ test('expired publisher leaves disk untouched and removes the temporary file', a
   assert.equal(await fs.readFile(file, 'utf8'), 'before');
   assert.deepEqual(await fs.readdir(path.dirname(file)), ['note.md']);
 });
+
+test('pasted images survive first save and cross-directory copies without overwriting conflicts', async t => {
+  const source = await fixture(t, '');
+  const root = path.dirname(source);
+  const images = require('../electron/managed-images').createManagedImages(path.join(root, 'cache'));
+  const bytes = Buffer.from('test image');
+  const image = await images.paste(null, bytes, 'png');
+  const md = '![图片](' + image.src + ')\n![手写](.assets/other.png)';
+  await images.prepare(null, source, md);
+  const second = path.join(root, 'new', 'copy.md');
+  await images.prepare(source, second, md);
+  await images.prepare(source, second, md);
+  const target = path.join(path.dirname(second), image.src);
+  assert.deepEqual(await fs.readFile(target), bytes);
+  await fs.writeFile(target, 'unrelated');
+  await assert.rejects(images.prepare(source, second, md), /同名/);
+  assert.equal(await fs.readFile(target, 'utf8'), 'unrelated');
+  assert.deepEqual(await fs.readFile(image.path), bytes);
+  assert.deepEqual(await fs.readFile(path.join(root, image.src)), bytes);
+});

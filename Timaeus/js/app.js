@@ -31,6 +31,7 @@
     this.fileName = '未命名.md';
     this.fileMtime = null;
     this.baseUrl = '';
+    this._imageBases = new Set();
     this.folderData = null;
     this.sidebarTab = 'outline';
     this.dirty = false;
@@ -193,7 +194,11 @@
         hideFloatingBar: function () { self.hideFloatingBar(); }
       },
       window: {
-        saveImage: function (path, data, ext) { return PF.saveImage(path, data, ext); },
+        saveImage: async function (path, data, ext) {
+          var id = self._docId, saved = await PF.saveImage(path, data, ext);
+          if (id === self._docId && saved && saved.assetBase) self._imageBases.add(saved.assetBase);
+          return saved;
+        },
         getFilePath: function () { return self.filePath; },
         isCurrentEditor: function (editor) { return self.editor === editor; },
         onDirtyChange: function () { self.syncDirty(); self.updateTitle(); },
@@ -297,7 +302,7 @@
 
   /* ---------------- rendering ---------------- */
   App.prototype.renderOpts = function () {
-    return { baseUrl: this.baseUrl, refs: this.refs, katex: this.settings.math && !!global.katex, sanitize: this.settings.sanitize !== false, tables: this.settings.tables !== false, tasks: this.settings.tasks !== false, strike: this.settings.strike !== false, autolink: this.settings.autolink !== false, mark: this.settings.mark !== false, footnotes: this.settings.footnotes !== false, math: this.settings.math !== false, frontmatter: this.settings.frontmatter !== false, html: this.settings.html !== false };
+    return { baseUrl: this.baseUrl, imageBases: this._imageBases, refs: this.refs, katex: this.settings.math && !!global.katex, sanitize: this.settings.sanitize !== false, tables: this.settings.tables !== false, tasks: this.settings.tasks !== false, strike: this.settings.strike !== false, autolink: this.settings.autolink !== false, mark: this.settings.mark !== false, footnotes: this.settings.footnotes !== false, math: this.settings.math !== false, frontmatter: this.settings.frontmatter !== false, html: this.settings.html !== false };
   };
 
   App.prototype.createBlock = function (b, i, el) {

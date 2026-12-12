@@ -6,7 +6,7 @@ const MD_FILTERS = [
   { name: '所有文件', extensions: ['*'] }
 ];
 
-function registerDocumentIPC({ handle, BrowserWindow, dialog, windowManager, store, addRecent }) {
+function registerDocumentIPC({ images, handle, BrowserWindow, dialog, windowManager, store, addRecent }) {
   const { readDoc, writeDestination, pathKey } = store;
   const grants = new WeakMap();
   function documentRequest(event) {
@@ -122,11 +122,25 @@ function registerDocumentIPC({ handle, BrowserWindow, dialog, windowManager, sto
     }
     return doc;
   });
+  documentHandle('doc:saveImage', async (a, request) => {
+    if (!a || typeof a.dataBase64 !== 'string' || (a.docPath && (!validPath(a.docPath) || !request.mayWrite(a.docPath)))) return invalid;
+    return images.paste(a.docPath, Buffer.from(a.dataBase64, 'base64'), a.ext || 'png');
+  });
+  async function prepareImages(a, target, request, entry) {
+    if (a.sourcePath && !request.mayWrite(a.sourcePath)) return invalid;
+    entry.stage = 'images';
+    await images.prepare(a.sourcePath, target, a.text);
+    return request.valid() ? null : expired;
+  }
   documentHandle('doc:save', async (a, request, entry) => {
     if (!validWrite(a) || !validPath(a.path)) return invalid;
     if (!request.mayWrite(a.path)) return { code: 'target-denied', error: '请先打开目标文件，或使用另存为。' };
     const document = { format: a.format, convertedCopy: a.convertedCopy, sourcePath: a.sourcePath,
       metrics: entry, canPublish: () => request.mayWrite(a.path) };
+    if (a.sourcePath && a.sourcePath !== a.path || !a.sourcePath && a.force) {
+      const failure = await prepareImages(a, a.path, request, entry);
+      if (failure) return failure;
+    }
     const versioned = Object.hasOwn(a, 'expectedVersion');
     if (versioned) document.expectedVersion = a.expectedVersion;
     const r = await writeDestination(a.path, a.text, a.force ? null : a.expectedMtime, document);
@@ -154,6 +168,8 @@ function registerDocumentIPC({ handle, BrowserWindow, dialog, windowManager, sto
     };
     const sameTarget = a.sourcePath && pathKey(a.sourcePath) === pathKey(target);
     if (sameTarget && Object.hasOwn(a, 'expectedVersion')) document.expectedVersion = a.expectedVersion;
+    const failure = await prepareImages(a, target, request, entry);
+    if (failure) return failure;
     const w = await writeDestination(target, a.text, sameTarget ? a.expectedMtime : null, document);
     if (!w.error) addRecent(target);
     return { path: target, name: path.basename(target), ...w };

@@ -58,6 +58,9 @@
   /** Resolve a relative reference against the document folder when known. */
   function resolveUrl(u, opts) {
     var s = safeUrl(u);
+    if (opts && !opts.baseUrl && opts.imageBases && opts.imageBases.size && s.startsWith('.assets/timaeus-')) {
+      return opts.imageBases.values().next().value + s;
+    }
     if (!opts || !opts.baseUrl) return s;
     if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|\/|mailto:|tel:)/i.test(s)) return s;
     return opts.baseUrl.replace(/\/$/, '') + '/' + s.replace(/^\.\//, '');
