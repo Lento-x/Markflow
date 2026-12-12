@@ -779,11 +779,11 @@
 
     function scanRange(start, end) {
       for (var i = start; i < end; i++) {
-        var b = doc.getBlock(i);
-        if (!b || b.type === 'blank' || b.empty) continue;
-        var rawSrc = doc.getBlockText(b);
+        var rawSrc = doc.searchTextAt(i);
+        if (rawSrc == null) continue;
         var found = findInText(rawSrc, matcher);
         if (!found.length) continue;
+        var b = doc.getBlock(i);
         var snapshot = Object.freeze({ block: b, raw: rawSrc });
         var list = [];
         for (var j = 0; j < found.length; j++) {

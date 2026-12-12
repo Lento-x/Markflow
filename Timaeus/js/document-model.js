@@ -208,6 +208,10 @@
   DocumentModel.prototype.indexOfId = function (id) { var i = this.idIndex.get(id); return i === undefined ? -1 : i; };
   DocumentModel.prototype.blockCount = function () { return this.blocks.length; };
   DocumentModel.prototype.getBlock = function (idx) { return this.blocks[idx]; };
+  DocumentModel.prototype.searchTextAt = function (idx) {
+    var b = this.blocks[idx];
+    return !b || b.type === 'blank' || b.empty ? null : MF.blockText(this.li, b);
+  };
   DocumentModel.prototype.getBlockById = function (id) { return this.getBlock(this.indexOfId(id)); };
   DocumentModel.prototype.sourceLineOf = function (idx) { return this.sourceLines.prefix(idx) + 1; };
   // The index counts LF terminators. Even an empty document has one logical line.

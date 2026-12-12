@@ -1257,7 +1257,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     document: { readyState: 'loading', addEventListener() {} } };
   shell.window = shell;
   shell.globalThis = shell;
-  for (const mod of ['../js/document-model.js', '../js/document-session.js', '../js/app.js', '../js/app-document.js', '../js/app-chrome.js']) {
+  for (const mod of ['../js/document-model.js', '../js/document-session.js', '../js/app.js', '../js/document-view.js', '../js/app-document.js', '../js/app-chrome.js']) {
     vm.runInNewContext(fs.readFileSync(require.resolve(mod), 'utf8'), shell);
   }
   ok('MF.App and MF.Editor expose modular prototypes cleanly',
@@ -1282,6 +1282,35 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     app.updateChrome = app.updateTitle = app.updateStatus = app.scheduleOutline =
       app.scheduleCounts = app.scheduleAutoSave = app.toast = inert;
     return app;
+  }
+
+  {
+    const assert = require('node:assert/strict');
+    const a = engine('- first\n- second\n\n[ref]: https://example.org\n');
+    const list = a.blocks[0], text = a.serialize(), id = list.id;
+    const descriptor = Object.getOwnPropertyDescriptor(a.blocks, '0');
+    for (const mutate of [
+      () => a.blocks.push(list), () => a.blocks.splice(0, 1),
+      () => { a.blocks.length = 0; }, () => { list.id = -1; },
+      () => { descriptor.value.raw = 'poison'; }, () => { delete list.items[0].start; },
+      () => { a.refs.ref.url = 'poison'; }, () => Object.defineProperty(list, 'id', { value: -1 }),
+      () => Object.setPrototypeOf(list, {}), () => Object.freeze(a.blocks)
+    ]) assert.throws(mutate, /read-only/);
+    ok('document views reject array, nested list, reference and descriptor mutations',
+      a.serialize() === text && a.doc.getBlock(0).id === id && a.doc.refs.ref.url === 'https://example.org' &&
+      a.blocks[0] === list && !Object.isFrozen(a.doc.blocks) && !Object.isFrozen(a.doc.getBlock(0)));
+    ok('indexes expose queries without their writable arrays and mutators',
+      !a.li.starts && !a.idIndex.set && !a._sourceLines.h && !a._sourceLines.set &&
+      a.li.get(0) === '- first' && a.idIndex.get(id) === 0 && a._sourceLines.prefix(1) > 0);
+    const history = a.undoStack;
+    a.applyEdit(0, 'changed\n');
+    ok('history exposes only its current depth, including after undo',
+      history.length === 1 && !history[0] && !history.pop && a.undo() &&
+      a.undoStack.length === 0 && a.redoStack.length === 1 && a.serialize() === text);
+    const old = a.blocks;
+    a.doc.load('replacement');
+    ok('model replacement invalidates the current view without retargeting old blocks',
+      a.blocks !== old && old[0].id === id && a.li.text === 'replacement' && !a.redoStack.length);
   }
 
   async function checkSaveRequests() {
@@ -1454,7 +1483,8 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
         getRevision: () => app.doc.revision,
         getPartitionEpoch: () => app.doc.partitionEpoch,
         blockCount: () => app.doc.blockCount(),
-        getBlock: idx => app.doc.getBlock(idx),
+        getBlock: idx => app.blocks[idx],
+        searchTextAt: idx => app.doc.searchTextAt(idx),
         getBlockText: block => MF.blockText(app.doc.li, block),
         getBlockCharLen: block => MF.blockCharLen(app.doc.li, block),
         indexOfId: id => app.doc.indexOfId(id),
@@ -1503,7 +1533,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     const idx = app.appendEmptyParagraphAfter(0, true);
     const appended = state(app), saved = app.serialize();
     eq('line total excludes a dormant ephemeral separator', app._sourceLines.total + 1, saved.split('\n').length);
-    app.blocks[idx].empty = app.blocks[idx].ephemeral = false; // rich editor commit
+    app.doc.blocks[idx].empty = app.doc.blocks[idx].ephemeral = false; // inject a legacy placeholder mutation at the model boundary
     app.applyEdit(idx, 'written');
     const written = state(app);
     ok('undo typing restores the exact ephemeral placeholder and serialized separator',
@@ -1549,16 +1579,16 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     eq('replace all still visits later matches when an opener consumes their blocks', finder.replaceAll(), 3);
     const after = state(a), revision = a._revision;
     eq('structural batch matches full lex', partition(a), partition(engine(a.serialize())));
-    const op = a.undoStack[0], sub = op.batch[0], anchor = sub.id;
+    const op = a.doc.undoStack[0], sub = op.batch[0], anchor = sub.id;
     sub.id = -1;
     ok('bad final undo anchor leaves the entire batch and revision intact',
-      !a.undo() && state(a) === after && a._revision === revision && a.undoStack[0] === op && !a.redoStack.length);
+      !a.undo() && state(a) === after && a._revision === revision && a.doc.undoStack[0] === op && !a.redoStack.length);
     sub.id = anchor;
     ok('valid batch undoes exact blocks', a.undo() && state(a) === before && indexesMatch(a));
     const last = op.batch[op.batch.length - 1];
     last.beforeCount++;
     ok('bad late redo range leaves both stacks and all blocks intact',
-      !a.redo() && state(a) === before && a._revision === 0 && a.redoStack[0] === op && !a.undoStack.length);
+      !a.redo() && state(a) === before && a._revision === 0 && a.doc.redoStack[0] === op && !a.undoStack.length);
     last.beforeCount--;
     ok('valid batch redo restores IDs and final text', a.redo() && state(a) === after && indexesMatch(a));
   }
@@ -1606,7 +1636,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     eq('queued old find slices stop scanning', oldMatches.length, partialCount);
     ok('queued old find slices leave the new document results intact',
       finder.done && finder.matchPos === 0 && finder.matches.length === 1 &&
-      finder.matches[0].snapshot.block === a.doc.getBlock(0) && finder.matches[0].snapshot.raw === nextText);
+      finder.matches[0].snapshot.block === a.blocks[0] && finder.matches[0].snapshot.raw === nextText);
   }
   {
     const a = engine('paragraph\n\n'.repeat(16000) + 'end');
@@ -1614,7 +1644,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
     MF.relex = function (raw, ...args) { calls.push(raw); return relex(raw, ...args); };
     try { a.applyEdit(24000, 'plain edit\n'); } finally { MF.relex = relex; }
     eq('large document plain paragraph edit lexes just the edited block', JSON.stringify(calls), '["plain edit\\n"]');
-    eq('plain edit records one block', a.undoStack[0].beforeCount, 1);
+    eq('plain edit records one block', a.doc.undoStack[0].beforeCount, 1);
   }
   {
     /* Stage 3: cancellable chunked lex & HeightMap reset generation */

@@ -21,7 +21,7 @@ const ENTRY_SCRIPTS = [
   'js/height-map.js', 'js/virtualizer.js', 'js/document-model.js', 'js/serializer.js',
   'js/editor.js', 'js/editor-widgets.js', 'js/editor-history.js', 'js/editor-selection.js',
   'js/platform.js', 'js/typora-themes.js', 'node_modules/mermaid/dist/mermaid.min.js',
-  'js/find-replace.js', 'js/document-session.js', 'js/desktop-requests.js', 'js/app.js', 'js/app-document.js', 'js/app-recovery.js', 'js/app-chrome.js',
+  'js/find-replace.js', 'js/document-session.js', 'js/desktop-requests.js', 'js/app.js', 'js/document-view.js', 'js/app-document.js', 'js/app-recovery.js', 'js/app-chrome.js',
   'js/extra entry.js',
 ];
 const ENTRY_FILES = [...ENTRY_SCRIPTS, 'node_modules/katex/dist/katex.min.css',

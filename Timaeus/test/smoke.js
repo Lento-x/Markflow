@@ -544,7 +544,7 @@ async function runSmoke() {
     a.editor.commit(false);
     const after = a.serialize();
     result.edit = after.startsWith('编辑 ' + body) && after.endsWith(definitions) &&
-      !window.MF.blockRaw(a.li, a.blocks[bodyIdx]).includes(largePng);
+      !window.MF.blockText(a.li, a.blocks[bodyIdx]).includes(largePng);
 
     const exportDoc = new DOMParser().parseFromString(a.buildExportHtml(), 'text/html');
     const exportImages = exportDoc.body.querySelectorAll('img');
@@ -1241,7 +1241,8 @@ async function runSmoke() {
       const documentGuard = docResolved && box.textContent === 'second';
       a._docId = docId;
       await update('old block');
-      const block = a.blocks[idx], blockId = block.id;
+      // Simulate a model-side identity change, bypassing the protected UI view.
+      const block = a.doc.getBlock(idx), blockId = block.id;
       block.id = -1;
       const blockResolved = await settle('old block');
       const blockGuard = blockResolved && box.textContent === 'second';
@@ -1718,7 +1719,7 @@ async function runSmoke() {
     a.openFind();
     await new Promise(resolve => setTimeout(resolve, 0));
     const newResults = finder.done && finder.matchPos === 0 && finder.matches.length === 1 &&
-      finder.matches[0].snapshot.block === a.doc.getBlock(0) && finder.matches[0].snapshot.raw === nextText;
+      finder.matches[0].snapshot.block === a.blocks[0] && finder.matches[0].snapshot.raw === nextText;
     const oldScanStopped = oldMatches.length === partialCount;
     const mirrors = ['matches', 'matchPos', 'findCase', 'findWord', 'findRegex', '_findDone', '_findToken']
       .filter(field => field in a);

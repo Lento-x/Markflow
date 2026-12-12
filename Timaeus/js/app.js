@@ -69,10 +69,9 @@
     this.editor = null;
   }
 
-  // Existing editor and renderer callers share the live document arrays.
+  // Object-valued fields are narrowed separately in document-view.js.
   var documentFields = {
-    li: 'li', blocks: 'blocks', idIndex: 'idIndex', refs: 'refs', _sourceLines: 'sourceLines',
-    undoStack: 'undoStack', redoStack: 'redoStack', _revision: 'revision', _changeSeq: 'changeSeq',
+    _revision: 'revision', _changeSeq: 'changeSeq',
     _charCount: 'charCount', _wordCount: 'wordCount', _countsReady: 'countsReady'
   };
   Object.keys(documentFields).forEach(function (key) {
@@ -121,7 +120,7 @@
     this.applyTheme(this.settings.theme);
 
     this.virt = new MF.Virtualizer({
-      scroller: d.scroller, content: d.content,
+      scroller: d.scroller, content: d.content, blockView: MF.readDocumentData,
       estimate: function (b, k) { return self.estimate(b, k); },
       create: function (b, i, el) { self.createBlock(b, i, el); },
       onRange: function (first) { self.updateScrollStatus(); self.updateOutlineActive(first); },
@@ -140,10 +139,10 @@
         getDocId: function () { return self._docId; },
         getRevision: function () { return self.doc.revision; },
         getChangeSeq: function () { return self.doc.changeSeq; },
-        getLi: function () { return self.doc.li; },
+        getLi: function () { return self.li; },
         getPartitionEpoch: function () { return self.doc.partitionEpoch; },
         blockCount: function () { return self.doc.blockCount(); },
-        getBlock: function (idx) { return self.doc.getBlock(idx); },
+        getBlock: function (idx) { return MF.readDocumentData(self.doc.getBlock(idx)); },
         getBlockText: function (blockOrIdx) {
           var block = typeof blockOrIdx === 'number' ? self.doc.getBlock(blockOrIdx) : blockOrIdx;
           return MF.blockText(self.doc.li, block);
@@ -212,11 +211,12 @@
         getRevision: function () { return self.doc.revision; },
         getPartitionEpoch: function () { return self.doc.partitionEpoch; },
         blockCount: function () { return self.doc.blockCount(); },
-        getBlock: function (idx) { return self.doc.getBlock(idx); },
+        getBlock: function (idx) { return MF.readDocumentData(self.doc.getBlock(idx)); },
         getBlockText: function (blockOrIdx) {
           var block = typeof blockOrIdx === 'number' ? self.doc.getBlock(blockOrIdx) : blockOrIdx;
           return MF.blockText(self.doc.li, block);
         },
+        searchTextAt: idx => self.doc.searchTextAt(idx),
         getBlockCharLen: function (block) { return MF.blockCharLen(self.doc.li, block); },
         indexOfId: function (id) { return self.doc.indexOfId(id); },
         applyEdit: function (idx, newRaw) { return self.applyEdit(idx, newRaw); },
@@ -668,6 +668,7 @@
   MF.App = App;
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
     require('./document-model.js');
+    require('./document-view.js');
     require('./document-session.js');
     require('./app-document.js');
     require('./app-recovery.js');

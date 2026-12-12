@@ -27,6 +27,8 @@
   function Virtualizer(o) {
     this.scroller = o.scroller;
     this.content = o.content;
+    // Estimate heights in bulk before reading individual blocks through the UI view.
+    this.blockView = o.blockView || (blocks => blocks);
     this.blocks = [];
     this.li = null;
     this.opts = o.opts || {};
@@ -68,7 +70,7 @@
   Virtualizer.prototype.setDocument = function (li, blocks, resetHeights) {
     var savedSt = this.getScrollTop();
     this.li = li;
-    this.blocks = blocks;
+    this.blocks = this.blockView(blocks);
     this.releaseAll();
     this.heights.rebuild(blocks, this.estimate, !!resetHeights);
     this._resetScrollPage(savedSt);
@@ -83,7 +85,7 @@
    */
   Virtualizer.prototype.setBlocks = function (blocks) {
     var savedSt = this.getScrollTop();
-    this.blocks = blocks;
+    this.blocks = this.blockView(blocks);
     this.releaseAll();
     this.heights.rebuild(blocks, this.estimate);
     this._resetScrollPage(savedSt);
@@ -116,7 +118,7 @@
     var prevAnchorOff = (savedSt - off) - this.heights.prefix(prevAnchorIdx);
     var editStrictlyAbove = prevAnchorIdx >= idx + removedCount;
 
-    this.blocks = blocks;
+    this.blocks = this.blockView(blocks);
     for (var i = idx; i < idx + removedCount; i++) {
       var el = this.nodes.get(i);
       if (el) { this._recycle(el); this.nodes.delete(i); }

@@ -145,7 +145,7 @@
     var oldTop = this.virt.visibleRange().first;
     var anchor = this.doc.sourceLineOf(Math.max(0, oldTop));
     var repartitioned = this.doc.setSyntax(this.settings);
-    this.virt.setDocument(this.li, this.blocks, true);
+    this.virt.setDocument(this.li, this.doc.blocks, true);
     if (repartitioned) {
       var idx = this.doc.sourceLines.indexAt(anchor - 1);
       if (idx !== oldTop) this.virt.scrollToIndex(idx, 'start');
@@ -166,7 +166,7 @@
     document.body.classList.toggle('source-mode', m === 'source');
     this.dom.stMode.textContent = m === 'source' ? '源码' : '实时';
     this.updateChrome();
-    this.virt.setDocument(this.li, this.blocks, true);
+    this.virt.setDocument(this.li, this.doc.blocks, true);
     if (this.blocks.length && anchorBlock > 0) {
       this.virt.scrollToIndex(Math.min(anchorBlock, this.blocks.length - 1), 'start');
     }
@@ -378,8 +378,8 @@
 
   App.prototype.buildOutline = function () {
     var out = [];
-    for (var i = 0; i < this.blocks.length; i++) {
-      var b = this.blocks[i];
+    for (var i = 0; i < this.doc.blockCount(); i++) {
+      var b = this.doc.getBlock(i);
       if (b.type === 'heading') {
         out.push({ id: b.id, idx: i, level: b.level || 1, text: b.text || MF.stripInline(MF.blockText(this.li, b)) });
       }
@@ -456,8 +456,8 @@
       var needle = '[^' + footnote[2] + ']' + (definition ? ':' : '');
       var renderedId = 'id="' + MF.escapeHtml(anchor) + '"';
       var opts = this.renderOpts();
-      for (var i = 0; i < this.blocks.length; i++) {
-        var b = this.blocks[i];
+      for (var i = 0; i < this.doc.blockCount(); i++) {
+        var b = this.doc.getBlock(i);
         if (definition && !/^(footnote|quote|list)$/.test(b.type)) continue;
         if (/^(blank|code|html|refdef)$/.test(b.type) || !MF.blockText(this.li, b).includes(needle)) continue;
         if (!MF.renderBlock(this.li, b, opts, 0).includes(renderedId)) continue;
@@ -482,7 +482,7 @@
   /* ---------------- counts / status / stats popover ---------------- */
   App.prototype.scheduleCounts = function () { var self = this; clearTimeout(this._cntT); this._cntT = setTimeout(function () { self.computeCounts(); }, 300); };
   App.prototype.computeCounts = function () {
-    var blocks = this.blocks, li = this.li;
+    var blocks = this.doc.blocks, li = this.li;
     var docId = this._docId, revision = this._revision, epoch = this.doc.partitionEpoch, token = ++this._countsToken;
     var chars = 0, n = blocks.length, i;
     for (i = 0; i < n; i++) if (!blocks[i].empty) chars += MF.blockCharLen(li, blocks[i]);
@@ -959,7 +959,7 @@
     else this.refreshSettingsView();
   };
   App.prototype.refreshSettingsView = function () {
-    if (this.blocks.length && !this.editor.isEditing()) this.virt.setDocument(this.li, this.blocks, true);
+    if (this.blocks.length && !this.editor.isEditing()) this.virt.setDocument(this.li, this.doc.blocks, true);
     else this.virt.invalidateAll();
   };
   App.prototype.applySettings = function () {
@@ -1139,7 +1139,7 @@
   /* ---------------- export / print ---------------- */
   App.prototype.buildExportHtml = function () {
     if (!this.commitActiveEdit()) return null;
-    var body = MF.renderDocument(this.li, this.blocks, Object.assign(this.renderOpts(), { forExport: true }));
+    var body = MF.renderDocument(this.li, this.doc.blocks, Object.assign(this.renderOpts(), { forExport: true }));
     var computed = getComputedStyle(document.documentElement);
     var names = ['--prose-font', '--heading-font', '--mono-font', '--font-size', '--line-height', '--line-width', '--bg', '--bg-image', '--fg', '--muted', '--accent', '--border', '--code-bg', '--code-bar', '--quote', '--quote-border-w', '--heading-rule', '--h1-size', '--h2-size', '--h3-size', '--h4-size', '--h5-size', '--h6-size', '--mark', '--link-underline', '--table-border-w', '--code-radius', '--tok-k', '--tok-s', '--tok-c', '--tok-n', '--tok-f', '--tok-t', '--tok-b', '--tok-a', '--tok-v', '--tok-d', '--tok-h'];
     var vars = names.map(function (name) { return name + ':' + computed.getPropertyValue(name).trim(); }).join(';');

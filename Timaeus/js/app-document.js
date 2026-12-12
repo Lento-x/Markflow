@@ -147,7 +147,7 @@
       this.editor.lastIndex = -1;
       this._lastOpenMs = performance.now() - t0;
       this.virt.setScrollTop(0);
-      this.virt.setDocument(this.li, this.blocks, true);
+      this.virt.setDocument(this.li, this.doc.blocks, true);
       if (this.filePath) {
         try {
           var scrollMap = JSON.parse(localStorage.getItem('markflow.scroll') || '{}') || {};
@@ -621,7 +621,7 @@
     } catch (error) {
       this._outlineClean = false;
       try {
-        this.virt.setDocument(this.li, this.blocks, true);
+        this.virt.setDocument(this.li, this.doc.blocks, true);
         if (opts.scrollTop != null) this.virt.setScrollTop(opts.scrollTop);
       } catch (rebuildError) {
         this.toast('修改已保留，但视图刷新失败。请另存副本后重新打开。', 'error');
@@ -659,8 +659,8 @@
     }
 
     if (!opts.silent) {
-      if (receipt.fullRefresh || receipt.touchesRefs || !this.virt.replaceRange) this.virt.setDocument(this.li, this.blocks);
-      else this.virt.replaceRange(this.blocks, idx, count, receipt.inserted);
+      if (receipt.fullRefresh || receipt.touchesRefs || !this.virt.replaceRange) this.virt.setDocument(this.li, this.doc.blocks);
+      else this.virt.replaceRange(this.doc.blocks, idx, count, receipt.inserted);
 
       if (receipt.fullRefresh && opts.scrollTop != null && opts.scrollTop !== this.virt.getScrollTop()) {
         this.virt.setScrollTop(opts.scrollTop);
@@ -679,7 +679,7 @@
 
   App.prototype._replaceBlocks = function (idx, count, blocks, silent, exact) {
     var receipt = this.doc.replaceBlocks(idx, count, blocks, { stage: true, exact: exact });
-    return this._applyModelReceipt(receipt, { stage: true, silent: silent }) ? receipt.inserted : null;
+    return this._applyModelReceipt(receipt, { stage: true, silent: silent }) ? receipt.inserted.map(MF.readDocumentData) : null;
   };
 
   App.prototype.applyEdit = function (idx, newRaw) { return this._splice(idx, newRaw, true); };
@@ -730,7 +730,8 @@
   App.prototype.applyBatchReplace = function (replaceBlock) {
     if (!this.blocks.length) return 0;
     var savedScroll = this.virt.getScrollTop();
-    var receipt = this.doc.applyBatchReplace(replaceBlock);
+    // The find host only needs text. Keep full records inside the model.
+    var receipt = this.doc.applyBatchReplace(raw => replaceBlock(raw));
     return this._applyModelReceipt(receipt, { scrollTop: savedScroll }) ? receipt.totalReplaced : 0;
   };
 
