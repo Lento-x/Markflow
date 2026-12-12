@@ -9,7 +9,7 @@ const WARMUPS = 1;
 const SAMPLES = 9;
 const METRICS = ['modelMs', 'viewportMs', 'frameMs'];
 // At 100% zoom, Chromium caps the scroll range before the 20 MiB tail is visible.
-const ZOOM_FACTOR = 0.625;
+const ZOOM_FACTOR = process.env.TIMAEUS_BENCH_ZOOM === '100' ? 1 : 0.625;
 
 // Runs in the real renderer via executeJavaScript. Keep dependencies inside this function.
 async function benchmarkRenderer({ warmups, samples }) {
