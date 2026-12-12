@@ -23,26 +23,138 @@
   }
 
   /* ---- Browser fallback (Chromium File System Access API) ---- */
-  var handles = Object.create(null);
+  var handles = new Map();
+  var activePath = null;
+  // Uninstalled candidates live as long as their receipts. Window metadata pins installed files.
+  var candidates = new FinalizationRegistry(function (path) { handles.delete(path); });
   var TYPES = [{ description: 'Markdown', accept: { 'text/markdown': ['.md', '.markdown', '.mdown', '.txt'] } }];
-  function supported() { return typeof global.showOpenFilePicker === 'function'; }
+  function register(h, file, version, result) {
+    var path = 'browser-file:' + global.crypto.randomUUID();
+    var entry = { handle: h, version: version, pending: Promise.resolve() };
+    var receipt = Object.assign({ path: path, name: file.name, bytes: version.size, mtime: version.mtime }, result);
+    handles.set(path, entry);
+    candidates.register(receipt, path, entry);
+    return receipt;
+  }
+
+  function activate(path) {
+    if (path === activePath) return;
+    if (activePath) handles.delete(activePath);
+    var entry = handles.get(path);
+    activePath = entry ? path : null;
+    if (entry) candidates.unregister(entry);
+  }
+
+  function queueWrite(entry, write) {
+    // A queued write retains its entry even after a different document is installed.
+    var pending = entry.pending.then(write);
+    entry.pending = pending.catch(function () {});
+    return pending;
+  }
+
+  async function digest(bytes) {
+    var hash = await global.crypto.subtle.digest('SHA-256', bytes);
+    return new Uint8Array(hash).join(',');
+  }
+
+  async function snapshot(h, includeText) {
+    try {
+      var file = await h.getFile();
+      var bytes = await file.arrayBuffer();
+      var version = { size: file.size, mtime: file.lastModified, digest: await digest(bytes) };
+      return { file: file, version: version, text: includeText ? new TextDecoder().decode(bytes) : undefined };
+    } catch (err) {
+      if (err.name === 'NotFoundError') return null;
+      throw err;
+    }
+  }
+
+  function matches(current, version) {
+    return current && version && current.version.size === version.size &&
+      current.version.mtime === version.mtime && current.version.digest === version.digest;
+  }
+
+  function failure(err) {
+    return err.name === 'AbortError' ? null : { error: err.message || String(err) };
+  }
+
+  function conflict(entry, current) {
+    if (entry) entry.conflictVersion = current ? current.version : null;
+    return { code: 'external-modified', error: current ? '文件已在其他程序中修改' : '文件已被移除' };
+  }
 
   async function pickOpen() {
-    if (!supported()) { alert('当前浏览器不支持文件访问 API。请使用桌面版，或在 http(s) 下使用 Chromium 浏览器。'); return null; }
-    var [h] = await global.showOpenFilePicker({ types: TYPES, multiple: false });
-    var f = await h.getFile(); var text = await f.text();
-    handles[f.name] = h;
-    return { path: f.name, name: f.name, text: text, bytes: f.size, mtime: f.lastModified };
+    if (typeof global.showOpenFilePicker !== 'function') { alert('当前浏览器不支持文件访问 API。请使用桌面版，或在 http(s) 下使用 Chromium 浏览器。'); return null; }
+    try {
+      var [h] = await global.showOpenFilePicker({ types: TYPES, multiple: false });
+      var current = await snapshot(h, true);
+      if (!current) return conflict(null, current);
+      return register(h, current.file, current.version, { text: current.text });
+    } catch (err) { return failure(err); }
   }
-  async function writeHandle(h, text) {
-    var w = await h.createWritable(); await w.write(text); await w.close();
-    var f = await h.getFile(); return { bytes: f.size, mtime: f.lastModified };
+
+  async function commit(h, text, expected, entry) {
+    var bytes = new TextEncoder().encode(text);
+    var expectedDigest = await digest(bytes);
+    var w = await h.createWritable();
+    var closed = false;
+    try {
+      await w.write(bytes);
+      var current = await snapshot(h);
+      if (!matches(current, expected)) return conflict(entry, current);
+      await w.close();
+      closed = true;
+    } finally {
+      if (!closed) {
+        try { await w.abort(); } catch (err) {}
+      }
+    }
+    var saved = await snapshot(h);
+    if (!saved || saved.version.digest !== expectedDigest) return conflict(entry, saved);
+    if (entry) {
+      entry.version = saved.version;
+      entry.conflictVersion = null;
+    }
+    return saved;
   }
-  async function pickSave(name, text) {
-    if (!supported()) { downloadBlob(name, text); return { path: name, name: name, bytes: text.length }; }
-    var h = await global.showSaveFilePicker({ suggestedName: name || 'Untitled.md', types: TYPES });
-    var r = await writeHandle(h, text); var f = await h.getFile(); handles[f.name] = h;
-    return Object.assign({ path: f.name, name: f.name }, r);
+
+  async function save(path, text, expectedMtime, force) {
+    var entry = handles.get(path);
+    if (!entry) return { error: '文件句柄已失效，请重新打开文件或使用“另存为”' };
+    try {
+      return await queueWrite(entry, async function () {
+        var expected = force ? entry.conflictVersion : entry.version;
+        var current = await snapshot(entry.handle);
+        if (!matches(current, expected) || (!force && expectedMtime != null && expectedMtime !== expected.mtime)) {
+          return conflict(entry, current);
+        }
+        var saved = await commit(entry.handle, text, current.version, entry);
+        if (saved.error) return saved;
+        return { ok: true, path: path, name: saved.file.name, bytes: saved.version.size, mtime: saved.version.mtime };
+      });
+    } catch (err) { return failure(err); }
+  }
+
+  async function pickSave(name, text, sourcePath) {
+    try {
+      if (typeof global.showSaveFilePicker !== 'function') {
+        downloadBlob(name, text);
+        return { code: 'download-requested', error: '已请求下载，浏览器无法确认文件已写入' };
+      }
+      var source = handles.get(sourcePath);
+      var h = await global.showSaveFilePicker({ suggestedName: name || 'Untitled.md', types: TYPES });
+      async function write(entry) {
+        var current = await snapshot(h);
+        if (!current || (entry && !matches(current, entry.version))) return conflict(entry, current);
+        var saved = await commit(h, text, current.version, entry);
+        if (saved.error) return saved;
+        return register(h, saved.file, saved.version, { ok: true });
+      }
+      if (source && await h.isSameEntry(source.handle)) {
+        return await queueWrite(source, function () { return write(source); });
+      }
+      return await write(null);
+    } catch (err) { return failure(err); }
   }
   function downloadBlob(name, text) {
     var blob = new Blob([text], { type: 'text/markdown' });
@@ -57,14 +169,10 @@
     onSettingsUpdated: function () { return function () {}; },
     open: pickOpen,
     read: async function () { return null; },
-    save: async function (p, text) {
-      var h = handles[p];
-      if (h) { var r = await writeHandle(h, text); return Object.assign({ ok: true, path: p }, r); }
-      return pickSave(p, text);
-    },
-    saveAs: function (name, text) { return pickSave(name, text); },
+    save: save,
+    saveAs: pickSave,
     export: async function (name, text) {
-      if (!supported()) { downloadBlob(name, text); return { path: name, name: name }; }
+      if (typeof global.showSaveFilePicker !== 'function') { downloadBlob(name, text); return { path: name, name: name }; }
       var h = await global.showSaveFilePicker({ suggestedName: name });
       var w = await h.createWritable(); await w.write(text); await w.close();
       return { path: h.name, name: h.name };
@@ -75,7 +183,7 @@
     recent: async function () { return []; },
     clearRecent: async function () { return []; },
     setTitle: async function (t) { document.title = t; return true; },
-    setWindowFile: async function () { return false; },
+    setWindowFile: async function (info) { activate(info && info.path); return false; },
     setThemeBg: async function () { return false; },
     focusWindowByFile: async function () { return false; },
     newWindow: async function () { global.open(global.location.href, '_blank'); return true; },
