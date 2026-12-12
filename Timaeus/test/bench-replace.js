@@ -71,7 +71,15 @@ for (const replacement of ['word', '# head']) {
   }
 }
 for (const source of ['item\n\n' + 'same\n\n'.repeat(2000) + 'item', 'item\n\nbody\n\nitem\n',
-  '[ref]: item\n\n[ref]\n', 'item\n' + '\n'.repeat(100) + 'item']) {
+  '[ref]: https://example.org/item\n\n[ref]\n', 'item\n' + '\n'.repeat(100) + 'item']) {
   run(source, source.includes('body') ? '~~~' : 'word');
 }
-console.log('Sparse, fence, reference and blank-line comparisons passed.');
+const table = '| item | B |\n| --- | --- |\n| item | C |\n';
+const switching = load(table);
+assert.equal(switching.applyBatchReplace(raw => FindReplace.replaceAllInText(raw, 'word', matcher)).totalReplaced, 2);
+switching.setSyntax({ tables: false });
+assert.ok(switching.undo());
+assert.equal(switching.serialize(), table);
+assert.ok(switching.redo());
+assert.equal(switching.serialize(), table.replaceAll('item', 'word'));
+console.log('Sparse, fence, reference, blank-line and syntax comparisons passed.');

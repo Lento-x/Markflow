@@ -8,7 +8,7 @@ const { app } = require('electron');
 const WARMUPS = 1;
 const SAMPLES = 9;
 const METRICS = ['modelMs', 'viewportMs', 'frameMs'];
-// At 100% zoom, Chromium caps the scroll range before the 20 MiB tail is visible.
+// Keep the historical zoom by default. Use TIMAEUS_BENCH_ZOOM=100 for the normal viewport.
 const ZOOM_FACTOR = process.env.TIMAEUS_BENCH_ZOOM === '100' ? 1 : 0.625;
 
 // Runs in the real renderer via executeJavaScript. Keep dependencies inside this function.
