@@ -107,7 +107,8 @@
       if (key === "'") return rawText.slice(start + full.length);
       if (key.charAt(0) === '<' && key.charAt(key.length - 1) === '>') {
         var name = key.slice(1, -1);
-        return groups && groups[name] !== undefined ? groups[name] : '';
+        if (!groups) return token;
+        return groups[name] !== undefined ? groups[name] : '';
       }
       var num = parseInt(key, 10);
       if (num >= 1 && num < matchObj.length) return matchObj[num] !== undefined ? matchObj[num] : '';

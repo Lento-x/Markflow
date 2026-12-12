@@ -712,6 +712,14 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   eq('find whole-word works on CJK', FR.findInText('这是数据与数据库', mCjkWord).length, 2);
   const mBadRe = FR.compileMatcher('([unclosed', { regex: true });
   ok('find invalid regex reports error', !!mBadRe.error);
+  for (const source of ['foo', '(?<x>foo)', 'foo(?<x>bar)?']) {
+    const matcher = FR.compileMatcher(source, { regex: true });
+    const template = "$<x> $<missing> $$ $& $` $'";
+    const expected = 'afoob'.replace(new RegExp(source), template);
+    const hit = FR.findInText('afoob', matcher)[0];
+    eq('single replacement follows JS ' + source, 'a' + FR.expandReplacement('afoob', hit, template, matcher) + 'b', expected);
+    eq('all replacement follows JS ' + source, FR.replaceAllInText('afoob', template, matcher).text, expected);
+  }
   const mZero = FR.compileMatcher('a*', { regex: true });
   eq('find zero-length regex terminates safely', FR.findInText('baab', mZero).map(x => x.text).join(','), 'aa');
   const mCap = FR.compileMatcher('v(\\d+)\\.(\\d+)', { regex: true });
