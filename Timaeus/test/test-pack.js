@@ -27,7 +27,7 @@ const ENTRY_SCRIPTS = [
 const ENTRY_FILES = [...ENTRY_SCRIPTS, 'node_modules/katex/dist/katex.min.css',
   'css/app.css', 'css/imported.css', 'css/fonts/example.woff2'];
 const RUNTIME_FILES = [...ENTRY_FILES, 'electron/preload.js', 'electron/handlers.js',
-  'electron/document-ipc.js', 'electron/managed-images.js', 'electron/recovery.js', 'electron/document-store.js', 'electron/text-codec.js', 'electron/quit-coordinator.js',
+  'electron/document-ipc.js', 'electron/managed-images.js', 'electron/recovery.js', 'electron/document-store.js', 'electron/text-codec.js', 'electron/quit-coordinator.js', 'electron/desktop-ipc.js',
   'assets/icon.png', 'assets/typora-themes/night.css'];
 const ENTRY_HTML = `<!doctype html>
 <!-- <script src="ignored-comment.js"></script> -->

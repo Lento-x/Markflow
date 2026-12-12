@@ -34,7 +34,7 @@ function createQuitCoordinator({ listWindows, epoch, focus, authorize, validate,
       }
       if (!current(request)) return;
       const valid = await Promise.race([
-        Promise.all(Array.from(cohort, ([w, entry]) => validate(w, id, entry.epoch, entry.permit))),
+        Promise.all(Array.from(cohort, ([w, entry]) => validate(w, id, entry.epoch, entry.permit, controller.signal))),
         aborted
       ]);
       if (!valid?.every(Boolean) || !current(request)) return;

@@ -21,6 +21,13 @@ if (!hidePageUntilThemed()) {
   observer.observe(document, { childList: true });
 }
 
+let registered = false;
+function subscribe(channel, callback) {
+  const handler = (_event, value) => callback(value);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
+
 contextBridge.exposeInMainWorld('markflow', {
   isElectron: true,
   open: (defaultPath, opts) => ipcRenderer.invoke('doc:open', opts ? Object.assign({ defaultPath }, opts) : defaultPath),
@@ -39,10 +46,12 @@ contextBridge.exposeInMainWorld('markflow', {
   setThemeBg: (color) => { revealPage(); return ipcRenderer.invoke('win:themeBg', color); },
   loadSettingsSync: () => ipcRenderer.sendSync('settings:getSync'),
   patchSettings: patch => ipcRenderer.invoke('settings:patch', patch),
-  onSettingsUpdated: (cb) => {
-    const handler = (_event, settings) => cb(settings);
-    ipcRenderer.on('settings:updated', handler);
-    return () => ipcRenderer.removeListener('settings:updated', handler);
+  onSettingsUpdated: cb => subscribe('settings:updated', cb),
+  onMenu: cb => subscribe('menu:action', cb),
+  registerDesktop: dispatch => {
+    if (registered || typeof dispatch !== 'function') return;
+    registered = true;
+    require('./desktop-ipc').bindDesktop(ipcRenderer, dispatch);
   },
   focusWindowByFile: (p) => ipcRenderer.invoke('win:focusFile', p),
   newWindow: (opts) => ipcRenderer.invoke('win:new', opts),
@@ -58,7 +67,5 @@ contextBridge.exposeInMainWorld('markflow', {
   recovery: (op, data) => ipcRenderer.invoke('draft:request', { op, data }),
   saveImage: (docPath, dataBase64, ext) => ipcRenderer.invoke('doc:saveImage', { docPath, dataBase64, ext }),
   pickImage: (docPath) => ipcRenderer.invoke('doc:pickImage', docPath),
-  pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (_) { return ''; } },
-  onMenu: (cb) => { const h = (e, a) => cb(a); ipcRenderer.on('menu:action', h); return () => ipcRenderer.removeListener('menu:action', h); },
-  onOpenPath: (cb) => { const h = (e, p) => cb(p); ipcRenderer.on('open-path', h); return () => ipcRenderer.removeListener('open-path', h); }
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (_) { return ''; } }
 });

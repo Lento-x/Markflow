@@ -8,7 +8,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { setImmediate: tick, setTimeout: wait } = require('node:timers/promises');
-const vm = require('node:vm');
 
 const ipc = new Map();
 const app = Object.assign(new EventEmitter(), {
@@ -34,16 +33,15 @@ class MockWindow extends EventEmitter {
     this.backgroundColor = backgroundColor;
     this.bounds = { width, height, x: 0, y: 0 };
     this.page = {};
-    require('./desktop-page')({ window: this.page });
     this.sent = [];
     this.webContents = Object.assign(new EventEmitter(), {
       window: this, mainFrame: {},
       isDestroyed: () => this.isDestroyed(),
       isCrashed: () => !!this.crashed,
       setWindowOpenHandler() {},
-      send: (...args) => this.sent.push(args),
-      executeJavaScript: async source => vm.runInNewContext(source, { window: this.page })
+      send: (...args) => this.sent.push(args)
     });
+    require('./desktop-page')({ window: this.page }, this.webContents, (channel, ...args) => ipc.get(channel)(...args));
   }
 
   getBounds() { return this.bounds; }
@@ -108,7 +106,7 @@ function invoke(name, arg, window = global.__markflowWindows.getWindows()[0]) {
 function invokeSync(name, arg, window, ...options) {
   let reply;
   const event = {
-    sender: window?.webContents,
+    sender: window?.webContents, senderFrame: window?.webContents.mainFrame,
     set returnValue(value) {
       assert.equal(reply, undefined, 'a synchronous IPC can only reply once');
       reply = value;
@@ -369,6 +367,9 @@ test('disk persistence and window lifecycle through Electron IPC', async t => {
       const frame = { sender: owner.webContents, senderFrame: {} };
       assert.equal((await ipc.get('doc:save')(frame, payload)).code, 'window-expired');
       assert.equal(await ipc.get('win:close')(frame), false);
+      assert.equal(await ipc.get('win:new')(frame, {}), false);
+      assert.equal((await ipc.get('folder:list')(frame, dir)).code, 'window-expired');
+      assert.equal((await ipc.get('settings:patch')(frame, { data: { theme: 'dark' } })).ok, false);
       assert.equal((await invoke('doc:save', { ...payload, text: [] }, owner)).code, 'invalid-request');
       owner.webContents.emit('did-start-navigation', {}, '', false, true);
       assert.equal((await invoke('doc:save', payload, owner)).code, 'target-denied');

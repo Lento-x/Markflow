@@ -117,5 +117,9 @@
     return 'cancel';
   }
 
-  window.MF.desktop = Object.freeze({ open, pending, confirm, save, quit: quitInRenderer });
+  const operations = Object.freeze({ open, pending, confirm, save, quit: quitInRenderer });
+  window.PF?.registerDesktop?.((method, args) => {
+    if (!Object.hasOwn(operations, method)) throw new Error('Unknown desktop request');
+    return operations[method](...args);
+  });
 })(window);

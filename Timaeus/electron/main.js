@@ -8,7 +8,7 @@ if (process.env.ELECTRON_RUN_AS_NODE) {
   child.on('exit', (code) => process.exit(code == null ? 0 : code));
   return;
 }
-const { app, BrowserWindow, Menu, shell, dialog, screen } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, screen, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -16,6 +16,7 @@ const { registerHandlers, getRecent, clearRecent, writeProfileJson } = require('
 const { createQuitCoordinator } = require('./quit-coordinator');
 
 const windows = new Set();
+const desktop = require('./desktop-ipc').createDesktopIPC(ipcMain, w => getMeta(w).rendererEpoch);
 const windowMeta = new WeakMap();
 let lastFocusedWin = null;
 let cachedThemeBg = null;
@@ -260,10 +261,9 @@ async function runPendingOpen(w, meta) {
   const request = meta.pendingOpen;
   if (!request || request.started || !rendererAvailable(w, meta)) return;
   request.started = true;
-  const argument = JSON.stringify(request.path).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   try {
     // Await the open itself so canceling before doc:read still releases the path.
-    const result = await w.webContents.executeJavaScript(`window.MF.desktop.open(${argument})`);
+    const result = await desktop.request(w, 'open', [request.path]);
     if (meta.pendingOpen !== request || w.isDestroyed()) return;
     if (result === null) meta.rendererFailed = true;
     // Keep the successful path reserved if the renderer's win:setFile is still in flight.
@@ -311,7 +311,7 @@ async function confirmCloseWindow(w, opts) {
   const sameRenderer = () => rendererAvailable(w, meta) && meta.rendererEpoch === epoch;
   try {
     if (sameRenderer()) {
-      const reported = await w.webContents.executeJavaScript(`window.MF.desktop.pending()`);
+      const reported = await desktop.request(w, 'pending');
       if (sameRenderer() && typeof reported === 'boolean') {
         dirty = reported;
         rendererAlive = true;
@@ -324,20 +324,20 @@ async function confirmCloseWindow(w, opts) {
   focusWindow(w);
   if (rendererAlive) {
     try {
-      const outcome = await w.webContents.executeJavaScript(
-        'window.MF.desktop.confirm(' + JSON.stringify({ quitting: !!opts.quitting }) + ')'
-      );
-      if (sameRenderer() && (outcome === 'saved' || outcome === 'discard' || outcome === 'cancel')) return outcome;
-    } catch (_) {}
+      const outcome = await desktop.request(w, 'confirm', [{ quitting: !!opts.quitting }]);
+      if (!sameRenderer()) return 'cancel';
+      if (outcome !== 'fallback') return outcome;
+    } catch (_) { return 'cancel'; }
   }
 
   if (w.isDestroyed()) return 'closed';
   try {
     const r = await showNativeCloseDialog(w, dirty || meta.dirty, opts.quitting);
+    if (w.isDestroyed() || meta.rendererEpoch !== epoch) return 'cancel';
     if (r.response === 1) return 'discard';
     if (r.response === 0 && rendererAvailable(w, meta)) {
       const saveEpoch = meta.rendererEpoch;
-      const saved = await w.webContents.executeJavaScript(`window.MF.desktop.save()`);
+      const saved = await desktop.request(w, 'save');
       if (saved === true && rendererAvailable(w, meta) && meta.rendererEpoch === saveEpoch) return 'saved';
     }
   } catch (_) {}
@@ -354,8 +354,8 @@ function showNativeCloseDialog(w, dirty, quitting, signal) {
   });
 }
 
-function runQuitOperation(w, operation, id) {
-  return w.webContents.executeJavaScript(`window.MF.desktop.quit(${JSON.stringify(operation)}, ${id})`);
+function runQuitOperation(w, operation, id, signal) {
+  return desktop.request(w, 'quit', [operation, id], signal);
 }
 
 async function authorizeQuit(w, id, epoch, signal) {
@@ -364,11 +364,11 @@ async function authorizeQuit(w, id, epoch, signal) {
   const current = () => !signal.aborted && !w.isDestroyed() && meta.rendererEpoch === epoch &&
     available === rendererAvailable(w, meta);
   const fileVersion = meta.fileVersion;
-  let outcome = available ? await runQuitOperation(w, 'prepare', id) : 'unavailable';
+  let outcome = available ? await runQuitOperation(w, 'prepare', id, signal) : 'unavailable';
   if (!current()) return null;
   if (outcome === 'confirm') {
     focusWindow(w);
-    outcome = await runQuitOperation(w, 'confirm', id);
+    outcome = await runQuitOperation(w, 'confirm', id, signal);
   }
   if (!current()) return null;
   if (outcome === 'native' || outcome === 'missing' || outcome === 'unavailable') {
@@ -379,7 +379,7 @@ async function authorizeQuit(w, id, epoch, signal) {
       return response === 1 && meta.fileVersion === fileVersion ? { kind: outcome, fileVersion } : null;
     }
     if (response !== 0 && response !== 1) return null;
-    outcome = await runQuitOperation(w, response === 0 ? 'save' : 'discard', id);
+    outcome = await runQuitOperation(w, response === 0 ? 'save' : 'discard', id, signal);
   }
   return current() && ['clean', 'discard', 'saved'].includes(outcome) ? { kind: 'renderer' } : null;
 }
@@ -389,13 +389,13 @@ const quitCoordinator = createQuitCoordinator({
   epoch: w => getMeta(w).rendererEpoch,
   focus: focusWindow,
   authorize: authorizeQuit,
-  validate(w, id, epoch, permit) {
+  validate(w, id, epoch, permit, signal) {
     const meta = getMeta(w);
     if (w.isDestroyed() || meta.rendererEpoch !== epoch) return false;
     if (permit.kind === 'unavailable') return !rendererAvailable(w, meta) && permit.fileVersion === meta.fileVersion;
     if (!rendererAvailable(w, meta)) return false;
     if (permit.kind === 'missing' && permit.fileVersion !== meta.fileVersion) return false;
-    return runQuitOperation(w, permit.kind === 'missing' ? 'missing' : 'validate', id);
+    return runQuitOperation(w, permit.kind === 'missing' ? 'missing' : 'validate', id, signal);
   },
   release(w, id, epoch) {
     if (!w.isDestroyed() && getMeta(w).rendererEpoch === epoch && rendererAvailable(w, getMeta(w))) {
@@ -480,6 +480,7 @@ function createWindow(opts) {
     meta.ready = false;
     meta.rendererFailed = true;
     meta.rendererEpoch++;
+    desktop.invalidate(w);
     meta.pendingOpen = null;
     meta.pendingAction = null;
     quitCoordinator.cancel();
@@ -490,6 +491,7 @@ function createWindow(opts) {
     themeReady = false;
     meta.ready = false;
     meta.rendererEpoch++;
+    desktop.invalidate(w);
     quitCoordinator.cancel();
     if (meta.pendingOpen?.started) {
       meta.pendingOpen = null;

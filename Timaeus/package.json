@@ -8,7 +8,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node test/test-core.js && node test/test-document-model.js && node test/test-persistence.js && node test/test-platform.js && node test/test-quit.js && node test/test-transition.js && node test/test-image-selection.js && node test/test-store.js && node test/test-recovery.js && node test/test-pack.js",
+    "test": "node test/test-core.js && node test/test-document-model.js && node test/test-persistence.js && node test/test-platform.js && node test/test-quit.js && node test/test-desktop-ipc.js && node test/test-transition.js && node test/test-image-selection.js && node test/test-store.js && node test/test-recovery.js && node test/test-pack.js",
     "smoke": "electron . --smoke",
     "bench:replace": "node test/bench-replace.js",
     "bench": "node test/bench-large.js",

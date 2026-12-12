@@ -14,18 +14,19 @@ function deferred() {
   return { promise, resolve };
 }
 
-function page(renderer) {
+function page(sender, ipcMain) {
   const document = { body: { inert: false } };
   const events = new Map();
   const window = {
-    __app: renderer,
+    __app: undefined,
     addEventListener: (type, listener) => events.set(type, listener),
     removeEventListener: type => events.delete(type)
   };
-  return require('./desktop-page')({ document, window, events, clearTimeout() {} });
+  return require('./desktop-page')({ document, window, events, clearTimeout() {} }, sender, ipcMain.emit.bind(ipcMain));
 }
 
 async function boot(t) {
+  const ipcMain = new EventEmitter();
   let manager, focused, exited = 0;
   const app = Object.assign(new EventEmitter(), {
     isReady: () => true, whenReady: async () => {}, requestSingleInstanceLock: () => true,
@@ -47,8 +48,7 @@ async function boot(t) {
         isDestroyed: () => this.isDestroyed(),
         isCrashed: () => !!this.crashed,
         setWindowOpenHandler() {},
-        send: (...args) => this.sent.push(args),
-        executeJavaScript: async source => vm.runInNewContext(source, this.page)
+        send: (...args) => this.sent.push(args)
       });
     }
 
@@ -60,7 +60,7 @@ async function boot(t) {
     focus() { focused = this; this.emit('focus'); }
     loadFile() {
       this.webContents.emit('did-start-navigation', {}, '', false, true);
-      this.page = page();
+      this.page = page(this.webContents, ipcMain);
       return Promise.resolve();
     }
     ready(renderer) {
@@ -81,13 +81,14 @@ async function boot(t) {
   }
 
   const electron = {
-    app, dialog, BrowserWindow: MockWindow, screen: { getDisplayMatching: () => null },
+    app, ipcMain, dialog, BrowserWindow: MockWindow, screen: { getDisplayMatching: () => null },
     Menu: { buildFromTemplate: items => items, setApplicationMenu() {} }
   };
   const dependencies = {
     electron,
     fs: { mkdirSync() {}, writeFileSync() {} },
     './handlers': { registerHandlers: opts => { manager = opts.windowManager; }, getRecent: () => [] },
+    './desktop-ipc': require('../electron/desktop-ipc'),
     './quit-coordinator': require('../electron/quit-coordinator')
   };
   const mainSource = fs.readFileSync(require.resolve('../electron/main'), 'utf8');
@@ -297,14 +298,11 @@ test('a dirty update during the final renderer checks cancels all permits', asyn
   const peer = add(renderer());
   const validationStarted = deferred();
   const allowValidation = deferred();
-  const execute = peer.webContents.executeJavaScript;
-  peer.webContents.executeJavaScript = async source => {
-    const result = await execute(source);
-    if (source.endsWith('("validate", 1)')) {
+  peer.page.beforeReply = async (method, args) => {
+    if (method === 'quit' && args[0] === 'validate' && args[1] === 1) {
       validationStarted.resolve();
       await allowValidation.promise;
     }
-    return result;
   };
   app.quit();
   await validationStarted.promise;

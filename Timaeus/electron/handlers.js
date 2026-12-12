@@ -123,10 +123,13 @@ async function savePersistedSettings(settings) {
 
 function registerSettingsHandlers() {
   if (typeof ipcMain.on !== 'function') return;
-  ipcMain.on('settings:getSync', event => { event.returnValue = loadPersistedSettings(); });
+  ipcMain.on('settings:getSync', event => { event.returnValue = senderWin(event) ? loadPersistedSettings() : null; });
   let queue = Promise.resolve(), version = 0;
   ipcMain.handle('settings:patch', (event, patch) => {
+    const owner = senderWin(event);
+    const epoch = owner && windowManager.rendererEpoch(owner);
     const write = async () => {
+      if (!owner || owner.isDestroyed() || windowManager.rendererEpoch(owner) !== epoch) return { ok: false, requestId: patch?.requestId };
       const { data, seed, changedKeys, requestId } = patch || {};
       if (!isSettingsObject(data)) return { ok: false, requestId };
       let current;
@@ -143,7 +146,7 @@ function registerSettingsHandlers() {
       if (!await savePersistedSettings(settings)) return { ok: false, requestId };
       const receipt = { ok: true, requestId, settings, version: ++version };
       for (const w of BrowserWindow.getAllWindows()) {
-        if (w.isDestroyed()) continue;
+        if (w.isDestroyed() || !windowManager.isDocumentWindow(w)) continue;
         const contents = w.webContents;
         if (contents === event.sender || contents.isDestroyed() || contents.isCrashed()) continue;
         try { contents.send('settings:updated', receipt); } catch (_) {}
@@ -158,7 +161,10 @@ function registerSettingsHandlers() {
 function win() { return BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null; }
 function senderWin(e) {
   const w = e && e.sender ? BrowserWindow.fromWebContents(e.sender) : null;
-  return (w && !w.isDestroyed()) ? w : null;
+  if (!w || w.isDestroyed() || w.webContents !== e.sender || e.sender.isDestroyed() ||
+      e.sender.isCrashed() || !e.senderFrame || e.senderFrame !== e.sender.mainFrame ||
+      !windowManager?.isDocumentWindow(w)) return null;
+  return w;
 }
 
 async function prepareHtml(html) {
@@ -224,6 +230,10 @@ function registerHandlers(options) {
   windowManager = (options && options.windowManager) || null;
   registerSettingsHandlers();
   const handle = (ch, fn) => ipcMain.handle(ch, async (e, arg) => {
+    if (!senderWin(e)) {
+      if (ch.startsWith('win:')) return false;
+      return { code: 'window-expired', error: '文档窗口已失效，请重新打开文件。' };
+    }
     try { return await fn(arg, e); }
     catch (err) { return { error: String(err && err.message || err) }; }
   });
@@ -235,7 +245,7 @@ function registerHandlers(options) {
     catch { return false; }
   }
   registerDocumentIPC({ recovery, recoveryEnabled,
-    images, handle, BrowserWindow, dialog, windowManager, store, addRecent });
+    images, handle, senderWin, dialog, windowManager, store, addRecent });
   handle('doc:export', async (a, e) => {
     const r = await dialog.showSaveDialog(senderWin(e), { title: '导出', defaultPath: a.defaultName || 'document.html', filters: a.filters || [{ name: 'HTML 网页', extensions: ['html'] }] });
     if (r.canceled || !r.filePath) return null;

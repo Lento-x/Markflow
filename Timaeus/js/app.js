@@ -616,9 +616,7 @@
       if (!a || !a.action) return;
       self.dispatch(a.action, a.inNewWindow ? { inCurrentWindow: true } : undefined);
     });
-    var unsubOpen = PF.onOpenPath(function (p) { self.openPath(p, { skipFocusOther: true }).catch(function (err) { self.toast('打开失败：' + (err && err.message || err), 'error'); }); });
     if (typeof unsubMenu === 'function') this._unsubs.push(unsubMenu);
-    if (typeof unsubOpen === 'function') this._unsubs.push(unsubOpen);
     if (PF.onSettingsUpdated) this._unsubs.push(PF.onSettingsUpdated(function (receipt) { self.syncDesktopSettings(receipt); }));
     global.addEventListener('unload', function () { self.destroy(); });
     global.addEventListener('beforeunload', function (e) { if (!PF.isElectron && self.dirty) { e.preventDefault(); e.returnValue = ''; } });

@@ -6,15 +6,13 @@ const MD_FILTERS = [
   { name: '所有文件', extensions: ['*'] }
 ];
 
-function registerDocumentIPC({ recovery, recoveryEnabled, images, handle, BrowserWindow, dialog, windowManager, store, addRecent }) {
+function registerDocumentIPC({ recovery, recoveryEnabled, images, handle, senderWin, dialog, windowManager, store, addRecent }) {
   const { readDoc, writeDestination, pathKey } = store;
   const grants = new WeakMap();
   function documentRequest(event) {
     const sender = event.sender;
-    const owner = sender && BrowserWindow.fromWebContents(sender);
-    if (!owner || owner.isDestroyed() || owner.webContents !== sender ||
-        sender.isDestroyed() || sender.isCrashed() || event.senderFrame !== sender.mainFrame ||
-        !windowManager?.isDocumentWindow(owner)) return null;
+    const owner = senderWin(event);
+    if (!owner) return null;
     const frame = sender.mainFrame;
     const epoch = windowManager.rendererEpoch(owner);
     const valid = () => !owner.isDestroyed() && !sender.isDestroyed() && !sender.isCrashed() &&

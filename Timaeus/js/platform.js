@@ -18,7 +18,7 @@
       info: mf.info, openExternal: mf.openExternal, revealInFolder: mf.revealInFolder, pathForFile: mf.pathForFile, typoraRaw: mf.typoraRaw,
       recovery: mf.recovery,
       openFolder: mf.openFolder, listFolder: mf.listFolder, saveImage: mf.saveImage, pickImage: mf.pickImage,
-      onMenu: mf.onMenu, onOpenPath: mf.onOpenPath
+      onMenu: mf.onMenu, registerDesktop: mf.registerDesktop
     };
     return;
   }
@@ -212,7 +212,6 @@
     },
     pickImage: async function () { return null; },
     pathForFile: function (f) { return f.name; },
-    onMenu: function () { return function () {}; },
-    onOpenPath: function () { return function () {}; }
+    onMenu: function () { return function () {}; }
   };
 })(typeof window !== 'undefined' ? window : globalThis);
