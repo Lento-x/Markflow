@@ -30,7 +30,6 @@ function fixture(t, mode = 'live', text = original) {
       getLi: () => doc.li,
       getRevision: () => doc.revision,
       getChangeSeq: () => doc.changeSeq,
-      getBlocks: () => doc.blocks,
       getBlock: i => doc.getBlock(i),
       getBlockText: block => MF.blockText(doc.li, block),
       blockCount: () => doc.blockCount(),
@@ -47,6 +46,7 @@ function fixture(t, mode = 'live', text = original) {
       toast: (...args) => toasts.push(args)
     },
     window: {
+      saveImage: (...args) => globalThis.PF.saveImage(...args),
       getFilePath: () => host.path,
       isCurrentEditor: () => host.current,
       resumeAutoSave() {}

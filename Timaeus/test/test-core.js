@@ -1271,10 +1271,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
   const inert = () => {};
   function engine(source) {
     const app = new shell.MF.App();
-    const lexed = MF.lex(source);
-    app.li = lexed.li;
-    app.blocks = source ? MF.expandBlankBlocks(app.li, lexed.blocks) : [app._makeEmptyParagraph(0)];
-    app.rebuildIdIndex();
+    app.doc.load(source);
     app.editor = { isEditing: () => false, hasUncommittedChanges: () => false, hasDocSelection: () => false, clearDocSelection: inert };
     let scrollTop = 0;
     app.virt = {
@@ -1455,7 +1452,7 @@ ok('crlf line has no CR', crlf.li.get(0) === '# a', JSON.stringify(crlf.li.get(0
       doc: Object.freeze({
         getDocId: () => app._docId,
         getRevision: () => app.doc.revision,
-        getBlocks: () => app.doc.blocks,
+        getPartitionEpoch: () => app.doc.partitionEpoch,
         blockCount: () => app.doc.blockCount(),
         getBlock: idx => app.doc.getBlock(idx),
         getBlockText: block => MF.blockText(app.doc.li, block),

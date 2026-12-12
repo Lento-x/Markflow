@@ -482,13 +482,13 @@
   App.prototype.scheduleCounts = function () { var self = this; clearTimeout(this._cntT); this._cntT = setTimeout(function () { self.computeCounts(); }, 300); };
   App.prototype.computeCounts = function () {
     var blocks = this.blocks, li = this.li;
-    var docId = this._docId, revision = this._revision, token = ++this._countsToken;
+    var docId = this._docId, revision = this._revision, epoch = this.doc.partitionEpoch, token = ++this._countsToken;
     var chars = 0, n = blocks.length, i;
     for (i = 0; i < n; i++) if (!blocks[i].empty) chars += MF.blockCharLen(li, blocks[i]);
-    this._charCount = chars;
+    this.doc.publishCounts(revision, epoch, chars);
     var self = this, idx = 0, words = 0;
     (function step() {
-      if (self._countsToken !== token || self._docId !== docId || self._revision !== revision || self.blocks !== blocks) return;
+      if (self._countsToken !== token || self._docId !== docId || self._revision !== revision || self.doc.partitionEpoch !== epoch) return;
       var end = Math.min(n, idx + 5000);
       for (; idx < end; idx++) {
         var b = blocks[idx];
@@ -497,7 +497,7 @@
         }
       }
       if (idx < n) setTimeout(step, 0);
-      else { self.doc.setCounts(chars, words); self.updateStatus(); }
+      else if (self.doc.publishCounts(revision, epoch, chars, words)) self.updateStatus();
     })();
   };
 

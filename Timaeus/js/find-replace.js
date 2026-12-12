@@ -21,8 +21,8 @@
   var SYNC_BLOCK_LIMIT = 2500;
   var CHUNK_BLOCKS = 2000;
 
-  function isSameDocument(doc, docId, blocks) {
-    return doc.getDocId() === docId && doc.getBlocks() === blocks;
+  function isSameDocument(doc, docId, epoch) {
+    return doc.getDocId() === docId && doc.getPartitionEpoch() === epoch;
   }
 
   function matchBlockIndex(doc, match) {
@@ -749,14 +749,14 @@
       regex: this.useRegex
     };
     var matcher = compileMatcher(query, options);
-    var blocks = doc.getBlocks();
+    var size = doc.blockCount(), epoch = doc.getPartitionEpoch();
     var docId = doc.getDocId(), revision = doc.getRevision();
     var jump = opts.jump !== false;
     var anchor = opts.anchor || null;
-    if (!anchor && jump && viewport && blocks.length) {
+    if (!anchor && jump && viewport && size) {
       anchor = { idx: viewport.getVisibleRange().first, offset: 0 };
     }
-    this._search = { docId: docId, revision: revision, blocks: blocks, query: query,
+    this._search = { docId: docId, revision: revision, epoch: epoch, query: query,
       options: options, matcher: matcher, anchor: anchor };
     this.matcher = matcher;
     this.matches = [];
@@ -774,12 +774,12 @@
     var byBlock = this.byBlock;
 
     function isCurrent() {
-      return token === self._token && isSameDocument(doc, docId, blocks) && doc.getRevision() === revision;
+      return token === self._token && isSameDocument(doc, docId, epoch) && doc.getRevision() === revision;
     }
 
     function scanRange(start, end) {
       for (var i = start; i < end; i++) {
-        var b = blocks[i];
+        var b = doc.getBlock(i);
         if (!b || b.type === 'blank' || b.empty) continue;
         var rawSrc = doc.getBlockText(b);
         var found = findInText(rawSrc, matcher);
@@ -824,8 +824,8 @@
       }
     }
 
-    if (opts.sync || blocks.length <= SYNC_BLOCK_LIMIT) {
-      scanRange(0, blocks.length);
+    if (opts.sync || size <= SYNC_BLOCK_LIMIT) {
+      scanRange(0, size);
       finish();
       return;
     }
@@ -834,10 +834,10 @@
     var idx = 0;
     function step() {
       if (!isCurrent() || (self.dom.findInput && self.dom.findInput.value !== query)) return;
-      var end = Math.min(blocks.length, idx + CHUNK_BLOCKS);
+      var end = Math.min(size, idx + CHUNK_BLOCKS);
       scanRange(idx, end);
       idx = end;
-      if (idx < blocks.length) {
+      if (idx < size) {
         self.updateUI(false);
         self.paintHighlights();
         setTimeout(step, 0);
@@ -1053,7 +1053,7 @@
   FindReplace.prototype.replaceOne = function () {
     var doc = this.doc, d = this.dom, editor = this.editor;
     if (this.composing || !d.findInput) return false;
-    var docId = doc.getDocId(), blocks = doc.getBlocks();
+    var docId = doc.getDocId(), epoch = doc.getPartitionEpoch();
     if (editor && editor.isEditing()) {
       this._suppressEditRefind = true;
       var okCommit;
@@ -1063,8 +1063,8 @@
 
     var q = d.findInput.value;
     var search = this._search;
-    if (!isSameDocument(doc, docId, blocks) ||
-        (search && !isSameDocument(doc, search.docId, search.blocks))) {
+    if (!isSameDocument(doc, docId, epoch) ||
+        (search && !isSameDocument(doc, search.docId, search.epoch))) {
       this.runFind(q, { jump: false, sync: true });
       return false;
     }

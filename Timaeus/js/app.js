@@ -77,8 +77,7 @@
   Object.keys(documentFields).forEach(function (key) {
     var field = documentFields[key];
     Object.defineProperty(App.prototype, key, {
-      get: function () { return this.doc[field]; },
-      set: function (value) { this.doc[field] = value; }
+      get: function () { return this.doc[field]; }
     });
   });
 
@@ -141,7 +140,7 @@
         getRevision: function () { return self.doc.revision; },
         getChangeSeq: function () { return self.doc.changeSeq; },
         getLi: function () { return self.doc.li; },
-        getBlocks: function () { return self.doc.blocks; },
+        getPartitionEpoch: function () { return self.doc.partitionEpoch; },
         blockCount: function () { return self.doc.blockCount(); },
         getBlock: function (idx) { return self.doc.getBlock(idx); },
         getBlockText: function (blockOrIdx) {
@@ -194,6 +193,7 @@
         hideFloatingBar: function () { self.hideFloatingBar(); }
       },
       window: {
+        saveImage: function (path, data, ext) { return PF.saveImage(path, data, ext); },
         getFilePath: function () { return self.filePath; },
         isCurrentEditor: function (editor) { return self.editor === editor; },
         onDirtyChange: function () { self.syncDirty(); self.updateTitle(); },
@@ -205,7 +205,7 @@
       doc: {
         getDocId: function () { return self._docId; },
         getRevision: function () { return self.doc.revision; },
-        getBlocks: function () { return self.doc.blocks; },
+        getPartitionEpoch: function () { return self.doc.partitionEpoch; },
         blockCount: function () { return self.doc.blockCount(); },
         getBlock: function (idx) { return self.doc.getBlock(idx); },
         getBlockText: function (blockOrIdx) {

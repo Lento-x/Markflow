@@ -27,6 +27,7 @@
     this.redoStack = [];
     this.revision = 0;
     this.changeSeq = 0;
+    this.partitionEpoch = 0;
     this._emptyStates = new WeakMap();
     this.clearCounts();
   }
@@ -116,6 +117,7 @@
       blocks = MF.expandBlankBlocks(li, blocks);
     }
     this.refs = MF.collectRefDefs(li, blocks);
+    this.partitionEpoch++;
     this.li = li;
     this.blocks = blocks;
     this._emptyStates = new WeakMap();
@@ -189,6 +191,12 @@
   };
   DocumentModel.prototype.canUndo = function () { return this.undoStack.length > 0; };
   DocumentModel.prototype.canRedo = function () { return this.redoStack.length > 0; };
+  DocumentModel.prototype.publishCounts = function (revision, epoch, chars, words) {
+    if (this.revision !== revision || this.partitionEpoch !== epoch) return false;
+    if (words === undefined) this.charCount = chars;
+    else this.setCounts(chars, words);
+    return true;
+  };
   DocumentModel.prototype.setCounts = function (chars, words) {
     this.charCount = chars;
     this.wordCount = words;
@@ -720,7 +728,7 @@
     }
     if (opts && opts.beforeCommit) opts.beforeCommit();
     var previous = {
-      li: this.li, blocks: this.blocks, idIndex: this.idIndex, refs: this.refs, _emptyStates: this._emptyStates,
+      partitionEpoch: this.partitionEpoch, li: this.li, blocks: this.blocks, idIndex: this.idIndex, refs: this.refs, _emptyStates: this._emptyStates,
       charCount: this.charCount, wordCount: this.wordCount, countsReady: this.countsReady
     };
     // Repartition rebuilds the line arrays in place on the same HeightMap.

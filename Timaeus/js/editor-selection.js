@@ -433,12 +433,12 @@
   Editor.prototype.extractDocSelectionPayload = function (bounds, markdownOnly) {
     bounds = bounds || this.getDocSelectionBounds();
     if (!bounds) return null;
-    var blocks = this.doc.getBlocks(), li = this.doc.getLi();
+    var li = this.doc.getLi();
     var first = bounds.start.blockIdx, last = bounds.end.blockIdx;
     var md = [], text = [], html = [];
     if (this.ui.getMode() === 'source') {
       for (var i = first; i <= last; i++) {
-        var raw = MF.blockText(li, blocks[i]);
+        var raw = MF.blockText(li, this.doc.getBlock(i));
         md.push(raw.slice(i === first ? sourceSliceOffset(raw, bounds.start.charOffset) : 0,
           i === last ? sourceSliceOffset(raw, bounds.end.charOffset) : raw.length));
       }
@@ -447,14 +447,14 @@
     }
 
     var total = 0;
-    for (var j = first; !markdownOnly && j <= last && total <= 4 * 1024 * 1024; j++) total += MF.blockCharLen(li, blocks[j]);
+    for (var j = first; !markdownOnly && j <= last && total <= 4 * 1024 * 1024; j++) total += MF.blockCharLen(li, this.doc.getBlock(j));
     var withHtml = !markdownOnly && total <= 4 * 1024 * 1024;
     var opts = this.ui.getRenderOpts();
     var textOpts = Object.assign({}, opts, { katex: false });
     var clipOpts = Object.assign({}, opts, { forClipboard: true, katex: last - first < 100 && opts.katex });
     var sliceOpts = Object.assign({}, opts, { hadNewline: false });
     for (var idx = first; idx <= last; idx++) {
-      var b = blocks[idx];
+      var b = this.doc.getBlock(idx);
       var bRaw = MF.blockText(li, b);
       var start = idx === first ? bounds.start.charOffset : 0;
       var end = idx === last ? bounds.end.charOffset : Infinity;
@@ -729,7 +729,7 @@
       var base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
       if (!base64 || !isCurrent()) return false;
       var ext = (file.type && file.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
-      saved = await global.PF.saveImage(filePath, base64, ext);
+      saved = await editor.window.saveImage(filePath, base64, ext);
     } catch (err) {
       if (isCurrent()) editor.ui.toast('保存图片失败：' + (err && err.message || err), 'error');
       return false;
@@ -953,13 +953,12 @@
   };
 
   Editor.prototype.selectDocument = function () {
-    var blocks = this.doc.getBlocks();
-    var first = 0, last = blocks.length - 1;
-    while (first <= last && (blocks[first].type === 'blank' || blocks[first].empty)) first++;
-    while (first <= last && (blocks[last].type === 'blank' || blocks[last].empty)) last--;
+    var first = 0, last = this.doc.blockCount() - 1;
+    while (first <= last && (this.doc.getBlock(first).type === 'blank' || this.doc.getBlock(first).empty)) first++;
+    while (first <= last && (this.doc.getBlock(last).type === 'blank' || this.doc.getBlock(last).empty)) last--;
     if (first > last) return false;
-    this._selAnchor = { blockIdx: first, blockId: blocks[first].id, charOffset: 0 };
-    this._docSel = { anchor: this._selAnchor, focus: { blockIdx: last, blockId: blocks[last].id, charOffset: Infinity } };
+    this._selAnchor = { blockIdx: first, blockId: this.doc.getBlock(first).id, charOffset: 0 };
+    this._docSel = { anchor: this._selAnchor, focus: { blockIdx: last, blockId: this.doc.getBlock(last).id, charOffset: Infinity } };
     this.syncDocSelectionVisual();
     return true;
   };
@@ -1098,17 +1097,17 @@
     if (!blocks.length) return null;
     var targetBlock = null, position = 'inside', bestDist = Infinity;
     for (var i = 0; i < blocks.length; i++) {
-      var br = blocks[i].getBoundingClientRect();
+      var br = this.doc.getBlock(i).getBoundingClientRect();
       if (br.height <= 0) continue;
       if (cy >= br.top && cy <= br.bottom) {
-        targetBlock = blocks[i];
+        targetBlock = this.doc.getBlock(i);
         position = 'inside';
         break;
       }
       var d = cy < br.top ? (br.top - cy) : (cy - br.bottom);
       if (d < bestDist) {
         bestDist = d;
-        targetBlock = blocks[i];
+        targetBlock = this.doc.getBlock(i);
         position = cy < br.top ? 'above' : 'below';
       }
     }

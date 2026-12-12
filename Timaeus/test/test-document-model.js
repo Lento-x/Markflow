@@ -840,3 +840,14 @@ test('footnote indentation changes reparse locally with current options and chun
     transact(doc, () => doc.undo());
   }
 });
+
+test('statistics reject stale versions, including a syntax change without revision change', () => {
+  const doc = load('hello');
+  const epoch = doc.partitionEpoch;
+  doc.setSyntax({ tables: false });
+  assert.equal(doc.publishCounts(0, epoch, 100, 10), false);
+  assert.equal(doc.publishCounts(0, doc.partitionEpoch, 5, 1), true);
+  doc.applyEdit(0, 'new');
+  assert.equal(doc.publishCounts(0, doc.partitionEpoch, 100, 10), false);
+  assert.equal(doc.charCount, 3);
+});

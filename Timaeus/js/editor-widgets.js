@@ -983,10 +983,10 @@
     var request = ++this._mermaidRequest;
     if (isMermaid) {
       var self = this;
-      var docId = self.doc.getDocId(), blocks = self.doc.getBlocks(), blockId = block.id;
+      var docId = self.doc.getDocId(), epoch = self.doc.getPartitionEpoch(), revision = self.doc.getRevision(), blockId = block.id;
       var session = this._editSession, body = area.value;
       function isCurrent() {
-        return self.doc.getDocId() === docId && self.doc.getBlocks() === blocks && self.editing === idx &&
+        return self.doc.getDocId() === docId && self.doc.getPartitionEpoch() === epoch && self.doc.getRevision() === revision && self.editing === idx &&
           self._editSession === session && self._mermaidRequest === request &&
           self.doc.getBlock(idx) && self.doc.getBlock(idx).id === blockId && self.viewport.getMountedElement(idx) === el;
       }
