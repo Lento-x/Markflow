@@ -392,3 +392,18 @@ test('timeout revokes permits and a late confirmation cannot affect a new reques
   await tick();
   assert.deepEqual(finished, [[a, b]]);
 });
+
+test('pending preferences keep clean documents in both window and application close checks', async t => {
+  const { app, first, exits } = await boot(t);
+  for (const quitting of [false, true]) {
+    const a = renderer(false);
+    a.hasPendingSettings = () => true;
+    first.ready(a);
+    if (quitting) app.quit(); else first.close();
+    assert.equal(await a.opened.promise, quitting);
+    a.prompt.resolve('cancel');
+    await tick();
+    assert.equal(first.isDestroyed(), false);
+    assert.equal(exits(), 0);
+  }
+});

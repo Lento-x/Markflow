@@ -920,6 +920,9 @@
         return !!ok;
       });
   };
+  App.prototype.hasPendingSettings = function () {
+    return !!(this._settingsTimer || this._settingsWrite);
+  };
   App.prototype.flushSettings = async function () {
     if (!PF.isElectron || !this._settingsPending) return true;
     if (this._settingsTimer || !this._settingsPending.size) this.saveSettings();

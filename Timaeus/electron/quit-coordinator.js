@@ -142,7 +142,7 @@ async function quitInRenderer(operation, id) {
     if (pendingDraft() && !a.commitActiveEdit?.()) return 'cancel';
     if (pendingDraft()) return 'cancel';
     const version = snapshot();
-    if (!a.dirty) return freeze(version, 'clean');
+    if (!a.dirty && !a.hasPendingSettings?.()) return freeze(version, 'clean');
     pauseAutoSave();
     request.baseline = version;
     return typeof a.confirmWindowClose === 'function' ? 'confirm' : 'native';
@@ -151,7 +151,8 @@ async function quitInRenderer(operation, id) {
   if (operation === 'confirm') {
     const version = request.baseline;
     if (busy() || a._savePromise || !sameVersion(version)) return 'cancel';
-    const confirmation = a.confirmWindowClose({ quitting: true });
+    const confirmation = a.confirmWindowClose({ quitting: true, current,
+      onModal: modal => { request.modal = modal; } });
     request.modal = a._modalResolve;
     const decision = await confirmation;
     request.modal = null;

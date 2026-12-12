@@ -323,7 +323,7 @@ async function confirmCloseWindow(w, opts) {
     if (sameRenderer()) {
       const reported = await w.webContents.executeJavaScript(`(() => {
         const a = window.__app;
-        return a && typeof a.dirty === 'boolean' ? !!(a.dirty || a.editor?.changed) : null;
+        return a && typeof a.dirty === 'boolean' ? !!(a.dirty || a.editor?.changed || a.hasPendingSettings?.()) : null;
       })()`);
       if (sameRenderer() && typeof reported === 'boolean') {
         dirty = reported;
